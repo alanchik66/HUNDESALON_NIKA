@@ -390,7 +390,7 @@ test('weather atmosphere reads one live widget snapshot before stale header meta
   assert.deepEqual(read(host), [0, 0], 'the original metadata fallback remains available before a weather snapshot exists');
 });
 
-test('header star visibility follows current and selected-forecast cloud transmission without replacing Moon assets', async t => {
+test('header stars respond to cloud breaks, twilight, Moon glare and selected forecasts', async t => {
   const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
   const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'script' });
   const shell = ast.body.find(node => node.expression?.callee?.id?.name === 'siteShellBootstrap').expression.callee.body.body;
@@ -403,6 +403,7 @@ test('header star visibility follows current and selected-forecast cloud transmi
     }).join('\n');
   const declarations = await solarShellDeclarations([
     'renderHeaderWeatherOrbOverlay', 'resolveHeaderWeatherStarOpacity', 'resolveHeaderWeatherOrbAtmosphere',
+    'resolveHeaderWeatherStarLayers', 'applyHeaderWeatherStars',
     'resolveHeaderWeatherDropdownAtmosphere', 'resolveHeaderWeatherSelectedForecast', 'getHeaderWeatherConditionCode',
     'getHeaderWeatherCloudCover', 'getHeaderWeatherFiniteNumber', 'clampHeaderWeatherValue',
   ]);
@@ -418,7 +419,8 @@ test('header star visibility follows current and selected-forecast cloud transmi
     ${constants}\n${declarations}; return renderHeaderWeatherOrbOverlay;
   `);
   const noop = () => {};
-  const createHarness = ({ cloud = 0, code = 1000, starOpacity = 1, selectedForecast = null, forecastKind = 'moon' } = {}) => {
+  const createHarness = ({ cloud = 0, code = 1000, starOpacity = 1, selectedForecast = null,
+    forecastKind = 'moon', visibilityKm, sky } = {}) => {
     const element = () => {
       const properties = new Map(), classes = new Set();
       return {
@@ -445,10 +447,12 @@ test('header star visibility follows current and selected-forecast cloud transmi
           ? { dataset: { forecastDate: host.selectedForecast.date } } : null,
       })[selector] || null },
       __weatherWidgetInstance: {
-        getState: () => ({ weather: {} }), getForecastSlots: () => host.selectedForecast ? [host.selectedForecast] : [],
+        getState: () => ({ weather: { current: { vis_km: visibilityKm } } }),
+        getForecastSlots: () => host.selectedForecast ? [host.selectedForecast] : [],
         getForecastCloudCover: day => day.cloudCover,
       },
     };
+    if (sky) host.__weatherSolarClock = { withSkyPresentation: () => ({ ...presentation, ...sky }) };
     const render = initialize({
       resolveHeaderWeatherOrbPresentation: () => presentation, getHeaderWeatherConditionText: () => '',
       applyHeaderWeatherTextReadability: noop, getHeaderWeatherWidgetBasePath: () => '/3d-weather-codrops-main',
@@ -522,17 +526,29 @@ test('header star visibility follows current and selected-forecast cloud transmi
       assert.equal(moon.part.active, true);
     }
   });
-  await t.test('measured cloud cover dims stars and dense overcast hides both layers rather than retaining a bright opacity floor', () => {
+  await t.test('clouds dim faint stars first and only dry current conditions can suggest local breaks', () => {
     const partial = createHarness({ cloud: 50, code: 1006 });
     partial.render();
-    assertLayer(partial.preview.stars, 'preview', '0.261', true);
-    assertDropdown(partial, '0.261', true);
+    assertLayer(partial.preview.stars, 'preview', '0.250', true);
+    assertDropdown(partial, '0.250', true);
+    assert.ok(Number(partial.preview.stars.properties.get('--preview-bright-stars-opacity')) > 0.5);
     const dense = createHarness({ cloud: 100, code: 1009 });
     dense.render();
-    assertLayer(dense.preview.stars, 'preview', '0.015', false);
-    assertDropdown(dense, '0.015', false);
+    assertLayer(dense.preview.stars, 'preview', '0.000', false);
+    assertDropdown(dense, '0.000', false);
     assert.equal(dense.preview.stack.moon.kind, 'moon', 'clouds attenuate the existing Moon renderer instead of replacing its asset');
     assert.equal(dense.preview.stack.moon.atmosphere.sunTransmission, 0.015);
+    const dry = createHarness({ cloud: 100, code: 1009, visibilityKm: 16.7 });
+    dry.render();
+    assertLayer(dry.preview.stars, 'preview', '0.000', true);
+    assertDropdown(dry, '0.000', true);
+    assert.equal(dry.preview.stars.properties.get('--preview-bright-stars-opacity'), '0.220');
+    for (const code of [45, 61]) {
+      const blocked = createHarness({ cloud: 100, code, visibilityKm: 16.7 });
+      blocked.render();
+      assertLayer(blocked.preview.stars, 'preview', '0.000', false);
+      assertDropdown(blocked, '0.000', false);
+    }
   });
   await t.test('twilight preserves the solar model weight and applies the visibility threshold after cloud attenuation', () => {
     const dusk = createHarness({ starOpacity: 0.4 });
@@ -541,15 +557,33 @@ test('header star visibility follows current and selected-forecast cloud transmi
     assertDropdown(dusk, '0.400', true);
     const attenuated = createHarness({ cloud: 90, code: 1009, starOpacity: 0.4 });
     attenuated.render();
-    assertLayer(attenuated.preview.stars, 'preview', '0.010', false);
-    assertDropdown(attenuated, '0.010', false);
+    assertLayer(attenuated.preview.stars, 'preview', '0.004', true);
+    assertDropdown(attenuated, '0.004', true);
+  });
+  await t.test('a high bright Moon dims faint stars and dawn removes them before bright stars', () => {
+    const sky = {
+      sun: { sky: { valid: true, elevationDeg: -60, north: -.5, east: 0, up: -Math.sqrt(.75) } },
+      moon: { sky: { valid: true, elevationDeg: 60, north: .5, east: 0, up: Math.sqrt(.75) } },
+    };
+    const moonlit = createHarness({ sky });
+    moonlit.render();
+    const moonlitFaint = Number(moonlit.preview.stars.properties.get('--preview-stars-opacity'));
+    const moonlitBright = Number(moonlit.preview.stars.properties.get('--preview-bright-stars-opacity'));
+    assert.ok(moonlitFaint < 0.5 && moonlitBright > moonlitFaint);
+    const dawn = createHarness({ sky: { sun: { sky: { elevationDeg: -9 } } } });
+    dawn.render();
+    assertLayer(dawn.preview.stars, 'preview', '0.063', true);
+    assert.ok(Number(dawn.preview.stars.properties.get('--preview-bright-stars-opacity')) > 0.3);
+    const day = createHarness({ starOpacity: 0 });
+    day.render();
+    assertLayer(day.preview.stars, 'preview', '0.000', false);
   });
   await t.test('selected forecasts use their own cloud atmosphere without changing current-night stars', () => {
     const selectedForecast = { date: '2026-11-06', available: true, cloudCover: 100, day: { condition: { code: 1009 } } };
     const ui = createHarness({ selectedForecast });
     ui.render();
     assertLayer(ui.preview.stars, 'preview', '1.000', true);
-    assertDropdown(ui, '0.015', false);
+    assertDropdown(ui, '0.000', false);
     assert.equal(ui.preview.stack.moon.satelliteAppearanceTimeMs, null);
     assert.equal(ui.hero.stack.moon.satelliteAppearanceTimeMs, 2000, 'satellite overlay receives forecast identity and skips current data');
     ui.host.selectedForecast = { ...selectedForecast, cloudCover: 0, day: { condition: { code: 1000 } } };
@@ -597,6 +631,10 @@ test('an adjacent-day service failure preserves authoritative events for today a
   assert.equal([...cache.values()][0].expiresAt, now + 5 * 60 * 1000, 'transient fallbacks must retry sooner than the normal twelve-hour astronomy cache');
   assert.equal(await resolve(host), result);
   assert.equal(fetched.length, 3, 'the short fallback cache still coalesces identical requests');
+  const device = await resolve({ dataset: { weatherGeoSource: 'gps' } });
+  assert.equal(device.today.source, 'calculated');
+  assert.equal(fetched.length, 3, 'device coordinates must stay out of the external astronomy lookup');
+  assert.deepEqual(calculated.slice(-3).map(args => args.slice(2)), [[51.23, 6.78], [51.23, 6.78], [51.23, 6.78]]);
 });
 
 test('cached solar phases advance through failed or pending network refreshes without retrying services', async () => {
@@ -2015,9 +2053,9 @@ async function headerGeoRequestHarness({ current = true } = {}) {
   return {
     timeout, timers, scheduled, once, watches, clearedWatches,
     position: (coords = {}, timestamp = now) => ({ coords: { latitude: 51.2, longitude: 6.8, accuracy: 5, ...coords }, timestamp }),
-    start() {
+    start(retryTimeout = false) {
       const controller = new AbortController(), outcome = { state: 'pending' };
-      const promise = request(controller.signal);
+      const promise = request(controller.signal, retryTimeout);
       promise.then(value => { outcome.state = 'resolved'; outcome.value = value; },
         error => { outcome.state = 'rejected'; outcome.error = error; });
       return { promise, outcome, abort: () => controller.abort() };
@@ -2051,6 +2089,7 @@ test('geolocation bounds unusable one-shot success callbacks without starting an
     ['stale timestamp', h => h.position({}, Date.parse('2026-11-08T11:54:59Z'))],
     ['future timestamp', h => h.position({}, Date.parse('2026-11-08T12:01:01Z'))],
     ['invalid coordinates', h => h.position({ latitude: 91 })],
+    ['null coordinate', h => h.position({ latitude: null })],
     ['missing timestamp', h => ({ ...h.position(), timestamp: undefined })],
   ]) {
     await t.test(label, async t => {
@@ -2125,6 +2164,26 @@ test('geolocation retains immediate accurate success and native error semantics'
   h.once[1].error(error);
   await assert.rejects(denied.promise, actual => actual === error);
   assert.equal(h.scheduled.length, 0);
+});
+
+test('a requested location retries one native timeout and stops the watch after success or deadline', async () => {
+  const h = await headerGeoRequestHarness();
+  const timeoutError = Object.assign(new Error('native timeout'), { code: 3 });
+  const success = h.start(true);
+  h.once[0].error(timeoutError);
+  assert.equal(h.watches.length, 1);
+  h.watches[0].success(h.position({ accuracy: 8 }));
+  assert.equal((await success.promise).accuracy, 8);
+  assert.deepEqual(h.clearedWatches, [17]);
+  const failed = h.start(true);
+  h.once[1].error(timeoutError);
+  await h.advance(h.timeout);
+  await assert.rejects(failed.promise, { code: 3 });
+  assert.deepEqual(h.clearedWatches, [17, 18]);
+  const denied = h.start(true);
+  h.once[2].error(Object.assign(new Error('native denial'), { code: 1 }));
+  await assert.rejects(denied.promise, { code: 1 });
+  assert.equal(h.watches.length, 2);
 });
 
 test('weather coordinates distinguish a real zero point from missing or invalid input worldwide', async () => {

@@ -464,8 +464,8 @@
    so only the 3D animation is visible. */
 :host([data-weather-variant='header']) .weather-app,
 :host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *),
-:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-shooting-star)::before,
-:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-shooting-star)::after {
+:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back)::before,
+:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back)::after {
   background: transparent !important;
   background-color: transparent !important;
   background-image: none !important;
@@ -1383,7 +1383,7 @@
 
 :host([data-weather-variant='header']) .weather-header-preview__stars-back.is-night-sky::after,
 .weather-header-preview__stars-back.is-night-sky::after {
-  opacity: calc(var(--preview-stars-opacity, 0.82) * 0.72);
+  opacity: calc(var(--preview-bright-stars-opacity, 0) * 0.72);
   filter: none !important;
   background: ${STARFIELD_BRIGHT} !important;
   background-repeat: no-repeat !important;
@@ -1438,7 +1438,7 @@
 
 :host([data-weather-variant='header']) .weather-header-dropdown__stars-back.is-night-sky::after,
 .weather-header-dropdown__stars-back.is-night-sky::after {
-  opacity: calc(var(--dropdown-stars-opacity, 0.82) * 0.5);
+  opacity: calc(var(--dropdown-bright-stars-opacity, 0) * 0.74);
   background: ${STARFIELD_BRIGHT} !important;
   background-repeat: no-repeat !important;
   animation: weatherDropdownStarsTwinkleAlt 8.1s ease-in-out infinite;
@@ -1564,11 +1564,11 @@
 @keyframes weatherDropdownStarsTwinkleAlt {
   0%,
   100% {
-    opacity: calc(var(--dropdown-stars-opacity, 0.82) * 0.56);
+    opacity: calc(var(--dropdown-bright-stars-opacity, 0) * 0.56);
   }
 
   50% {
-    opacity: calc(var(--dropdown-stars-opacity, 0.82) * 0.74);
+    opacity: calc(var(--dropdown-bright-stars-opacity, 0) * 0.74);
   }
 }
 
@@ -1588,11 +1588,11 @@
 @keyframes weatherHeaderStarsTwinkleAlt {
   0%,
   100% {
-    opacity: calc(var(--preview-stars-opacity, 0.82) * 0.56);
+    opacity: calc(var(--preview-bright-stars-opacity, 0) * 0.56);
   }
 
   50% {
-    opacity: calc(var(--preview-stars-opacity, 0.82) * 0.74);
+    opacity: calc(var(--preview-bright-stars-opacity, 0) * 0.74);
   }
 }
 
@@ -4361,7 +4361,7 @@
     return 6371000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
   }
 
-  function requestHeaderWeatherHighAccuracyPosition(signal) {
+  function requestHeaderWeatherHighAccuracyPosition(signal, retryTimeout = false) {
     return new Promise((resolve, reject) => {
       let bestCandidate = null;
       let watchId = null;
@@ -4388,11 +4388,12 @@
 
       const onPosition = position => {
         if (settled) return;
-        const latitude = Number(position?.coords?.latitude);
-        const longitude = Number(position?.coords?.longitude);
+        const latitude = position?.coords?.latitude;
+        const longitude = position?.coords?.longitude;
         const accuracy = getHeaderWeatherGeoAccuracy(position?.coords?.accuracy);
         const updatedAt = Number(position?.timestamp);
         if (
+          !Number.isFinite(latitude) || !Number.isFinite(longitude) ||
           !hasValidHeaderWeatherCoordinates(latitude, longitude) ||
           !Number.isFinite(updatedAt) ||
           updatedAt > Date.now() + 60000 ||
@@ -4460,7 +4461,18 @@
         // Ask for the current fix immediately, including inside a trusted tap.
         // Continuous tracking is needed only to refine a coarse first result.
         if (typeof navigator.geolocation.getCurrentPosition === 'function') {
-          navigator.geolocation.getCurrentPosition(onPosition, finish, options);
+          navigator.geolocation.getCurrentPosition(onPosition, error => {
+            if (settled) return;
+            // An explicit retry can wait for a new high-accuracy fix if the
+            // first acquisition times out. Never retry a permission denial.
+            if (retryTimeout && error?.code === 3 && !watchStarted &&
+              typeof navigator.geolocation.watchPosition === 'function') {
+              timeoutId = window.setTimeout(() => finish(error), HEADER_WEATHER_GEO_TIMEOUT);
+              startWatch();
+            } else {
+              finish(error);
+            }
+          }, options);
         } else {
           startWatch();
         }
@@ -4481,7 +4493,7 @@
     if (window.isSecureContext && navigator.geolocation && !headerWeatherGeoPermissionDenied) {
       onStatus?.('pending');
       try {
-        const coords = await requestHeaderWeatherHighAccuracyPosition(signal);
+        const coords = await requestHeaderWeatherHighAccuracyPosition(signal, retryDenied);
         storeHeaderWeatherGeo(coords);
         onStatus?.('none');
         return {
@@ -6951,6 +6963,7 @@
     if (isClearCode || (!isFogCode && !isFogText && isClearText)) {
       return {
         alpha: normalizedCloudCover !== null ? clampHeaderWeatherValue(normalizedCloudCover * 0.05, 0, 0.06) : 0,
+        starCloudCover: lightCloudCover,
         sunTransmission,
       };
     }
@@ -7137,6 +7150,7 @@
     return {
       mode,
       visibilityKm: visibilityKm > 0 ? visibilityKm : null,
+      starCloudCover: lightCloudCover,
       sunTransmission,
       alpha: clampHeaderWeatherValue(alpha, 0, 0.5),
       blur,
@@ -7346,6 +7360,7 @@
     const solarClock = host.__weatherSolarClock || await loadHeaderWeatherSolarClockModule();
     host.__weatherSolarClock = solarClock;
     const locationLabel = getHeaderWeatherLocationLabel(host);
+    const deviceLocation = ['gps', 'cache', 'stale-cache'].includes(host.dataset?.weatherGeoSource);
     const locationMeta = await resolveHeaderWeatherLocationMeta(locationLabel);
     if (!locationMeta) {
       return null;
@@ -7353,7 +7368,8 @@
 
     const timeZone = resolveHeaderWeatherTimeZone(host, locationMeta);
     const dateString = getHeaderWeatherDateInTimeZone(timeZone);
-    const cacheKey = `${locationMeta.latitude.toFixed(4)},${locationMeta.longitude.toFixed(4)}:${dateString}:${timeZone}`;
+    const precision = deviceLocation ? 6 : 4;
+    const cacheKey = `${locationMeta.latitude.toFixed(precision)},${locationMeta.longitude.toFixed(precision)}:${dateString}:${timeZone}`;
     const cachedEntry = headerWeatherAstroCache.get(cacheKey);
 
     if (cachedEntry?.value && cachedEntry.expiresAt > Date.now()) {
@@ -7365,6 +7381,15 @@
     }
 
     const dates = [-1, 0, 1].map(offset => shiftHeaderWeatherDate(dateString, offset));
+    if (deviceLocation) {
+      // The browser already has the algorithms for the local solar events.
+      // Keep the device's coordinates out of the external astronomy lookup.
+      const [yesterday, today, tomorrow] = dates.map(date =>
+        solarClock.calculateSolarDay(date, timeZone, locationMeta.latitude, locationMeta.longitude));
+      const value = { locationMeta, yesterday, today, tomorrow };
+      headerWeatherAstroCache.set(cacheKey, { value, expiresAt: Date.now() + HEADER_WEATHER_ASTRO_CACHE_TTL });
+      return value;
+    }
     const astroLocation = { ...locationMeta, timezone: timeZone };
     const promise = Promise.allSettled(dates.map(date => fetchHeaderWeatherAstroDay(astroLocation, date, solarClock)))
       .then(results => {
@@ -7407,6 +7432,41 @@
 
   function resolveHeaderWeatherStarOpacity(presentation) {
     return clampHeaderWeatherValue(presentation?.starOpacity ?? (presentation?.dominantKind === 'moon' ? 1 : 0), 0, 1);
+  }
+
+  function resolveHeaderWeatherStarLayers(weight, atmosphere, sky, isForecast = false) {
+    const unit = value => clampHeaderWeatherValue(value, 0, 1);
+    const openSky = 1 - (atmosphere?.starCloudCover ?? 0);
+    const sun = sky?.sun?.sky;
+    const moon = sky?.moon?.sky;
+    const darkness = Number.isFinite(sun?.elevationDeg) ? unit((-6 - sun.elevationDeg) / 12) : 1;
+    const visibility = atmosphere?.visibilityKm;
+    const haze = Number.isFinite(visibility) ? unit((visibility - 1) / 9) : 1;
+    let moonGlow = 0;
+    if (sun?.valid && moon?.valid && moon.up > 0) {
+      const elongationCos = sun.east * moon.east + sun.north * moon.north + sun.up * moon.up;
+      moonGlow = unit((1 - elongationCos) / 2) ** 2 * moon.up;
+    }
+    if (atmosphere?.mode === 'fog' || atmosphere?.mode === 'precipitation') return { faint: 0, bright: 0 };
+    // Regional cloud amount cannot resolve every local gap. A dry current
+    // overcast can retain a few dim points behind the rendered cloud layer.
+    // Horizontal visibility only rules out this allowance in very hazy air.
+    const gaps = !isForecast && atmosphere?.mode === 'overcast' && Number.isFinite(visibility)
+      ? 0.22 * unit((visibility - 4) / 8) : 0;
+    return {
+      faint: weight * darkness ** 2 * haze * openSky ** 2 * (1 - 0.76 * moonGlow),
+      bright: weight * (0.16 + 0.84 * darkness) * haze * Math.max(openSky ** 0.8, gaps * darkness) * (1 - 0.28 * moonGlow),
+    };
+  }
+
+  function applyHeaderWeatherStars(layer, variant, { faint, bright }) {
+    const visible = Math.max(faint, bright) > 0.02;
+    layer.classList.toggle('is-night-sky', visible);
+    layer.classList.remove('is-day-sky');
+    layer.style.setProperty(`--${variant}-stars-opacity`, faint.toFixed(3));
+    layer.style.setProperty(`--${variant}-bright-stars-opacity`, bright.toFixed(3));
+    layer.style.removeProperty(`--${variant}-day-stars-opacity`);
+    layer.style.setProperty('display', visible ? 'block' : 'none');
   }
 
   async function fetchHeaderWeatherCurrent(host, locationMeta) {
@@ -12669,13 +12729,16 @@
           }
         : null;
 
-    const applyOrbStack = (stack, variantActive, _layoutKey = 'preview', atmosphere = orbAtmosphere,
-      sceneContext = { presentation, geoState }) => {
+    const projectSky = context => host.__weatherSolarClock?.withSkyPresentation?.(
+      context.presentation, context.geoState, host.__weatherSolarClock);
+    const currentContext = { presentation, geoState };
+    const currentSky = projectSky(currentContext);
+    const applyOrbStack = (stack, variantActive, atmosphere = orbAtmosphere, sceneContext = currentContext,
+      sky = currentSky) => {
       if (!stack) {
         return;
       }
 
-      const sky = host.__weatherSolarClock?.withSkyPresentation?.(sceneContext.presentation, sceneContext.geoState, host.__weatherSolarClock);
       const moonPart = sky?.moon || sceneContext.presentation?.moon;
       const sunPart = sky?.sun || sceneContext.presentation?.sun;
       const sceneSunAssetConfig = sunAssetConfig ? { ...sunAssetConfig, geoState: sceneContext.geoState } : null;
@@ -12713,8 +12776,7 @@
     const previewContainer = host.shadowRoot.querySelector('.weather-header-preview');
     if (previewContainer) {
       const starWeight = resolveHeaderWeatherStarOpacity(presentation);
-      const starOpacity = starWeight * (orbAtmosphere?.sunTransmission ?? 1);
-      const showNightStars = starOpacity > 0.02;
+      const stars = resolveHeaderWeatherStarLayers(starWeight, orbAtmosphere, currentSky);
       const starsBack = ensureHeaderWeatherStarsBackLayer(previewContainer);
       if (starsBack) {
         const syncExistingStarsToHeader = () => {
@@ -12741,11 +12803,7 @@
             if (siteHeader) starsBack.__headerBoundsObserver.observe(siteHeader);
           }
         }
-        starsBack.classList.toggle('is-night-sky', showNightStars);
-        starsBack.classList.remove('is-day-sky');
-        starsBack.style.setProperty('--preview-stars-opacity', `${starOpacity.toFixed(3)}`);
-        starsBack.style.removeProperty('--preview-day-stars-opacity');
-        starsBack.style.setProperty('display', showNightStars ? 'block' : 'none');
+        applyHeaderWeatherStars(starsBack, 'preview', stars);
       }
       previewContainer.classList.remove('is-night-sky', 'is-day-sky');
       previewContainer.style.removeProperty('--preview-stars-opacity');
@@ -12764,20 +12822,16 @@
     const dropdownMenuScene = dropdownHero?.querySelector('.weather-header-dropdown__scene');
     const dropdownAtmosphere = resolveHeaderWeatherDropdownAtmosphere(host, orbAtmosphere);
     const dropdownContext = resolveHeaderWeatherDropdownSceneContext(host, presentation, geoState);
+    const dropdownSky = dropdownContext.forecast ? projectSky(dropdownContext) : currentSky;
     if (dropdownMenu) {
       const starWeight = dropdownContext.forecast
         ? (dropdownContext.presentation.dominantKind === 'moon' ? 1 : 0)
         : resolveHeaderWeatherStarOpacity(presentation);
-      const starOpacity = starWeight * (dropdownAtmosphere?.sunTransmission ?? 1);
-      const showNightStars = starOpacity > 0.02;
-      dropdownMenu.style.setProperty('--dropdown-stars-opacity', `${starOpacity.toFixed(3)}`);
+      const stars = resolveHeaderWeatherStarLayers(starWeight, dropdownAtmosphere, dropdownSky, dropdownContext.forecast);
+      dropdownMenu.style.setProperty('--dropdown-stars-opacity', stars.faint.toFixed(3));
       const dropdownStarsBack = ensureHeaderWeatherDropdownStarsBackLayer(dropdownMenu);
       if (dropdownStarsBack) {
-        dropdownStarsBack.classList.toggle('is-night-sky', showNightStars);
-        dropdownStarsBack.classList.remove('is-day-sky');
-        dropdownStarsBack.style.setProperty('--dropdown-stars-opacity', `${starOpacity.toFixed(3)}`);
-        dropdownStarsBack.style.removeProperty('--dropdown-day-stars-opacity');
-        dropdownStarsBack.style.setProperty('display', showNightStars ? 'block' : 'none');
+        applyHeaderWeatherStars(dropdownStarsBack, 'dropdown', stars);
       }
       if (dropdownMenuScene) {
         dropdownMenuScene.classList.remove('is-night-sky', 'is-day-sky');
@@ -12787,7 +12841,7 @@
     }
     if (dropdownHero) {
       const dropdownStack = ensureHeaderWeatherOrbStack(dropdownHero, 'dropdown');
-      applyOrbStack(dropdownStack, isExpanded, 'dropdown', dropdownAtmosphere, dropdownContext);
+      applyOrbStack(dropdownStack, isExpanded, dropdownAtmosphere, dropdownContext, dropdownSky);
       syncHeaderWeatherRainLayer(dropdownHero, { host, active: isExpanded, forecast: resolveHeaderWeatherSelectedForecast(host) });
     }
 

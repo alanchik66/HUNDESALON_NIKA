@@ -596,13 +596,15 @@ test('the actual shell passes physical sky visibility to both source lifecycles 
     updateHeaderWeatherSunSceneGeo: () => {}, stopHeaderWeatherSunScene: () => {}, getHeaderWeatherPressureLang: () => 'ru' };
   const apply = new Function(...Object.keys(bindings), `return ${expression};`)(...Object.values(bindings));
   const stack = { sun: { kind: 'sun' }, moon: { kind: 'moon' } };
-  apply(stack, true);
+  const current = { presentation: bindings.presentation, geoState };
+  apply(stack, true, {}, current, withSkyPresentation(current.presentation, geoState, clock));
   assert.deepEqual(sources, [['moon', 'moon'], ['sun', null]]);
   assert.equal(sky[0][1].isBoundaryIndicator, true);
   assert.equal(sky[1][1].active, false);
   assert.deepEqual(satellite[0], { overlay: stack.moon, scene: geoState, moon: sky[0][1], active: true });
   const selectedTime = Date.parse('2026-11-09T11:00:00Z');
-  apply(stack, true, 'dropdown', {}, { presentation: presentation(true), geoState: { ...geoState, appearanceTimeMs: selectedTime } });
+  const forecast = { presentation: presentation(true), geoState: { ...geoState, appearanceTimeMs: selectedTime } };
+  apply(stack, true, {}, forecast, withSkyPresentation(forecast.presentation, forecast.geoState, clock));
   assert.equal(times.at(-1), selectedTime);
   assert.equal(satellite.at(-1).scene.appearanceTimeMs, selectedTime);
 });
