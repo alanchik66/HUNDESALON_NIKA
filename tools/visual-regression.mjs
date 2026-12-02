@@ -237,42 +237,34 @@ try {
 
     // A visitor can start booking before making a cookie choice.
     const pressRenderedControl = async control => {
-      const press = async () => {
-        const point = await control.evaluate(element => {
-          const rect = element.getBoundingClientRect();
-          const points = [[rect.width / 2, rect.height / 2], [8, 8], [rect.width - 8, 8],
-            [8, rect.height - 8], [rect.width - 8, rect.height - 8]];
-          const hits = points.map(([x, y]) => {
-            const hit = document.elementFromPoint(rect.left + x, rect.top + y);
-            return { ok: hit === element || element.contains(hit), target: hit && `${hit.tagName}.${hit.className}` };
-          });
-          const hittable = rect.width > 16 && rect.height > 16 && rect.top >= 0 && rect.bottom <= innerHeight
-            && hits.every(hit => hit.ok);
-          if (!hittable) throw new Error(`Control is obscured or outside the viewport: ${JSON.stringify({ text: element.textContent?.trim(), rect: { top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }, hits })}`);
-          window.__visualControlProbe = { clicked: false, before: { top: rect.top, left: rect.left, width: rect.width, height: rect.height }, hits };
-          window.addEventListener('click', event => {
-            window.__visualControlProbe.clicked = event.composedPath().includes(element);
-            window.__visualControlProbe.trusted = event.isTrusted;
-            window.__visualControlProbe.hitAncestor = event.target instanceof Element && event.target.contains(element);
-            window.__visualControlProbe.target = `${event.target.tagName}.${event.target.className}`;
-          }, { capture: true, once: true });
-          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const point = await control.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        const points = [[rect.width / 2, rect.height / 2], [8, 8], [rect.width - 8, 8],
+          [8, rect.height - 8], [rect.width - 8, rect.height - 8]];
+        const hits = points.map(([x, y]) => {
+          const hit = document.elementFromPoint(rect.left + x, rect.top + y);
+          return { ok: hit === element || element.contains(hit), target: hit && `${hit.tagName}.${hit.className}` };
         });
-        // Use native input without forcing a click or scrolling the containing dialog.
-        if (scenario.mobile) await page.touchscreen.tap(point.x, point.y);
-        else await page.mouse.click(point.x, point.y);
-        return page.evaluate(() => window.__visualControlProbe);
-      };
-      try {
-        let probe = await press();
-        // On touch, a dialog animation can move a visible service tile under
-        // the tap. Only retry a trusted hit on its container, never another control.
-        if (scenario.mobile && !probe?.clicked && probe?.trusted && probe.hitAncestor) probe = await press();
-        assert(`${scenario.name}: native input reaches the intended control`, probe?.clicked && probe.trusted, JSON.stringify(probe));
-      } catch (error) {
+        const hittable = rect.width > 16 && rect.height > 16 && rect.top >= 0 && rect.bottom <= innerHeight
+          && hits.every(hit => hit.ok);
+        if (!hittable) throw new Error(`Control is obscured or outside the viewport: ${JSON.stringify({ text: element.textContent?.trim(), rect: { top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }, hits })}`);
+        window.__visualControlProbe = { clicked: false, before: { top: rect.top, left: rect.left, width: rect.width, height: rect.height }, hits };
+        window.addEventListener('click', event => {
+          window.__visualControlProbe.clicked = event.composedPath().includes(element);
+          window.__visualControlProbe.trusted = event.isTrusted;
+          window.__visualControlProbe.target = `${event.target.tagName}.${event.target.className}`;
+        }, { capture: true, once: true });
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      }).catch(async error => {
         await page.screenshot({ path: path.join(outDir, `${scenario.name}-control-hit-failure.png`) }).catch(() => {});
         throw error;
-      }
+      });
+      // Use native input at the current hit target, without forced clicks or a
+      // WebKit automation scroll across the deliberately non-scrolling frame.
+      if (scenario.mobile) await page.touchscreen.tap(point.x, point.y);
+      else await page.mouse.click(point.x, point.y);
+      const probe = await page.evaluate(() => window.__visualControlProbe);
+      assert(`${scenario.name}: native input reaches the intended control`, probe?.clicked && probe.trusted, JSON.stringify(probe));
     };
     const clickAboveConsent = async control => {
       // Header height changes after scrolling; align again once it settles.
@@ -308,6 +300,14 @@ try {
       await page.screenshot({ path: path.join(outDir, `${scenario.name}-booking-open-failure.png`) }).catch(() => {});
       throw new Error(`${scenario.name}: booking did not open: ${JSON.stringify({ ...diagnostic, pageErrors })}`, { cause: error });
     });
+    // Visibility begins while the presentation still projects the dialog at 88.5%.
+    // Wait for that authored animation before positioning the native touch.
+    await page.waitForFunction(() => {
+      const content = document.querySelector('#booking-modal.active .modal-content');
+      if (!content || Number(getComputedStyle(content).opacity) < 0.99) return false;
+      const presentation = content.getAnimations().find(animation => animation.animationName === 'booking-liquid-present');
+      return !presentation || presentation.playState === 'finished';
+    }, undefined, { timeout: 5000 });
     assert(`${scenario.name}: pending consent does not cover the booking dialog`,
       !(await page.locator('.cookie-consent').isVisible()));
     assert(`${scenario.name}: floating help does not cover the booking dialog`,
