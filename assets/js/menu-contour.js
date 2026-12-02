@@ -8,13 +8,17 @@ export const MENU_CONTOUR_COLORS = Object.freeze([
   'rgb(213, 91, 248)', 'rgb(255, 87, 210)', 'rgb(255, 105, 161)',
 ]);
 export const MENU_CONTOUR_TIMING = Object.freeze({ cycleMs: 6400, hueMs: 12800 });
-export const MENU_CONTOUR_FILTER = 'drop-shadow(0 0 0.7px rgba(213,255,235,.92)) drop-shadow(0 0 2.4px rgba(0,201,130,.85)) drop-shadow(0 0 4px rgba(0,138,95,.45))';
+export const MENU_CONTOUR_FILTER = 'drop-shadow(0 0 0.45px rgba(213, 255, 235, 0.73)) drop-shadow(0 0 1.15px rgba(0, 201, 130, 0.48)) drop-shadow(0 0 2px rgba(0, 138, 95, 0.2))';
 const TAIL = 78 / 180;
 const PAD = 16;
 const FALLBACK_SCALE = 0.325 / 0.48;
+const RIBBON_HALF_WIDTH = 0.32;
+const FALLBACK_HALF_WIDTH = RIBBON_HALF_WIDTH * FALLBACK_SCALE;
+const TRAIL_SIGMA = 0.86;
 const WEATHER_HOST = '.header-weather-widget[data-weather-widget]';
 const isContourTarget = target => target.id === 'mobile-nav' ||
-  target.getAttribute('data-price-breeds-toggle') !== null || target.classList.contains('weather-header-card__toggle');
+  target.getAttribute('data-price-breeds-toggle') !== null ||
+  target.classList.contains('weather-header-card__toggle');
 const instances = new WeakMap();
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
 const period = (time, duration) => ((time % duration) + duration) % duration / duration;
@@ -53,7 +57,7 @@ export function capsulePoint(width, height, fraction, side = -1, cornerRadius) {
   return shape && Number.isFinite(fraction) ? pointOnCapsule(shape, fraction, side) : null;
 }
 
-export function contourHalfWidth(progress, halfWidth = 0.325) {
+export function contourHalfWidth(progress, halfWidth = FALLBACK_HALF_WIDTH) {
   return progress <= 0 || progress >= 1 ? 0 : halfWidth * Math.sin(progress * Math.PI) ** 1.5;
 }
 
@@ -98,7 +102,7 @@ function ribbon(shape, head, side, halfWidth) {
   return outer.concat(inner.reverse());
 }
 
-export function buildContourFrame(width, height, timeMs, timing = MENU_CONTOUR_TIMING, halfWidth = 0.325, cornerRadius) {
+export function buildContourFrame(width, height, timeMs, timing = MENU_CONTOUR_TIMING, halfWidth = FALLBACK_HALF_WIDTH, cornerRadius) {
   const shape = geometry(width, height, cornerRadius);
   if (!shape) return null;
   const time = Number.isFinite(timeMs) ? timeMs : 0;
@@ -141,7 +145,7 @@ export function readContourReference(document, window) {
   return {
     colors: colors.length === 15 && colors.every(Boolean) ? colors : MENU_CONTOUR_COLORS,
     cycleMs: milliseconds(durations?.[0], 6400), hueMs: milliseconds(durations?.[1], 12800),
-    scale, halfWidth: 0.48 * scale, filter: style?.filter && style.filter !== 'none' ? style.filter : MENU_CONTOUR_FILTER,
+    scale, halfWidth: RIBBON_HALF_WIDTH * scale, filter: style?.filter && style.filter !== 'none' ? style.filter : MENU_CONTOUR_FILTER,
   };
 }
 
@@ -193,17 +197,17 @@ function drawFlash(context, x, y, pulse, size, ratio) {
   context.save();
   context.translate(x, y);
   context.scale(pulse.scale, pulse.scale);
-  context.globalAlpha = pulse.opacity;
+  context.globalAlpha = pulse.opacity * .76;
   const glow = context.createRadialGradient(0, 0, 0, 0, 0, size * 1.8);
   [['0', '#f8fff6'], ['0.12', '#dbffef'], ['0.36', '#53ffb5'], ['0.68', '#00ce8733'], ['1', '#00875900']]
     .forEach(([offset, color]) => glow.addColorStop(Number(offset), color));
   context.fillStyle = glow;
-  context.shadowColor = 'rgba(0,230,147,.55)';
-  context.shadowBlur = 4 * ratio;
+  context.shadowColor = 'rgba(0,230,147,.38)';
+  context.shadowBlur = 2.4 * ratio;
   polygon(context, [[0, -size], [size * 0.1, -size * 0.1], [size, 0], [size * 0.1, size * 0.1], [0, size], [-size * 0.1, size * 0.1], [-size, 0], [-size * 0.1, -size * 0.1]]);
   context.fill();
   context.beginPath();
-  context.arc(0, 0, 0.65, 0, Math.PI * 2);
+  context.arc(0, 0, 0.42, 0, Math.PI * 2);
   context.fillStyle = '#f6fff9';
   context.fill();
   context.restore();
@@ -221,10 +225,10 @@ function draw(record, elapsed, reference) {
   for (let index = 0; index <= 48; index += 1) { const point = capsulePoint(width - 1, height - 1, index / 48, -1, record.cornerRadius); outline.push([point.x, point.y]); }
   for (let index = 48; index >= 0; index -= 1) { const point = capsulePoint(width - 1, height - 1, index / 48, 1, record.cornerRadius); outline.push([point.x, point.y]); }
   polygon(context, outline);
-  context.lineWidth = 0.35;
-  context.strokeStyle = 'rgba(0,220,150,.06)';
-  context.shadowColor = `rgba(0,220,150,${0.22 * frame.halo})`;
-  context.shadowBlur = 5 * ratio;
+  context.lineWidth = 0.23;
+  context.strokeStyle = 'rgba(0,220,150,.04)';
+  context.shadowColor = `rgba(0,220,150,${0.12 * frame.halo})`;
+  context.shadowBlur = 2.8 * ratio;
   context.stroke();
   context.shadowColor = 'transparent';
   context.shadowBlur = 0;
@@ -239,11 +243,11 @@ function draw(record, elapsed, reference) {
       const shift = width + PAD * 2;
       context.save();
       context.translate(-shift, 0);
-      context.globalAlpha = frame.trailOpacity;
+      context.globalAlpha = frame.trailOpacity * .72;
       context.fillStyle = '#00e897';
       context.shadowColor = '#00e897';
       context.shadowOffsetX = shift * ratio;
-      context.shadowBlur = 2 * 1.3 * reference.scale * ratio;
+      context.shadowBlur = 2 * TRAIL_SIGMA * reference.scale * ratio;
       polygon(context, branch.trail);
       context.fill();
       context.restore();
@@ -258,7 +262,7 @@ function draw(record, elapsed, reference) {
     }
   }
   context.globalAlpha = 1;
-  const size = clamp(height * 0.12, 3, 5);
+  const size = clamp(height * 0.10, 2.1, 3.45);
   drawFlash(context, (width - 1) / 2, height - 1, frame.origin, size, ratio);
   drawFlash(context, (width - 1) / 2, 0, frame.meeting, size, ratio);
   context.restore();
@@ -314,7 +318,7 @@ export function initMenuContours(environment = globalThis) {
     const ratio = Math.min(3, positive(window.devicePixelRatio, 1) * positive(window.visualViewport?.scale, 1));
     record.width = width; record.height = height; record.ratio = ratio;
     record.timing = { cycleMs: milliseconds(style.getPropertyValue('--menu-contour-cycle'), reference.cycleMs), hueMs: reference.hueMs };
-    record.halfWidth = positive(Number.parseFloat(style.getPropertyValue('--menu-contour-half-width')), record.panel ? 1 : reference.halfWidth);
+    record.halfWidth = positive(Number.parseFloat(style.getPropertyValue('--menu-contour-half-width')), record.panel ? .17 : reference.halfWidth);
     record.cornerRadius = record.panel ? Math.max(0, (Number.parseFloat(style.borderTopLeftRadius) || 0) - 0.5) : undefined;
     record.canvas.width = Math.ceil((width + PAD * 2) * ratio);
     record.canvas.height = Math.ceil((height + PAD * 2) * ratio);
@@ -384,7 +388,8 @@ export function initMenuContours(environment = globalThis) {
     canvas.className = 'site-menu-contour';
     canvas.setAttribute('aria-hidden', 'true');
     const record = { target, canvas, context, visible: inView(target), panel: target.id === 'mobile-nav',
-      dirty: true, ratio: 0, width: 0, height: 0, elapsed: 0, lastTimestamp: null };
+      dirty: true, ratio: 0, width: 0, height: 0,
+      elapsed: 0, lastTimestamp: null };
     bindings.set(target, record); records.add(record);
     addStyle(target.getRootNode());
     target.setAttribute('data-menu-contour', 'pending');

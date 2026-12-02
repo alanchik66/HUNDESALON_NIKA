@@ -597,10 +597,27 @@ function conditionIntensity(weatherCode) {
   return 0;
 }
 
-function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode) {
+function periodForecast(samples, period) {
+  if (!samples || samples.temperature === null || samples.code === null) return null;
+  const isDay = period === 'day';
+  return {
+    temp_c: round(samples.temperature),
+    temp_f: celsiusToFahrenheit(samples.temperature),
+    weatherCode: samples.code,
+    condition: weatherApiCondition(samples.code, Number(isDay)),
+    ...(samples.cloudCount ? { avgcloud: round(samples.cloudTotal / samples.cloudCount) } : {}),
+    ...(samples.maxWindKph === null ? {} : {
+      maxwind_kph: round(samples.maxWindKph),
+      maxwind_mph: kilometresToMiles(samples.maxWindKph),
+    }),
+  };
+}
+
+function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode, conditionToken) {
   const groups = new Map();
   const oldestAllowed = Date.now() - 60 * 60 * 1000;
   const targetDates = forecastTargetDates(timeZone);
+  const coordinates = parseWeatherCoordinates(currentMeta?.latitude, currentMeta?.longitude);
 
   for (const entry of timeseries) {
     const timestamp = Date.parse(entry?.time || '');
@@ -612,7 +629,7 @@ function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode) {
     if (!groups.has(date)) {
       groups.set(date, []);
     }
-    groups.get(date).push(entry);
+    groups.get(date).push({ entry, timestamp });
   }
 
   const forecastDays = [];
@@ -626,10 +643,11 @@ function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode) {
     const visibilities = [];
     const windSpeeds = [];
     const precipitation = [];
+    const periodSamples = {};
     let representativeCode = 0;
     let representativeSeverity = 0;
 
-    for (const entry of entries) {
+    for (const { entry, timestamp } of entries) {
       const details = entry?.data?.instant?.details || {};
       const temperature = finiteNumber(details.air_temperature);
       const humidity = finiteNumber(details.relative_humidity);
@@ -652,6 +670,28 @@ function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode) {
         representativeSeverity = severity;
         representativeCode = code;
       }
+
+      if (!coordinates) continue;
+      const { phase } = solarPhase(timestamp, null, coordinates.latitude, coordinates.longitude);
+      if (phase === 'unavailable') continue;
+      const isDay = phase === 'day';
+      const period = periodSamples[isDay ? 'day' : 'night'] ||= {
+        temperature: null, code: null, cloudTotal: 0, cloudCount: 0, maxWindKph: null,
+      };
+      if (temperature !== null) {
+        const extreme = isDay ? Math.max : Math.min;
+        period.temperature = period.temperature === null ? temperature : extreme(period.temperature, temperature);
+      }
+      const validCloudCover = cloudCover !== null && cloudCover >= 0 && cloudCover <= 100;
+      if (validCloudCover) {
+        period.cloudTotal += cloudCover;
+        period.cloudCount += 1;
+      }
+      if (windSpeed !== null && windSpeed >= 0) period.maxWindKph = Math.max(period.maxWindKph ?? 0, windSpeed * 3.6);
+      if ((conditionToken(entry) || validCloudCover) && (period.code === null || severity > conditionSeverity(period.code) ||
+        severity === conditionSeverity(period.code) && conditionIntensity(code) > conditionIntensity(period.code))) {
+        period.code = code;
+      }
     }
 
     if (!temperatures.length) {
@@ -666,6 +706,11 @@ function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode) {
     const maxWindKph = windSpeeds.length ? maximum(windSpeeds) : 0;
     const averageVisibility = visibilities.length ? average(visibilities) : 0;
     const averageHumidity = humidities.length ? average(humidities) : 0;
+    const periods = {};
+    for (const period of ['day', 'night']) {
+      const forecast = periodForecast(periodSamples[period], period);
+      if (forecast) periods[period] = forecast;
+    }
 
     forecastDays.push({
       date,
@@ -693,6 +738,7 @@ function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode) {
         weatherCode: representativeCode,
         condition: weatherApiCondition(representativeCode, 1),
         uv: 0,
+        ...(Object.keys(periods).length ? { periods } : {}),
       },
     });
   }
@@ -702,7 +748,7 @@ function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode) {
 
 function buildMetForecastDays(payload, timeZone, currentMeta) {
   return buildForecastDays(getMetTimeseries(payload), timeZone, currentMeta,
-    (entry, cloudCover) => weatherCodeFromMetSymbol(getMetSymbol(entry), cloudCover));
+    (entry, cloudCover) => weatherCodeFromMetSymbol(getMetSymbol(entry), cloudCover), getMetSymbol);
 }
 
 function buildBrightSkyForecastDays(payload, timeZone, currentMeta) {
@@ -722,7 +768,7 @@ function buildBrightSkyForecastDays(payload, timeZone, currentMeta) {
     },
   }));
   return buildForecastDays(timeseries, timeZone, currentMeta,
-    (entry, cloudCover) => weatherCodeFromBrightSky(entry.icon, cloudCover));
+    (entry, cloudCover) => weatherCodeFromBrightSky(entry.icon, cloudCover), entry => entry.icon);
 }
 
 function currentMetaToWeatherApi(meta) {
@@ -961,7 +1007,7 @@ export async function onRequest(context) {
     }
   }
   const cacheKey = new Request(
-    `https://weather-cache.hundesalon-nika.internal/v7/${location.latitude.toFixed(4)}/${location.longitude.toFixed(4)}/${encodeURIComponent(timeZone)}/${language}`
+    `https://weather-cache.hundesalon-nika.internal/v8/${location.latitude.toFixed(4)}/${location.longitude.toFixed(4)}/${encodeURIComponent(timeZone)}/${language}`
   );
   const cachedPayload = await readCachedPayload(cache, cacheKey);
   if (cachedPayload?.forecastStatus === 'complete' && hasCompleteForecast(cachedPayload.forecast?.forecastday, timeZone) &&

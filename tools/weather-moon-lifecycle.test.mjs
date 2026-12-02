@@ -12,7 +12,7 @@ const declarations = ['mountHeaderWeatherMoonScene', 'setHeaderWeatherOrbSource'
   return source.slice(...node.range);
 }).join('\n').replace('import(/* webpackIgnore: true */ url.href)', 'importMoon(url.href)');
 const state = body.filter(node => node.type === 'VariableDeclaration').flatMap(node => node.declarations.map(item => ({ kind: node.kind, item })))
-  .filter(({ item }) => ['headerWeatherMoonSceneModulePromise', 'headerWeatherMoonSceneModuleRetry'].includes(item.id.name))
+  .filter(({ item }) => ['HEADER_WEATHER_MOON_DISC_FRACTION', 'headerWeatherMoonSceneModulePromise', 'headerWeatherMoonSceneModuleRetry'].includes(item.id.name))
   .map(({ kind, item }) => `${kind} ${source.slice(...item.range)};`).join('\n');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
@@ -48,15 +48,19 @@ function harness() {
 const geo = { latitude: 51.23, longitude: 6.78, timeMs: 123456789, appearanceTimeMs: null };
 const config = value => ({ type: 'header-moon', geoState: value });
 
-test('physical Moon mounts a versioned 2D scene without starting the video or another animation loop', async () => {
+test('physical Moon mounts a versioned PNG presenter with a hidden 2D buffer', async () => {
   const h = harness(), orb = overlay();
   h.set(orb, 'moon', config(geo)); await settle();
   assert.equal(h.imports.length, 1); assert.equal(h.imports[0].pathname, '/assets/js/header-weather-moon-scene.js');
   assert.equal(h.imports[0].searchParams.get('v'), 'release&one');
   assert.equal(h.factories.length, 1); assert.equal(h.factories[0].canvas, orb.canvas);
+  assert.equal(h.factories[0].options.image, orb.image);
   assert.equal(h.factories[0].options.getTimeMs, h.clock); assert.equal(h.factories[0].options.isCurrent(), true);
-  assert.equal(orb.__moonScene, h.scenes[0]); assert.equal(orb.canvas.hidden, false); assert.equal(orb.image.hidden, true);
-  assert.equal(orb.video.hidden, true); assert.equal(orb.video.dataset.currentSrc, undefined); assert.equal(orb.dataset.moonScene, 'ready');
+  assert.equal(h.factories[0].options.terrainSize, 768);
+  assert.equal(h.factories[0].options.fallbackTerrainSize, 512);
+  assert.equal(orb.__moonScene, h.scenes[0]); assert.equal(orb.canvas.hidden, true); assert.equal(orb.image.hidden, true);
+  assert.equal(orb.video.hidden, true); assert.equal(orb.video.dataset.currentSrc, undefined); assert.equal(orb.dataset.moonScene, 'loading');
+  assert.equal(orb.classes.has('is-header-moon'), true);
   assert.equal(orb.classes.has('is-moon'), true); assert.equal(orb.classes.has('is-sun'), false);
   assert.equal(orb.__orbFrameScheduler, null); assert.deepEqual(h.frames, []);
 });
@@ -78,7 +82,7 @@ test('pending initialization coalesces and commits only the latest selected geo 
   assert.equal(h.factories[0].options.getGeoState(), changed, 'native pending work reads the latest selection before publication');
   const scene = h.createScene(); gate.resolve(scene); await settle();
   assert.equal(h.imports.length, 1); assert.equal(h.factories.length, 1); assert.equal(scene.inputs.at(-1), changed);
-  assert.equal(orb.__moonScene, scene); assert.equal(orb.dataset.moonScene, 'ready');
+  assert.equal(orb.__moonScene, scene); assert.equal(orb.dataset.moonScene, 'loading');
 });
 
 test('a hidden first terrain frame stays paused until an actual paint reports readiness', async () => {
@@ -127,7 +131,6 @@ test(`the phase reserve stays loading until terrain paint (${preparedPaused ? 'p
 test('a failed terrain preparation leaves terminal fallback rather than an endless pending surface', async () => {
   const h = harness(), orb = overlay(), mapsReady = deferred();
   h.factory(async () => {
-    orb.canvas.hidden = false;
     orb.canvas.dataset.moonDetail = 'loading';
     const scene = h.createScene(); scene.whenReady = mapsReady.promise;
     return scene;
@@ -135,29 +138,39 @@ test('a failed terrain preparation leaves terminal fallback rather than an endle
   h.set(orb, 'moon', config(geo));
   await settle();
   assert.equal(orb.dataset.moonScene, 'loading');
+  orb.image.hidden = false;
+  h.factories[0].options.onReady();
   orb.canvas.dataset.moonDetail = 'fallback';
   mapsReady.reject(new Error('Terrain unavailable'));
   await settle();
   assert.equal(orb.dataset.moonScene, 'failed');
   assert.equal(orb.__moonScene, h.scenes[0]);
   assert.equal(orb.__moonScene.disposed, 0);
-  assert.equal(orb.canvas.hidden, false, 'the phase reserve remains available after a terminal terrain error');
+  assert.equal(orb.image.hidden, false, 'the phase image remains available after a terminal terrain error');
+  assert.equal(orb.canvas.hidden, true);
   h.stop(orb);
 });
 
 test('a pending native terrain scene is published early, keeps its phase on failure and retries on the existing clock', async () => {
   const h = harness(), orb = overlay(), gate = deferred();
-  h.factory(async () => { orb.canvas.hidden = false; const scene = h.createScene(); scene.whenReady = gate.promise; return scene; });
+  h.factory(async () => { const scene = h.createScene(); scene.whenReady = gate.promise; return scene; });
   h.set(orb, 'moon', config(geo)); await settle();
   const scene = orb.__moonScene;
   assert.ok(scene, 'the existing clock can update the phase while terrain downloads');
   const selected = { ...geo, appearanceTimeMs: geo.timeMs + 86400000 };
   h.set(orb, 'moon', config(selected)); assert.equal(scene.inputs.at(-1), selected);
+  orb.image.hidden = false;
+  h.factories[0].options.onReady();
   orb.canvas.dataset.moonDetail = 'fallback'; gate.reject(new Error('Native decode timed out')); await settle();
-  assert.equal(orb.__moonScene, scene); assert.equal(scene.disposed, 0); assert.equal(orb.canvas.hidden, false);
+  assert.equal(orb.__moonScene, scene); assert.equal(scene.disposed, 0); assert.equal(orb.image.hidden, false);
   assert.equal(orb.dataset.moonScene, 'failed');
   h.tick(14000); h.set(orb, 'moon', config(geo)); assert.equal(scene.inputs.at(-1), geo); assert.equal(h.factories.length, 1);
-  h.factory(async () => { orb.canvas.dataset.moonDetail = 'terrain'; return h.createScene(); });
+  h.factory(async (canvas, options) => {
+    canvas.dataset.moonDetail = 'terrain';
+    options.image.hidden = false;
+    options.onReady();
+    return h.createScene();
+  });
   h.tick(15000); h.set(orb, 'moon', config(selected)); await settle();
   assert.equal(scene.disposed, 1); assert.equal(h.factories.length, 2); assert.equal(orb.dataset.moonScene, 'ready');
   h.stop(orb);
@@ -194,7 +207,12 @@ test('a module failure keeps the old baked video hidden and retries on a bounded
   assert.equal(orb.dataset.moonScene, 'failed'); assert.equal(orb.video.hidden, true); assert.equal(orb.canvas.hidden, true);
   for (const tick of [1000, 5000, 14999]) { h.tick(tick); h.set(orb, 'moon', config(geo)); }
   assert.equal(h.imports.length, 1);
-  h.importer(async () => ({ createHeaderWeatherMoonScene: async () => h.createScene() }));
+  h.importer(async () => ({ createHeaderWeatherMoonScene: async (canvas, options) => {
+    canvas.dataset.moonDetail = 'terrain';
+    options.image.hidden = false;
+    options.onReady();
+    return h.createScene();
+  } }));
   h.tick(15000); h.set(orb, 'moon', config(geo)); await settle();
   assert.equal(h.imports.length, 2); assert.equal(h.imports[1].searchParams.get('moon-retry'), '1');
   assert.equal(orb.dataset.moonScene, 'ready'); assert.equal(orb.video.hidden, true);

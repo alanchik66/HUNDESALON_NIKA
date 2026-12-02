@@ -2,6 +2,138 @@
  * Main interactive layer for the site.
  * Shared header, language navigation, and weather widget bootstrap live in site-shell.js.
  */
+(() => {
+  const key = 'hundesalon_nika_booking_draft_v1';
+  const bookingPath = /^\/(?:de|en|ru|uk)\/onlayn-bronirovanie(?:\.html)?$/;
+  const resumeHash = '#booking-draft';
+  let memoryDraft = null;
+  let useMemory = false;
+  let expanded = false;
+  let dock;
+
+  const isBookingPath = path => typeof path === 'string' && bookingPath.test(path);
+  const isDraftData = data => data !== null && typeof data === 'object' && !Array.isArray(data);
+  const isEnabled = () =>
+    !document.documentElement.dataset.disabledSections?.split(/\s+/).includes('booking') &&
+    (!document.querySelector('script[src="/__preview_visitor_actions.js"]') ||
+      document.documentElement.dataset.previewLocalBooking === 'true');
+  const isCurrent = draft =>
+    isBookingPath(draft?.path) && isBookingPath(window.location.pathname) &&
+    draft.path.replace(/\.html$/, '') === window.location.pathname.replace(/\.html$/, '');
+
+  const read = () => {
+    if (!isEnabled()) return null;
+    if (useMemory) return memoryDraft;
+    try {
+      const { path, data } = JSON.parse(window.sessionStorage.getItem(key) || 'null') || {};
+      return isBookingPath(path) && isDraftData(data) ? { path, data } : null;
+    } catch {
+      return memoryDraft;
+    }
+  };
+
+  const placeDock = () => {
+    if (!dock || dock.hidden) return;
+    const banner = document.querySelector('.cookie-consent');
+    const bannerRect = banner?.getBoundingClientRect();
+    const dockRect = dock.getBoundingClientRect();
+    const overlaps = bannerRect?.height > 0 && dockRect.width > 0 &&
+      dockRect.right > bannerRect.left && dockRect.left < bannerRect.right;
+    const clearance = overlaps ? bannerRect.height + (Number.parseFloat(getComputedStyle(banner).bottom) || 0) + 8 : 0;
+    dock.style.setProperty('--booking-draft-cookie-clearance', `${clearance}px`);
+  };
+
+  const updateDock = () => {
+    if (!dock) return;
+    const draft = read();
+    dock.hidden = expanded || !draft;
+    if (!draft) {
+      dock.removeAttribute('href');
+      dock.removeAttribute('aria-controls');
+      return;
+    }
+    dock.href = draft.path + resumeHash;
+    if (isCurrent(draft) && document.querySelector('#booking-modal:not([data-price-booking-flow])')) {
+      dock.setAttribute('aria-controls', 'booking-modal');
+    } else {
+      dock.removeAttribute('aria-controls');
+    }
+    placeDock();
+  };
+
+  const write = draft => {
+    memoryDraft = draft;
+    try {
+      if (draft) window.sessionStorage.setItem(key, JSON.stringify(draft));
+      else window.sessionStorage.removeItem(key);
+      useMemory = false;
+    } catch {
+      // Private or restricted storage still permits resuming without leaving this page.
+      useMemory = true;
+    }
+    updateDock();
+  };
+
+  window.HundesalonBookingDraft = {
+    read,
+    isCurrent,
+    save(data) {
+      if (isEnabled() && isBookingPath(window.location.pathname) && isDraftData(data)) {
+        write({ path: window.location.pathname, data });
+      }
+    },
+    clear() {
+      if (isEnabled()) write(null);
+    },
+    setExpanded(value) {
+      expanded = Boolean(value);
+      updateDock();
+    },
+  };
+
+  document.addEventListener('DOMContentLoaded', () => {
+    if (!isEnabled()) return;
+    const copy = {
+      de: 'Buchung fortsetzen',
+      en: 'Continue booking',
+      ru: 'Продолжить запись',
+      uk: 'Продовжити запис',
+    };
+    const arrow = document.createElement('span');
+    arrow.className = 'site-icon-arrow';
+    arrow.setAttribute('aria-hidden', 'true');
+    dock = document.createElement('a');
+    dock.className = 'booking-draft-dock';
+    dock.dataset.bookingDraftResume = '';
+    dock.hidden = true;
+    dock.append(arrow, copy[document.documentElement.lang.slice(0, 2)] || copy.en);
+    dock.addEventListener('click', event => {
+      if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+      if (isCurrent(read()) && !document.dispatchEvent(new Event('booking-draft:resume', { cancelable: true }))) {
+        event.preventDefault();
+      }
+    });
+    document.body.append(dock);
+    updateDock();
+    window.addEventListener('pageshow', updateDock);
+    window.addEventListener('resize', placeDock);
+    let consentBanner;
+    const resizeBanner = typeof window.ResizeObserver === 'function' ? new window.ResizeObserver(placeDock) : null;
+    const watchConsentBanner = () => {
+      const current = document.querySelector('body > .cookie-consent');
+      if (current === consentBanner) return;
+      resizeBanner?.disconnect();
+      consentBanner = current;
+      if (consentBanner) resizeBanner?.observe(consentBanner);
+      placeDock();
+    };
+    new MutationObserver(watchConsentBanner).observe(document.body, { childList: true });
+    watchConsentBanner();
+  });
+})();
+
 document.addEventListener('DOMContentLoaded', () => {
   // Older legal/blog pages still contain the retired entrance markup. Never
   // leave that blocking layer behind, including when the new loader is offline.
@@ -20,6 +152,24 @@ document.addEventListener('DOMContentLoaded', () => {
   const motionUrl = new URL('./motion-visibility.js', mainUrl);
   motionUrl.search = mainUrl.search;
   void import(motionUrl.href).catch(() => {});
+  let siteSelectModule;
+  const loadSiteSelect = () => {
+    if (!siteSelectModule) {
+      const url = new URL('./site-select.js', mainUrl);
+      url.search = mainUrl.search;
+      siteSelectModule = import(url.href).then(module => {
+        window.initSiteSelects = module.initSiteSelects;
+        window.refreshSiteSelect = module.refreshSiteSelect;
+        return module;
+      }, () => null);
+    }
+    return siteSelectModule;
+  };
+  window.initSiteSelects = () => loadSiteSelect().then(module => module?.initSiteSelects());
+  window.refreshSiteSelect = select => loadSiteSelect().then(module => module?.refreshSiteSelect(select));
+  if (document.querySelector('select:not([data-site-select-skip])')) {
+    window.HundesalonSiteSelectReady = window.initSiteSelects().catch(() => {});
+  }
   // Source previews and production pages share the same assistant launcher.
   // Production injects these assets at build time; do not load a second copy.
   if (!document.querySelector('link[href*="/ai-chat.css"]')) {
@@ -99,7 +249,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (node.nodeType === Node.ELEMENT_NODE && node.id === 'booking-modal') return;
       if (node.nodeType === Node.ELEMENT_NODE && node.id === 'preloader') return;
       // Fixed scroll controls must share the page scrollbar's outer stacking context.
-      if (node.nodeType === Node.ELEMENT_NODE && node.classList.contains('price-scroll-controls')) return;
+      if (node.nodeType === Node.ELEMENT_NODE && node.matches('.price-scroll-controls, .booking-draft-dock')) return;
       root.appendChild(node);
     });
 
@@ -638,7 +788,17 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('resize', syncPageLayout);
   window.addEventListener('load', syncPageLayout);
   const layoutHeader = document.querySelector('header.header');
-  if (layoutHeader && 'ResizeObserver' in window) new ResizeObserver(syncPageLayout).observe(layoutHeader);
+  if (layoutHeader && 'ResizeObserver' in window) {
+    let layoutResizeFrame = 0;
+    new ResizeObserver(() => {
+      if (layoutResizeFrame) return;
+      // The page track is itself observed and must not resize inside header delivery.
+      layoutResizeFrame = window.requestAnimationFrame(() => {
+        layoutResizeFrame = 0;
+        syncPageLayout();
+      });
+    }).observe(layoutHeader);
+  }
   syncPageLayout();
 
   if (burger && mobileNav && overlay) {
@@ -839,20 +999,31 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     window.addEventListener('site-shell:weather-ready', handleHeaderWeatherLayout);
-    window.addEventListener('site-shell:weather-toggle', handleHeaderWeatherLayout);
+    window.addEventListener('site-shell:weather-toggle', event => {
+      if (event.detail?.expanded === true && isMenuOpen()) {
+        closeMenu({ restoreFocus: false });
+        return;
+      }
+      if (window.innerWidth > 900 || isMenuOpen()) handleHeaderWeatherLayout();
+    });
     window.addEventListener('site-shell:social-ready', handleHeaderWeatherLayout);
     window.visualViewport?.addEventListener('resize', syncMobileNavLayout, { passive: true });
     window.visualViewport?.addEventListener('scroll', syncMobileNavLayout, { passive: true });
-    header?.addEventListener('transitionend', syncMobileNavLayout);
+    header?.addEventListener('transitionend', event => {
+      if (event.target === header) syncMobileNavLayout();
+    });
 
-    if (window.ResizeObserver) {
+    if (window.ResizeObserver && header) {
+      let navResizeFrame = 0;
       const headerResizeObserver = new ResizeObserver(() => {
-        handleHeaderWeatherLayout();
+        if (!isMenuOpen() || navResizeFrame) return;
+        // The contour observes the drawer itself. Apply its new dimensions outside resize delivery.
+        navResizeFrame = window.requestAnimationFrame(() => {
+          navResizeFrame = 0;
+          if (isMenuOpen()) handleHeaderWeatherLayout();
+        });
       });
-
-      if (header) {
-        headerResizeObserver.observe(header);
-      }
+      headerResizeObserver.observe(header);
     }
 
     // Делегирование на контейнер: работает надёжно даже при динамической перерисовке ссылок.
@@ -2118,442 +2289,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('resize', handleScroll, { passive: true });
   }
 
-  initSiteSelects();
 });
-
-function initSiteSelects() {
-  document.querySelectorAll('select:not([data-site-select-skip])').forEach(select => enhanceSiteSelect(select));
-}
-
-function enhanceSiteSelect(select) {
-  if (!(select instanceof Element) || select.tagName !== 'SELECT' || select.closest('.site-select')) {
-    return;
-  }
-
-  const wrapper = document.createElement('div');
-  wrapper.className = 'site-select';
-  if (select.classList.contains('price-configurator__select')) {
-    wrapper.classList.add('site-select--price');
-  }
-
-  select.parentNode?.insertBefore(wrapper, select);
-  wrapper.append(select);
-  select.classList.add('site-select__native');
-
-  const trigger = document.createElement('button');
-  trigger.type = 'button';
-  trigger.className = 'site-select__trigger';
-
-  const valueEl = document.createElement('span');
-  valueEl.className = 'site-select__value';
-
-  const arrow = document.createElement('span');
-  arrow.className = 'site-select__arrow';
-  arrow.setAttribute('aria-hidden', 'true');
-
-  trigger.append(valueEl, arrow);
-
-  const searchable = select.dataset.siteSelectSearch !== 'false' && select.matches(
-    '[data-site-select-search], [data-price-modal-breed], [data-booking-breed], select[name="pet_breed"], select[name="pet_species"]'
-  );
-  const selectLang = document.documentElement.lang.split('-')[0];
-  const searchCopy = ({
-    ru: { placeholder: 'Найти породу или вид', empty: 'Ничего не найдено. Измените запрос.' },
-    uk: { placeholder: 'Знайти породу або вид', empty: 'Нічого не знайдено. Змініть запит.' },
-    de: { placeholder: 'Rasse oder Tierart suchen', empty: 'Keine Treffer. Bitte die Suche ändern.' },
-    en: { placeholder: 'Search breed or animal', empty: 'No matches. Try another search.' },
-  })[selectLang] || { placeholder: 'Search breed or animal', empty: 'No matches. Try another search.' };
-  const menu = document.createElement(searchable ? 'div' : 'ul');
-  menu.className = 'site-select__menu';
-  menu.hidden = true;
-  const optionList = searchable ? document.createElement('ul') : menu;
-  optionList.setAttribute('role', 'listbox');
-  enhanceSiteSelect.nextId = (enhanceSiteSelect.nextId || 0) + 1;
-  optionList.id = `site-select-options-${enhanceSiteSelect.nextId}`;
-  trigger.setAttribute('aria-controls', optionList.id);
-  let searchInput = null;
-  let searchEmpty = null;
-  if (searchable) {
-    const searchField = document.createElement('label');
-    searchField.className = 'site-select__search-field';
-    searchInput = document.createElement('input');
-    searchInput.className = 'site-select__search-input';
-    searchInput.type = 'search';
-    searchInput.autocomplete = 'off';
-    searchInput.setAttribute('autocapitalize', 'off');
-    searchInput.spellcheck = false;
-    searchInput.placeholder = select.dataset.siteSelectSearchPlaceholder || searchCopy.placeholder;
-    searchInput.setAttribute('aria-label', searchInput.placeholder);
-    searchInput.setAttribute('role', 'combobox');
-    searchInput.setAttribute('aria-autocomplete', 'list');
-    searchInput.setAttribute('aria-controls', optionList.id);
-    searchInput.setAttribute('aria-expanded', 'false');
-    searchField.append(searchInput);
-    optionList.className = 'site-select__search-results';
-    searchEmpty = document.createElement('p');
-    searchEmpty.className = 'site-select__search-empty';
-    searchEmpty.setAttribute('role', 'status');
-    searchEmpty.textContent = searchCopy.empty;
-    searchEmpty.hidden = true;
-    menu.append(searchField, optionList, searchEmpty);
-  }
-
-  wrapper.append(trigger, menu);
-
-  const scrollRoot = document.querySelector('.site-scroll-root') || window;
-  const useFixedMenu = () => Boolean(wrapper.closest('[data-price-configurator], .price-configurator'));
-
-  const syncScrollable = () => {
-    // Closed lists have no visible geometry. Measuring after every option
-    // rebuild forced a document layout even though the menu was still hidden.
-    if (menu.hidden) return;
-    if (menu.scrollHeight > menu.clientHeight) {
-      menu.classList.add('is-scrollable');
-    } else {
-      menu.classList.remove('is-scrollable');
-    }
-  };
-
-  const resetMenuPosition = () => {
-    menu.classList.remove('site-select__menu--fixed');
-    menu.style.removeProperty('top');
-    menu.style.removeProperty('left');
-    menu.style.removeProperty('width');
-    menu.style.removeProperty('max-height');
-    menu.style.removeProperty('transform');
-    menu.style.removeProperty('transform-origin');
-  };
-
-  const positionMenu = () => {
-    if (!wrapper.classList.contains('is-open') || !useFixedMenu()) {
-      resetMenuPosition();
-      return;
-    }
-
-    const rect = trigger.getBoundingClientRect();
-    const gap = 8;
-    const viewportPad = 12;
-    const preferredMax = wrapper.classList.contains('site-select--price') ? 360 : 320;
-    const spaceBelow = window.innerHeight - rect.bottom - viewportPad;
-    const maxHeight = Math.max(140, Math.min(preferredMax, spaceBelow - gap));
-
-    menu.classList.add('site-select__menu--fixed');
-    menu.style.left = `${Math.max(viewportPad, rect.left)}px`;
-    menu.style.width = `${rect.width}px`;
-    menu.style.maxHeight = `${maxHeight}px`;
-    menu.style.top = `${rect.bottom + gap}px`;
-    menu.style.transform = 'none';
-    menu.style.transformOrigin = '50% 0';
-    syncScrollable();
-  };
-
-  const unbindMenuPosition = () => {
-    scrollRoot.removeEventListener('scroll', positionMenu, true);
-    window.removeEventListener('resize', positionMenu);
-  };
-
-  const label = select.labels?.[0] || select.closest('label');
-  if (label?.id) {
-    trigger.setAttribute('aria-labelledby', label.id);
-  } else if (label instanceof HTMLElement) {
-    const labelText = label.querySelector('.price-configurator__field-label, .complaint-form label, span')?.textContent?.trim();
-    if (labelText) {
-      trigger.setAttribute('aria-label', labelText);
-    }
-  } else if (select.getAttribute('aria-label')) {
-    trigger.setAttribute('aria-label', select.getAttribute('aria-label'));
-  }
-
-  const closeMenu = () => {
-    wrapper.classList.remove('is-open');
-    trigger.setAttribute('aria-expanded', 'false');
-    searchInput?.setAttribute('aria-expanded', 'false');
-    menu.hidden = true;
-    unbindMenuPosition();
-    resetMenuPosition();
-  };
-
-  const openMenu = () => {
-    if (trigger.disabled) return;
-    document.querySelectorAll('.site-select.is-open').forEach(node => {
-      if (node !== wrapper) {
-        if (node.closeSiteSelect) {
-          node.closeSiteSelect();
-          return;
-        }
-        node.classList.remove('is-open');
-        node.querySelector('.site-select__trigger')?.setAttribute('aria-expanded', 'false');
-        const otherMenu = node.querySelector('.site-select__menu');
-        if (otherMenu) {
-          otherMenu.hidden = true;
-          otherMenu.classList.remove('site-select__menu--fixed');
-        }
-      }
-    });
-    wrapper.classList.add('is-open');
-    trigger.setAttribute('aria-expanded', 'true');
-    searchInput?.setAttribute('aria-expanded', 'true');
-    menu.hidden = false;
-    if (searchInput) {
-      searchInput.value = '';
-      filterOptions();
-      menu.scrollTop = 0;
-    } else {
-      menu.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
-    }
-    requestAnimationFrame(() => {
-      positionMenu();
-      syncScrollable();
-      if (wrapper.classList.contains('is-open')) searchInput?.focus({ preventScroll: true });
-    });
-    scrollRoot.addEventListener('scroll', positionMenu, true);
-    window.addEventListener('resize', positionMenu);
-  };
-  wrapper.closeSiteSelect = closeMenu;
-
-  const getNavigableOptions = () => Array.from(optionList.querySelectorAll('.site-select__option'))
-    .filter(option => !option.hidden && option.getAttribute('aria-disabled') !== 'true');
-  const normalizeSearch = value => String(value || '').toLocaleLowerCase(selectLang || 'en')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-  const filterOptions = () => {
-    const query = searchInput?.value.trim() || '';
-    const normalizedQuery = normalizeSearch(query);
-    const scoreBreed = window.PriceBookingCatalog?.breedSearchScore;
-    const sourceOptions = new Map(Array.from(select.options).map(option => [option.value, option]));
-    optionList.querySelectorAll('.site-select__option').forEach(item => {
-      const sourceOption = sourceOptions.get(item.dataset.value);
-      const matches = !normalizedQuery || (scoreBreed
-        ? Number.isFinite(scoreBreed(item.textContent, query, selectLang))
-        : normalizedQuery.split(/\s+/).every(token => normalizeSearch(item.textContent).includes(token)));
-      item.hidden = Boolean(sourceOption?.hidden) || !matches;
-    });
-    optionList.querySelectorAll('.site-select__group').forEach(group => {
-      let sibling = group.nextElementSibling;
-      let hasOptions = false;
-      while (sibling && !sibling.classList.contains('site-select__group')) {
-        if (!sibling.hidden) hasOptions = true;
-        sibling = sibling.nextElementSibling;
-      }
-      group.hidden = !hasOptions;
-    });
-    if (searchEmpty) searchEmpty.hidden = getNavigableOptions().length > 0;
-    syncScrollable();
-  };
-  searchInput?.addEventListener('input', () => {
-    filterOptions();
-    menu.scrollTop = 0;
-  });
-
-  const syncFromNative = () => {
-    const focusedValue = optionList.contains(document.activeElement)
-      ? document.activeElement?.dataset.value
-      : undefined;
-    const selectedOption = select.options[select.selectedIndex];
-    valueEl.textContent = selectedOption?.textContent?.trim() || '';
-    trigger.disabled = select.disabled;
-    if (searchInput) searchInput.value = '';
-    optionList.replaceChildren();
-
-    const appendOption = option => {
-      const item = document.createElement('li');
-      item.className = 'site-select__option';
-      if (option.dataset.other === 'true' || option.classList.contains('site-select-option-other')) {
-        item.classList.add('site-select__option--other');
-      }
-      item.setAttribute('role', 'option');
-      item.dataset.value = option.value;
-      item.textContent = option.textContent;
-      item.setAttribute('aria-selected', option.selected ? 'true' : 'false');
-      item.setAttribute('aria-disabled', String(option.disabled));
-      item.hidden = option.hidden;
-      item.tabIndex = option.selected && !option.disabled ? 0 : -1;
-      optionList.append(item);
-    };
-
-    Array.from(select.children).forEach(child => {
-      if (child.tagName === 'OPTGROUP') {
-        const group = document.createElement('li');
-        group.className = 'site-select__group';
-        group.setAttribute('role', 'presentation');
-        group.textContent = child.label;
-        optionList.append(group);
-        Array.from(child.querySelectorAll('option')).forEach(appendOption);
-        return;
-      }
-      if (child.tagName === 'OPTION') {
-        appendOption(child);
-      }
-    });
-    filterOptions();
-    if (wrapper.classList.contains('is-open')) {
-      requestAnimationFrame(positionMenu);
-      if (focusedValue !== undefined) {
-        const replacement = getNavigableOptions().find(option => option.dataset.value === focusedValue);
-        (replacement || searchInput || trigger).focus({ preventScroll: true });
-      }
-    }
-    if (select.disabled) closeMenu();
-  };
-
-  const chooseValue = value => {
-    const option = Array.from(select.options).find(item => item.value === value);
-    if (select.disabled || !option || option.disabled || option.hidden) return;
-    const focusWasInMenu = menu.contains(document.activeElement);
-    const restoreTriggerFocus = () => {
-      if (focusWasInMenu && (document.activeElement === document.body || wrapper.contains(document.activeElement))) {
-        trigger.focus({ preventScroll: true });
-      }
-    };
-    if (select.value === value) {
-      closeMenu();
-      restoreTriggerFocus();
-      return;
-    }
-
-    const parentScrollHost = wrapper.closest('.modal-content, .client-registration-modal__content');
-    const parentScrollTop = parentScrollHost?.scrollTop;
-    const restoreParentScroll = () => {
-      if (parentScrollHost && typeof parentScrollTop === 'number' && parentScrollHost.scrollTop !== parentScrollTop) {
-        parentScrollHost.scrollTop = parentScrollTop;
-      }
-    };
-
-    select.value = value;
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    syncFromNative();
-    closeMenu();
-    restoreTriggerFocus();
-    restoreParentScroll();
-    requestAnimationFrame(restoreParentScroll);
-  };
-
-  trigger.addEventListener('click', () => {
-    wrapper.classList.contains('is-open') ? closeMenu() : openMenu();
-  });
-
-  menu.addEventListener('click', event => {
-    const option = event.target.closest('.site-select__option');
-    if (!option || option.hidden || option.getAttribute('aria-disabled') === 'true') return;
-    chooseValue(option.dataset.value || '');
-  });
-
-  menu.addEventListener(
-    'wheel',
-    event => {
-      if (event.ctrlKey || event.metaKey) return;
-
-      const delta = event.deltaY * (
-        event.deltaMode === WheelEvent.DOM_DELTA_LINE
-          ? 16
-          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-            ? menu.clientHeight
-            : 1
-      );
-      const maxScroll = Math.max(0, menu.scrollHeight - menu.clientHeight);
-      if (maxScroll > 0 && Math.abs(delta) > 0.01) {
-        menu.scrollTop = Math.max(0, Math.min(maxScroll, menu.scrollTop + delta));
-      }
-
-      event.preventDefault();
-      event.stopPropagation();
-    },
-    { passive: false }
-  );
-
-  menu.addEventListener('touchmove', event => event.stopPropagation(), { passive: true });
-
-  menu.addEventListener('keydown', event => {
-    const options = getNavigableOptions();
-    const currentIndex = options.indexOf(document.activeElement);
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      const next = options[Math.min(options.length - 1, currentIndex + 1)];
-      next?.focus({ preventScroll: true });
-      next?.scrollIntoView({ block: 'nearest' });
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (currentIndex === 0 && searchInput) searchInput.focus({ preventScroll: true });
-      else {
-        const prev = options[currentIndex < 0 ? options.length - 1 : Math.max(0, currentIndex - 1)];
-        prev?.focus({ preventScroll: true });
-        prev?.scrollIntoView({ block: 'nearest' });
-      }
-    }
-    if (event.key === 'Enter' || event.key === ' ') {
-      if (event.target === searchInput && event.key === ' ') return;
-      event.preventDefault();
-      const focused = document.activeElement;
-      if (focused === searchInput) {
-        if (options[0]) chooseValue(options[0].dataset.value || '');
-      } else if (focused?.classList.contains('site-select__option')) {
-        chooseValue(focused.dataset.value || '');
-      }
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      closeMenu();
-      trigger.focus({ preventScroll: true });
-    }
-  });
-
-  menu.addEventListener('focusin', event => {
-    const option = event.target.closest('.site-select__option');
-    if (!option) return;
-    menu.querySelectorAll('.site-select__option').forEach(node => {
-      node.setAttribute('aria-selected', node === option ? 'true' : 'false');
-      node.tabIndex = node === option ? 0 : -1;
-    });
-  });
-
-  trigger.addEventListener('keydown', event => {
-    if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      openMenu();
-      if (!searchInput) menu.querySelector('.site-select__option[aria-selected="true"]')?.focus({ preventScroll: true });
-    }
-    if (event.key === 'Escape') {
-      if (wrapper.classList.contains('is-open')) event.stopPropagation();
-      closeMenu();
-    }
-  });
-
-  const closeFromOutside = event => {
-    if (!wrapper.contains(event.target)) {
-      closeMenu();
-    }
-  };
-  document.addEventListener('pointerdown', closeFromOutside, { capture: true });
-  document.addEventListener('touchstart', closeFromOutside, { capture: true, passive: true });
-  document.addEventListener('click', closeFromOutside);
-
-  select.addEventListener('change', syncFromNative);
-  select.addEventListener('site-select:refresh', syncFromNative);
-
-  new MutationObserver(syncFromNative).observe(select, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ['disabled', 'value'],
-  });
-
-  trigger.setAttribute('aria-haspopup', 'listbox');
-  trigger.setAttribute('aria-expanded', 'false');
-  syncFromNative();
-}
-
-function refreshSiteSelect(select) {
-  if (!(select instanceof Element) || select.tagName !== 'SELECT') return;
-  if (!select.closest('.site-select')) {
-    enhanceSiteSelect(select);
-    return;
-  }
-  select.dispatchEvent(new Event('site-select:refresh'));
-}
-
-window.initSiteSelects = initSiteSelects;
-window.refreshSiteSelect = refreshSiteSelect;
 
 function updateStarVisibility() {
   const stars = document.querySelectorAll('.rating-stars');

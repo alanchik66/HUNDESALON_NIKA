@@ -27,6 +27,10 @@
   will-change: auto;
 }
 
+.services-grid[data-service-glass] > .service-card {
+  --service-glass-rim-width: var(--site-contour-hairline, 0.5px);
+}
+
 :is(.services-grid[data-service-glass] > .service-card, .admin-glass-area[data-service-glass] > .workspace)::before,
 :is(.services-grid[data-service-glass] > .service-card, .admin-glass-area[data-service-glass] > .workspace)::after,
 :is(.services-grid[data-service-glass] > .service-card, .admin-glass-area[data-service-glass] > .workspace) > .service-glass__lens {
@@ -43,7 +47,7 @@
   z-index: 3;
   width: auto;
   height: auto;
-  border: 1px solid var(--service-glass-rim-soft);
+  border: var(--service-glass-rim-width, 1px) solid var(--service-glass-rim-soft);
   background: none;
   opacity: 1;
   transition: none;
@@ -105,7 +109,7 @@
 
 @supports ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {
   :is(.services-grid[data-service-glass] > .service-card, .admin-glass-area[data-service-glass] > .workspace)::before {
-    padding: 1px;
+    padding: var(--service-glass-rim-width, 1px);
     border: 0;
     background: conic-gradient(
       from var(--service-glass-angle),

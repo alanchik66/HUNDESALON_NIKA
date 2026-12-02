@@ -804,6 +804,7 @@ for (const locale of locales) {
       const secondCard = page.locator('[data-price-categories] .price-card').nth(1);
       const firstDetailsToggle = firstCard.locator('[data-price-card-toggle]');
       const secondDetailsToggle = secondCard.locator('[data-price-card-toggle]');
+      const collapsedFirstHeight = await firstCard.evaluate(card => card.offsetHeight);
 
       await firstDetailsToggle.click();
       await page.waitForFunction(
@@ -882,6 +883,9 @@ for (const locale of locales) {
         null,
         { timeout: 5000 }
       );
+      await firstCard.locator('[data-price-card-details]').evaluate(details =>
+        Promise.allSettled(details.getAnimations().map(animation => animation.finished))
+      );
       const exclusiveDisclosureState = await page.evaluate(() => {
         const cards = [...document.querySelectorAll('[data-price-categories] .price-card')];
         const firstDetails = cards[0]?.querySelector('[data-price-card-details]');
@@ -890,6 +894,7 @@ for (const locale of locales) {
           firstCollapsed: cards[0]?.dataset.priceCardExpanded === 'false',
           firstHidden: firstDetails?.getAttribute('aria-hidden') === 'true',
           firstInert: Boolean(firstDetails?.hasAttribute('inert')),
+          firstCardHeight: cards[0]?.offsetHeight,
           secondExpanded: cards[1]?.dataset.priceCardExpanded === 'true',
         };
       });
@@ -901,6 +906,11 @@ for (const locale of locales) {
           && exclusiveDisclosureState.firstInert
           && exclusiveDisclosureState.secondExpanded,
         JSON.stringify(exclusiveDisclosureState)
+      );
+      assert(
+        `${locale} ${label}: a collapsed card keeps its own height while the next card is expanded`,
+        Math.abs(exclusiveDisclosureState.firstCardHeight - collapsedFirstHeight) <= 2,
+        `before=${collapsedFirstHeight}; after=${exclusiveDisclosureState.firstCardHeight}`
       );
 
       await secondDetailsToggle.click();

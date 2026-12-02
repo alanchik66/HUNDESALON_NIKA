@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { parse } from 'espree';
-import { solarPosition, moonPosition, projectSkyPosition, normalizeSolarDay, calculateSolarDay, solarPhase, solarNightWindow, solarPresentation } from '../assets/js/weather-solar-time.js';
+import { solarPosition, moonPosition, projectSkyPosition, normalizeSolarDay, calculateSolarDay, solarPhase, solarNightWindow, solarPresentation, solarSkyBackdrop } from '../assets/js/weather-solar-time.js';
 
 const date = '2026-11-05';
 const zone = 'Europe/Berlin';
@@ -24,6 +24,94 @@ const provider = {
 const day = normalizeSolarDay(provider, date, zone);
 const phaseAt = time => solarPhase(time, day, latitude, longitude);
 const minute = 60000;
+
+const backdropAt = (elevationDeg, hourAngleDeg, atmosphere) => solarSkyBackdrop({ elevationDeg, hourAngleDeg }, atmosphere);
+const colorChannels = color => color.split(' ').map(Number);
+
+test('sky backdrop follows the local Sun through each lighting stage and preserves 30% daylight transparency', () => {
+  const stages = [
+    [-22, -130, 'night'], [-15, -100, 'astronomical-twilight'], [-9, -80, 'nautical-twilight'],
+    [-3, -65, 'civil-twilight'], [1, -60, 'sunrise'], [11, -40, 'morning'],
+    [35, -30, 'day'], [16, 0, 'noon'], [11, 40, 'evening'], [1, 60, 'sunset'],
+    [-3, 65, 'civil-twilight'], [-22, 130, 'night'],
+  ];
+  for (const [elevation, hourAngle, phase] of stages) {
+    const palette = backdropAt(elevation, hourAngle);
+    assert.equal(palette.phase, phase);
+    if (elevation >= 7) assert.equal(palette.opacity, .7);
+  }
+  const noon = backdropAt(16, 0);
+  const [red, green, blue] = colorChannels(noon.top);
+  const [horizonRed, horizonGreen, horizonBlue] = colorChannels(noon.bottom);
+  assert.ok(blue > green && green > red, 'clear sky is blue');
+  assert.ok(horizonRed > red && horizonGreen > green && horizonBlue > blue, 'clear sky gets lighter toward the horizon');
+  assert.equal(noon.daylight, 1);
+  assert.equal(backdropAt(-3, 65).daylight, 0);
+  const sunriseDaylight = backdropAt(6, -45).daylight;
+  assert.ok(sunriseDaylight > 0 && sunriseDaylight < noon.daylight);
+  assert.notEqual(backdropAt(-3, -65).bottom, backdropAt(-3, 65).bottom, 'dawn and dusk have distinct tones');
+  assert.equal(backdropAt(NaN, 0), null, 'invalid solar data has no artificial daylight');
+});
+
+test('sky colors remain continuous at the horizon, twilight bounds and polar midnight', () => {
+  const distance = (one, other) => Math.max(...['top', 'bottom'].flatMap(key =>
+    colorChannels(one[key]).map((channel, index) => Math.abs(channel - colorChannels(other[key])[index]))));
+  for (const point of [-18, -17, -12, -9, -6, -2, -.833, 0, 1, 7, 10, 12, 18]) {
+    const before = backdropAt(point - .001, -65), after = backdropAt(point + .001, -65);
+    assert.ok(distance(before, after) <= 1, `continuous color at ${point}°`);
+    assert.ok(Math.abs(before.opacity - after.opacity) <= .001);
+    assert.ok(Math.abs(before.daylight - after.daylight) <= .001);
+    assert.ok(Math.abs(before.horizonGlow - after.horizonGlow) <= .0011, `continuous horizon glow at ${point}°`);
+    const overcast = { mode: 'overcast' };
+    assert.ok(distance(backdropAt(point - .001, -65, overcast), backdropAt(point + .001, -65, overcast)) <= 1,
+      `continuous overcast color at ${point}°`);
+  }
+  for (const elevation of [-8, 2, 13]) {
+    assert.ok(distance(backdropAt(elevation, 179.999), backdropAt(elevation, -179.999)) <= 1);
+  }
+});
+
+test('overcast daylight is softly lit while clouds preserve the solar phase and night remains dark', () => {
+  const atmosphere = { mode: 'overcast' };
+  const clear = backdropAt(16, 0);
+  const overcast = backdropAt(16, 0, atmosphere);
+  const night = backdropAt(-22, 130, atmosphere);
+  const chroma = color => Math.max(...color) - Math.min(...color);
+  const luminance = color => colorChannels(color).reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0);
+  assert.equal(overcast.phase, clear.phase);
+  assert.ok(chroma(colorChannels(overcast.top)) < chroma(colorChannels(clear.top)));
+  assert.ok(luminance(overcast.top) > luminance(clear.top));
+  assert.ok(luminance(overcast.bottom) > luminance(overcast.top));
+  assert.equal(night.phase, 'night');
+  assert.ok(luminance(night.bottom) < luminance(overcast.top) / 3);
+  assert.equal(overcast.opacity, .7);
+});
+
+test('the 16:03 Hamm sunset keeps blue and gold through broken clouds', () => {
+  const position = solarPosition(Date.parse('2026-12-01T15:03:00Z'), 51.68, 7.82);
+  const sunset = solarSkyBackdrop(position, { mode: 'overcast', starCloudCover: .50 });
+  assert.equal(sunset.phase, 'sunset');
+  const [skyRed, skyGreen, skyBlue] = colorChannels(sunset.top);
+  const [horizonRed, horizonGreen, horizonBlue] = colorChannels(sunset.bottom);
+  assert.ok(skyBlue > skyGreen + 25 && skyGreen > skyRed + 20);
+  assert.ok(horizonRed > horizonGreen + 35 && horizonGreen > horizonBlue + 30);
+  assert.deepEqual(sunset, solarSkyBackdrop(position, { mode: 'partly', starCloudCover: .50 }));
+});
+
+test('late twilight concentrates a cool horizon glow below a darker sky and attenuates it behind solid clouds', () => {
+  const brokenClouds = { starCloudCover: .75 };
+  const late = backdropAt(-9, 80, brokenClouds);
+  const [red, green, blue] = colorChannels(late.top);
+  const [horizonRed, horizonGreen, horizonBlue] = colorChannels(late.bottom);
+  assert.equal(late.phase, 'nautical-twilight');
+  assert.ok(red < 30 && blue > green && green > red);
+  assert.ok(horizonBlue > horizonGreen && horizonGreen > horizonRed && horizonBlue > blue);
+  assert.ok(late.horizonGlow > .7 && late.horizonGlow < backdropAt(-9, 80).horizonGlow);
+  assert.ok(backdropAt(-9, 80, { mode: 'overcast' }).horizonGlow < late.horizonGlow / 3);
+  assert.equal(backdropAt(-18, 100, brokenClouds).horizonGlow, 0);
+  assert.equal(backdropAt(1, 60, brokenClouds).horizonGlow, 0);
+  assert.equal(late.horizonGlow, backdropAt(-9, -80, brokenClouds).horizonGlow);
+});
 
 const sceneClock = readFile(new URL('../3d-weather-codrops-main/src/scene.mjs', import.meta.url), 'utf8').then(source => {
   const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'module', range: true });

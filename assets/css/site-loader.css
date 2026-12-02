@@ -34,18 +34,21 @@ html.site-loading body > :not(#preloader) *::after {
   transform-origin: 50% 50%;
 }
 .paw-loader__paw::before,
-.paw-loader__paw::after { content: ''; position: absolute; inset: 0; }
+.paw-loader__print::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--paw-atlas-image, none) var(--paw-column) var(--paw-row) / 400% 300% no-repeat;
+}
 .paw-loader__paw::before {
-  background-image: var(--paw-atlas-image, none);
-  background-size: 400% 300%;
-  background-position: var(--paw-column) var(--paw-row);
-  background-repeat: no-repeat;
+  mask-image: linear-gradient(#000 75%, transparent 98%);
 }
-.paw-loader__paw::after {
-  inset: 10% 18%;
-  background: var(--paw-print) center / contain no-repeat;
-  opacity: .62;
+.paw-loader__print {
+  z-index: 1;
+  opacity: .13;
+  filter: grayscale(1) brightness(.78) blur(.45px);
 }
-[data-paw-image-ready] .paw-loader__paw::after { opacity: 0; }
-.paw-loader__print { z-index: 1; background: center / contain no-repeat; opacity: .28; }
+.paw-loader__print::before {
+  mask-image: linear-gradient(#000 60%, transparent 82%);
+}
 .paw-loader--stopped { visibility: hidden; }

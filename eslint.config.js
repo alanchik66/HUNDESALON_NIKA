@@ -81,6 +81,10 @@ export default [
     },
   },
   {
+    files: ['assets/js/booking-draft-photo.js', 'assets/js/site-select.js', 'assets/js/weather-forecast-tile-*.js', 'assets/js/weather-rain-glass.js'],
+    languageOptions: { sourceType: 'module' },
+  },
+  {
     files: ['tools/**/*.{js,mjs,cjs}', '3d-weather-codrops-main/scripts/**/*.mjs', 'docs/vendor/obsidian/verify.mjs'],
     ignores: ['tools/_*.mjs', 'tools/ffmpeg/**', 'tools/ffmpeg_extract/**'],
     languageOptions: {

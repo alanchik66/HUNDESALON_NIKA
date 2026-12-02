@@ -2,7 +2,7 @@
 
 This private package is original project adapter code, not a renamed copy of
 picomatch. Its actual package name is `@hundesalon-nika/native-glob-matcher` and
-its only runtime dependency is the official, exact `minimatch@11.0.4` release.
+its only runtime dependency is the official, exact `minimatch@11.0.10` release.
 It contains no picomatch implementation, lifecycle scripts, downloaded parser,
 dynamic imports, code generation, or network access.
 
@@ -67,7 +67,7 @@ Relevant pinned upstream sources:
 - [Stylelint override matching](https://github.com/stylelint/stylelint/blob/18.0.0/lib/augmentConfig.mjs)
 - [tinyglobby crawler](https://github.com/SuperchupuDev/tinyglobby/blob/0.2.17/src/crawler.ts)
 - [tinyglobby scan consumers](https://github.com/SuperchupuDev/tinyglobby/blob/0.2.17/src/utils.ts)
-- [Official Minimatch API](https://github.com/isaacs/minimatch/blob/v11.0.4/README.md)
+- [Official Minimatch API](https://github.com/isaacs/minimatch/blob/v11.0.10/README.md)
 
 The release owner must additionally compare actual CSS file enumeration and run
 the existing lint gates after installing the replacement. A clean npm audit is

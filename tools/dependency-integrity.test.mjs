@@ -39,13 +39,13 @@ test('the lint toolchain contains the owned matcher instead of the removed parse
   }
   const metadata = JSON.parse(readFileSync(path.join(path.dirname(resolved), 'package.json'), 'utf8'));
   assert.equal(metadata.name, '@hundesalon-nika/native-glob-matcher');
-  assert.equal(metadata.dependencies.minimatch, '11.0.4');
+  assert.equal(metadata.dependencies.minimatch, '11.0.10');
   assert.equal(
     existsSync(path.join(path.dirname(resolved), 'lib/parse.js')),
     false,
     'legacy parser must not be shipped'
   );
-  assert.equal(packageMetadata('minimatch').version, '11.0.4');
+  assert.equal(packageMetadata('minimatch').version, '11.0.10');
   assert.equal(packageMetadata('stylelint').version, '18.0.0');
   assert.equal(packageMetadata('tinyglobby').version, '0.2.17');
 });

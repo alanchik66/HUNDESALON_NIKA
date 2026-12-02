@@ -21,17 +21,9 @@
     { name: 'guinea-pig', row: 2, mobile: 29, desktop: 43, wheelbase: 4.8, track: 1.6, stride: .55, cycle: 900 },
   ];
   const random = (min, max) => min + Math.random() * (max - min);
-  const footprint = (animal, front) => {
-    const count = animal === 'guinea-pig' && !front ? 3 : 4;
-    const toes = count === 3 ? [[28, 28], [50, 18], [72, 28]] : [[23, 35], [41, 22], [59, 22], [77, 35]];
-    const digits = toes.map(([x, y]) => `<ellipse data-digit="" cx="${x}" cy="${y}" rx="${animal === 'guinea-pig' ? 8 : 10}" ry="${animal === 'guinea-pig' ? 16 : 13}"/>`).join('');
-    const claws = animal === 'cat' ? '' : toes.map(([x, y]) => `<path data-claw="" d="M${x - 3} ${y - 16}q3 -12 6 0z"/>`).join('');
-    const pad = animal === 'cat'
-      ? '<path data-main-pad="" d="M25 65C24 55 34 50 41 51Q50 41 59 51C67 50 76 55 75 65L78 80C82 93 69 100 60 91C58 105 42 105 40 91C31 100 18 93 22 80Z"/>'
-      : animal === 'guinea-pig'
-        ? `<path data-main-pad="" d="M32 56Q50 44 68 56L73 ${front ? 79 : 87}Q65 103 50 99Q34 102 27 ${front ? 79 : 87}Z"/>`
-        : '<path data-main-pad="" d="M29 64Q36 49 45 53Q50 47 56 53Q66 50 72 66L78 83Q76 98 62 94Q50 101 37 94Q21 98 22 83Z"/>';
-    return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 112"><g fill="#d7c6a4">${digits}${claws}${pad}</g></svg>`)}")`;
+  const setAtlasCell = (node, column, row) => {
+    node.style.setProperty('--paw-column', `${column * 100 / 3}%`);
+    node.style.setProperty('--paw-row', `${row * 50}%`);
   };
   let atlasPromise;
   const prepareAtlas = view => {
@@ -40,6 +32,7 @@
       const image = new view.Image();
       let decoding = false;
       image.decoding = 'async';
+      image.fetchPriority = 'high';
       image.onload = () => {
         if (decoding) return;
         decoding = true;
@@ -63,7 +56,7 @@
     const tasks = new Set();
     const animations = new Map();
     const prints = new Set();
-    let stopped = false, disposed = false, paused = Boolean(ownerDocument.hidden), epoch = 0;
+    let atlasReady = false, stopped = false, disposed = false, paused = Boolean(ownerDocument.hidden), epoch = 0;
     let width = 0, height = 0, resizeTask = null, resolveReady;
     const ready = new Promise(resolve => { resolveReady = resolve; });
     const now = () => view.performance?.now() ?? Date.now();
@@ -95,7 +88,7 @@
       const token = epoch;
       let animation;
       try { animation = node.animate(frames, { duration, easing: 'linear', fill: 'forwards' }); }
-      catch { schedule(complete, duration); return; }
+      catch { return null; }
       animations.set(animation, node);
       if (paused) animation.pause();
       animation.finished.then(() => {
@@ -105,9 +98,11 @@
       }, () => animations.delete(animation));
       return animation;
     };
-    const transform = (foot, x, y, angle, scale = '1', roll = 0) =>
-      `translate3d(${(x - foot.width / 2).toFixed(2)}px, ${(y - foot.height / 2).toFixed(2)}px, 0) rotate(${angle.toFixed(2)}deg) perspective(800px) rotateX(${roll}deg) scale(${scale})`;
-    const leavePrint = (group, foot, x = foot.x, y = foot.y) => {
+    const transform = (foot, x, y, angle, scaleX = 1, scaleY = 1) => {
+      const toeOffset = (foot.height * .26).toFixed(2);
+      return `translate3d(${(x - foot.width / 2).toFixed(2)}px, ${(y - foot.height / 2).toFixed(2)}px, 0) rotate(${angle.toFixed(2)}deg) translateY(-${toeOffset}px) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)}) translateY(${toeOffset}px)`;
+    };
+    const leavePrint = (group, foot, stanceTime) => {
       if (stopped) return;
       const print = ownerDocument.createElement('span');
       print.className = 'paw-loader__print';
@@ -116,8 +111,8 @@
       print.setAttribute('aria-hidden', 'true');
       print.style.width = `${foot.width}px`;
       print.style.height = `${foot.height}px`;
-      print.style.backgroundImage = foot.image;
-      print.style.transform = transform(foot, x, y, foot.angle, '0.84');
+      setAtlasCell(print, foot.column, group.spec.row);
+      print.style.transform = transform(foot, foot.x, foot.y, foot.angle);
       stage.appendChild(print);
       prints.add(print);
       if (prints.size > 24) {
@@ -125,8 +120,14 @@
         for (const [animation, node] of animations) if (node === oldest) { animations.delete(animation); animation.cancel(); }
         oldest.remove(); prints.delete(oldest);
       }
-      animate(print, [{ opacity: .3, offset: 0 }, { opacity: .19, offset: .38 }, { opacity: 0, offset: 1 }],
-        random(1350, 1900), () => { prints.delete(print); print.remove(); });
+      const duration = stanceTime + random(740, 1040);
+      const remove = () => { prints.delete(print); print.remove(); };
+      // The next lift exposes the residue, then it dissipates into the glass.
+      if (!animate(print, [
+        { opacity: .13, offset: 0 },
+        { opacity: .13, offset: stanceTime / duration },
+        { opacity: 0, offset: 1 },
+      ], duration, remove)) schedule(remove, duration);
     };
     const pose = (group, foot, lead = 0) => {
       const radians = group.angle * Math.PI / 180;
@@ -145,10 +146,10 @@
       const flight = foot.flight;
       if (flight?.animation && animations.has(flight.animation)) {
         const progress = Math.max(0, Number(flight.animation.currentTime) || 0) / flight.duration;
-        // Bound the entire airborne path, including the slight lateral arc and roll.
+        // Bound the path between the two contacts, including foreshortening around the toes.
         // After contact the target is fixed; no per-frame DOM measurement is needed.
         points = progress < .25 ? [flight.start, flight.target] : [flight.target];
-        if (progress < .25) { scaleX = scaleY = 1.04; padding = foot.width * .06; }
+        if (progress < .25) { scaleX = scaleY = 1.04; padding = foot.height * .16; }
         else if (progress < .285) scaleX = 1.012;
       }
       const radians = foot.angle * Math.PI / 180;
@@ -243,48 +244,62 @@
       if (stage.isConnected === false) { stop(); return; }
       const generation = group.generation;
       const foot = group.feet[order[group.step % 4]];
-      group.step += 1;
-      group.node.dataset.lastFoot = foot.name;
       const radians = group.angle * Math.PI / 180;
-      const target = { x: foot.x + Math.sin(radians) * group.stride,
-        y: foot.y - Math.cos(radians) * group.stride, angle: foot.angle };
+      const forwardX = Math.sin(radians), forwardY = -Math.cos(radians);
+      const target = { x: foot.x + forwardX * group.stride,
+        y: foot.y + forwardY * group.stride, angle: foot.angle };
       const start = { x: foot.x, y: foot.y, angle: foot.angle };
-      const duration = group.spec.cycle * (motion?.matches ? 1.35 : 1);
+      const reduced = motion?.matches;
+      const duration = group.spec.cycle * (reduced ? 1.35 : 1);
       const beat = duration / 4;
       for (const [animation, node] of animations) if (node === foot.node) {
         animations.delete(animation); animation.cancel();
       }
-      const movement = (fraction, scale = '1', roll = 0, arc = 0) => transform(foot,
-        start.x + (target.x - start.x) * fraction + Math.cos(radians) * arc,
-        start.y + (target.y - start.y) * fraction + Math.sin(radians) * arc, start.angle, scale, roll);
-      const lift = motion?.matches ? '.985' : '.965';
-      const roll = motion?.matches ? 5 : 10;
+      // Project each pose around the toes. A planar transform keeps WebKit's
+      // compositor from stretching the receding sprite during interpolation.
+      const liftDepth = foot.height * (reduced ? .24 : .88);
+      const pitch = (reduced ? 18 : 46) * Math.PI / 180;
+      const movement = (advance, lift = 0, tilt = 0, scaleX = 1, scaleY = 1) => {
+        const distanceScale = 280 / (280 + liftDepth * lift);
+        return transform(foot, start.x + (target.x - start.x) * advance,
+          start.y + (target.y - start.y) * advance, start.angle,
+          distanceScale * scaleX, distanceScale * Math.cos(pitch * tilt) * scaleY);
+      };
       const animation = animate(foot.node, [
-        { transform: movement(0, '1'), opacity: 1, offset: 0, easing: 'ease-in' },
-        { transform: movement(.025, '.99', -roll), opacity: 1, offset: .035, easing: 'cubic-bezier(.35, 0, .55, 1)' },
-        { transform: movement(.55, lift, 0, foot.side * group.track * .035), opacity: 1, offset: .14, easing: 'ease-out' },
-        { transform: movement(.96, '.99', roll * .6), opacity: 1, offset: .225, easing: 'ease-out' },
-        { transform: movement(1, '1.012, .995'), opacity: 1, offset: .25, easing: 'ease-out' },
-        { transform: movement(1, '1'), opacity: 1, offset: .285 },
-        { transform: movement(1, '1'), opacity: 1, offset: 1 },
+        { transform: movement(0), opacity: 1, offset: 0, easing: 'ease-out' },
+        { transform: movement(0, 0, .75), opacity: 1, offset: .045, easing: 'ease-in' },
+        { transform: movement(0, .34, 1, .99, .98), opacity: reduced ? .98 : .94, offset: .08, easing: 'ease-in' },
+        { transform: movement(.50, 1, .75, .98, reduced ? .98 : .95), opacity: reduced ? .96 : .88, offset: .14 },
+        { transform: movement(.92, .58, .44, .99, .98), opacity: reduced ? .98 : .93, offset: .195, easing: 'ease-out' },
+        { transform: movement(1, .20, .23, .99), opacity: .99, offset: .225, easing: 'ease-in' },
+        { transform: movement(1, 0, 0, 1.012, .995), opacity: 1, offset: .25, easing: 'ease-out' },
+        { transform: movement(1), opacity: 1, offset: .285 },
+        { transform: movement(1), opacity: 1, offset: 1 },
       ], duration, () => {
         if (group.generation !== generation) return;
         Object.assign(foot, target);
         foot.node.style.transform = transform(foot, foot.x, foot.y, foot.angle);
         foot.node.style.opacity = '1';
       });
+      // A browser without Web Animations keeps the photographed stance in place.
+      if (!animation) return;
+      group.step += 1;
+      group.node.dataset.lastFoot = foot.name;
       foot.flight = { animation, start, target, duration };
-      schedule(() => {
+      const land = () => {
         if (group.generation !== generation) return;
+        if (animations.has(animation)) {
+          const remaining = beat - (Number(animation.currentTime) || 0);
+          // A delayed first painted frame must not stamp a footprint in the air.
+          if (remaining > 0) { schedule(land, Math.max(12, remaining)); return; }
+        }
         Object.assign(foot, target);
         foot.node.style.transform = transform(foot, foot.x, foot.y, foot.angle);
-        leavePrint(group, foot);
-      }, duration * .25);
-      schedule(() => {
-        if (group.generation !== generation) return;
+        leavePrint(group, foot, duration - beat);
         if (group.feet.every(candidate => !footVisible(candidate))) { startRoute(); return; }
         step(group);
-      }, beat);
+      };
+      schedule(land, beat);
     };
     const layout = () => {
       if (stopped) return;
@@ -299,7 +314,7 @@
       startRoute(true, true);
     };
     const onResize = () => {
-      if (!stopped && !resizeTask) resizeTask = schedule(() => { resizeTask = null; layout(); }, 70);
+      if (!stopped && atlasReady && !resizeTask) resizeTask = schedule(() => { resizeTask = null; layout(); }, 70);
     };
     const onVisibility = () => {
       if (stopped || paused === Boolean(ownerDocument.hidden)) return;
@@ -354,12 +369,9 @@
         paw.className = 'paw-loader__paw';
         paw.dataset.animal = spec.name;
         paw.dataset.foot = definition.name;
-        paw.style.setProperty('--paw-column', `${definition.column * 100 / 3}%`);
-        paw.style.setProperty('--paw-row', `${spec.row * 50}%`);
-        const image = footprint(spec.name, definition.front);
-        paw.style.setProperty('--paw-print', image);
+        setAtlasCell(paw, definition.column, spec.row);
         node.appendChild(paw);
-        group.feet.push({ ...definition, node: paw, image });
+        group.feet.push({ ...definition, node: paw });
       }
       groups.push(group);
       stage.appendChild(node);
@@ -368,12 +380,13 @@
     view.addEventListener('resize', onResize, { passive: true });
     view.addEventListener('orientationchange', onResize);
     view.addEventListener('pagehide', stop);
-    layout();
     prepareAtlas(view).then(decoded => {
       if (stopped || disposed) return;
       if (decoded) {
+        atlasReady = true;
         stage.style.setProperty('--paw-atlas-image', `url("${atlasUrl.href}")`);
         stage.setAttribute('data-paw-image-ready', '');
+        layout();
       }
       resolveReady(decoded);
     });

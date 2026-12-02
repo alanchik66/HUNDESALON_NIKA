@@ -118,6 +118,12 @@ test('both panels share one full-sky layer below text and above clouds, includin
   }
 });
 
+test('fog uses the shared screen target when the Sun is moved to make room for the Moon', () => {
+  const f = fixture();
+  applySkyFog(f.overlay, { active: true, sky: sky(20, 0, 1) }, fog(.5), { x: 252, y: 120 });
+  assert.equal(f.layer().children[1].style.transform, 'translate(80.000px,-37.400px)');
+});
+
 test('fog keeps its raised coverage while its halo follows the rendered widget Sun', () => {
   const diameter = 68 * .247 * 2;
   for (const preview of [true, false]) for (const rise of [0, 36, 80]) for (const availableHeight of [null, 62, diameter + .25, diameter - 12]) {
@@ -172,7 +178,7 @@ test('night keeps fog but removes solar halo even when the Sun clock part is ina
   const f = fixture();
   applySkyFog(f.overlay, { active: false, opacity: 0, sky: sky(-30) }, fog(.1));
   assert.ok(f.layer()); assert.equal(f.layer().children[1].style.opacity, '0');
-  assert.equal(f.layer().children[0].style.backgroundColor, 'rgb(12,20,27)');
+  assert.equal(f.layer().children[0].style.getPropertyValue('--weather-fog-color'), '12 20 27');
 });
 
 test('clear/remount, missing style, owner replacement and disconnection clean up without retaining stale fog', () => {

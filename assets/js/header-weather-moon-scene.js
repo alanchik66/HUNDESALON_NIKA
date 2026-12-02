@@ -69,21 +69,31 @@ export function lunarTerrainVisibility(maps, position, sun, height) {
   return visibility;
 }
 
-export function canonicalLunarView(lighting) {
-  const angle = Math.atan2(lighting.northDirection.x, lighting.northDirection.y), c = Math.cos(angle), s = Math.sin(angle);
+function rotateLunarView(axes, angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
   const rotate = v => ({ x: c * v.x - s * v.y, y: s * v.x + c * v.y, z: v.z });
-  return { angle, x: rotate(lighting.bodyToView.x), y: rotate(lighting.bodyToView.y), z: rotate(lighting.bodyToView.z) };
+  return { x: rotate(axes.x), y: rotate(axes.y), z: rotate(axes.z) };
+}
+
+export function canonicalLunarView(lighting) {
+  const angle = Math.atan2(lighting.northDirection.x, lighting.northDirection.y);
+  return { angle, ...rotateLunarView(lighting.bodyToView, angle) };
 }
 
 function reflectedSunlight(incidence, emission) {
   return incidence > 0 ? .15 * incidence + 1.7 * incidence / (incidence + emission) : 0;
 }
 
-function* lunarRasterRows(lighting, maps, { size = 384, discFraction = .51, earthshine = true, terrain = true } = {}) {
+function* lunarRasterRows(lighting, maps, {
+  size = 384, discFraction = .51, earthshine = true, terrain = true, screenRoll, displayGrade = false,
+} = {}) {
   const data = new Uint8ClampedArray(size * size * 4);
   const stats = { pixels: 0, sunlit: 0, terrainShadow: 0, earthshine: 0, renderSize: size };
   if (!lighting.valid) return { data, width: size, height: size, stats };
-  const view = canonicalLunarView(lighting);
+  // Raster axes use y-up, while a positive screen roll is clockwise.
+  const view = Number.isFinite(screenRoll)
+    ? rotateLunarView(lighting.bodyToView, -screenRoll)
+    : canonicalLunarView(lighting);
   const radius = size * discFraction / 2, center = size / 2;
   const sun = lighting.sunDirectionBody, observer = lighting.observerDirectionBody;
   const beta = Math.acos(clamp(1 - 2 * lighting.illuminatedFraction, -1, 1));
@@ -128,6 +138,16 @@ function* lunarRasterRows(lighting, maps, { size = 384, discFraction = .51, eart
       // Stretch the sunlit albedo midtones while leaving Earthshine unchanged.
       const sunlitAlbedo = terrain ? albedo * (1 + .50 * (albedo - .26)) : albedo;
       data[offset + channel] = encode(3.2 * (sunlitAlbedo * displayDirect + albedo * earth * [.84, .96, 1.12][channel]));
+    }
+    if (displayGrade) {
+      // Apply the former display filter to RGB alone, before alpha compositing.
+      const red = Math.min(255, data[offset] * 1.18);
+      const green = Math.min(255, data[offset + 1] * 1.18);
+      const blue = Math.min(255, data[offset + 2] * 1.18);
+      const gray = .213 * red + .715 * green + .072 * blue;
+      data[offset] = gray + (red - gray) * 1.08;
+      data[offset + 1] = gray + (green - gray) * 1.08;
+      data[offset + 2] = gray + (blue - gray) * 1.08;
     }
     data[offset + 3] = Math.round(255 * coverage);
       stats.pixels++; if (direct > .01) stats.sunlit++;
@@ -220,9 +240,79 @@ async function loadMaps() {
   }
 }
 
-function sharedMaps() {
+export function sharedLunarMaps() {
   if (!mapsPromise) mapsPromise = loadMaps().catch(error => { mapsPromise = null; throw error; });
   return mapsPromise;
+}
+
+function createLunarImagePresenter(image) {
+  const view = image.ownerDocument.defaultView;
+  const pending = new Set();
+  let visibleUrl;
+
+  return {
+    async paint(canvas, fraction, detail, current) {
+      const controller = new globalThis.AbortController();
+      const timer = setTimeout(() => controller.abort(new globalThis.DOMException('Lunar PNG timed out.', 'TimeoutError')), 15000);
+      pending.add(controller);
+      let url, probe;
+      try {
+        const blob = await mapStage(new Promise(resolve => canvas.toBlob(resolve, 'image/png')), controller.signal);
+        if (!current()) return false;
+        if (!blob) throw new Error('Lunar PNG encoding failed.');
+        url = view.URL.createObjectURL(blob);
+        probe = new view.Image();
+        probe.src = url;
+        await mapStage(probe.decode(), controller.signal);
+        if (!current()) return false;
+
+        image.style.setProperty('--lunar-image-size', `${fraction * 100}%`);
+        image.dataset.moonDetail = detail;
+        image.src = url;
+        image.hidden = false;
+        if (visibleUrl) view.URL.revokeObjectURL(visibleUrl);
+        visibleUrl = url;
+        return true;
+      } finally {
+        clearTimeout(timer);
+        pending.delete(controller);
+        if (url && url !== visibleUrl) {
+          probe?.removeAttribute('src');
+          view.URL.revokeObjectURL(url);
+        }
+      }
+    },
+    dispose() {
+      for (const controller of pending) controller.abort();
+      pending.clear();
+      if (!visibleUrl) return;
+      if (image.getAttribute('src') === visibleUrl) {
+        image.hidden = true;
+        image.removeAttribute('src');
+        image.style.removeProperty('--lunar-image-size');
+        delete image.dataset.moonDetail;
+      }
+      view.URL.revokeObjectURL(visibleUrl);
+      visibleUrl = undefined;
+    },
+  };
+}
+
+// Daylight sky already fills the line of sight. Add reflected lunar light without an opaque shadow.
+export function applyLunarDaylight(data, daylight) {
+  const night = 1 - daylight;
+  for (let i = 0; i < data.length; i += 4) {
+    if (!data[i + 3]) continue;
+    const luminance = .213 * data[i] + .715 * data[i + 1] + .072 * data[i + 2];
+    const light = daylight * Math.max(0, (luminance - 24) / 231);
+    const opacity = night + light;
+    if (opacity > 0) {
+      for (let channel = 0; channel < 3; channel++) {
+        data[i + channel] = (data[i + channel] * night + 255 * light) / opacity;
+      }
+    }
+    data[i + 3] *= opacity;
+  }
 }
 
 class HeaderWeatherMoonScene {
@@ -230,11 +320,13 @@ class HeaderWeatherMoonScene {
     this.canvas = canvas; this.maps = maps; this.options = options; this.geoState = { ...options.geoState };
     this.context = canvas.getContext('2d');
     if (!this.context) throw new Error('Lunar native canvas unavailable.');
+    this.imagePresenter = options.image ? createLunarImagePresenter(options.image) : null;
     this.workClient = createLunarWorkClient(canvas.ownerDocument?.defaultView);
     this.owner = Symbol('lunar surface'); canvas.__moonSurfaceOwner = this.owner;
-    this.disposed = false; this.lastRaster = null; this.angle = null; this.contextVersion = 0;
-    canvas.width = options.size || 384; canvas.height = canvas.width;
-    canvas.style.cssText = 'position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;max-height:none;pointer-events:none;transform-origin:50% 50%!important;filter:none!important;mix-blend-mode:normal!important;transition:rotate 1s linear!important';
+    this.disposed = false; this.lastRaster = null; this.contextVersion = 0;
+    this.phaseSize = options.size || 384;
+    canvas.width = this.phaseSize; canvas.height = this.phaseSize;
+    canvas.style.cssText = 'position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;max-height:none;pointer-events:none;mix-blend-mode:normal!important';
     this.renderFrame(true);
   }
 
@@ -266,24 +358,33 @@ class HeaderWeatherMoonScene {
   renderFrame(force = false) {
     if (this.disposed || this.canvas.__moonSurfaceOwner !== this.owner || !this.canvas.isConnected
       || !this.isVisible() || this.options.isCurrent?.() === false || this.options.signal?.aborted) return false;
-    this.canvas.style.setProperty('transition', this.canvas.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'none' : 'rotate 1s linear', 'important');
     const { latitude, longitude, time, changed: contextChanged } = this.readRequest();
     const lighting = lunarLighting(time, latitude, longitude);
     if (!lighting.valid) return false;
     this.lighting = lighting;
-    const view = canonicalLunarView(lighting);
-    const angle = view.angle + (this.options.skyProjection === 'dome' ? lighting.skyDomeRollRad : 0);
-    this.angle = this.angle === null ? angle : this.angle + Math.atan2(Math.sin(angle - this.angle), Math.cos(angle - this.angle));
-    this.canvas.style.rotate = `${this.angle}rad`;
+    const screenRoll = this.options.skyProjection === 'dome' ? lighting.skyDomeRollRad : 0;
+    const daylight = this.imagePresenter ? clamp(Number(this.geoState.daylight) || 0) : 0;
+    const orientation = Math.atan2(lighting.northDirection.x, lighting.northDirection.y) + screenRoll;
     // Live clock ticks coalesce behind finite work; a selected city/time or a
     // clock correction supersedes stale work immediately, including during mount.
     if (this.renderJob && !force && !contextChanged) { this.renderPending = true; return false; }
-    const sample = [...Object.values(lighting.sunDirectionBody), ...Object.values(lighting.observerDirectionBody)], version = this.contextVersion;
+    const sample = [
+      ...Object.values(lighting.sunDirectionBody), ...Object.values(lighting.observerDirectionBody),
+      Math.cos(orientation), Math.sin(orientation), daylight,
+    ];
+    const version = this.contextVersion;
     const changed = !this.lastRaster || this.lastRaster.maps !== this.maps || this.lastRaster.contextVersion !== version
       || sample.some((value, index) => Math.abs(value - this.lastRaster.sample[index]) > .0008);
     if (!force && !contextChanged && !changed && Math.abs(time - this.lastRaster.time) < 15000) return false;
     const maps = this.maps;
-    const options = { size: this.canvas.width, discFraction: this.options.discFraction ?? .51, terrain: maps !== loadingMaps };
+    const terrain = maps !== loadingMaps;
+    const options = {
+      size: terrain ? this.options.terrainSize ?? this.phaseSize : this.phaseSize,
+      discFraction: this.options.discFraction ?? .51,
+      terrain,
+      screenRoll,
+      displayGrade: true,
+    };
     const job = Symbol('lunar raster'); this.renderJob = job;
     this.renderPending = false; this.renderError = null;
     this.canvas.dataset.moonRenderState = 'rendering';
@@ -291,34 +392,69 @@ class HeaderWeatherMoonScene {
       && this.isVisible() && !this.options.signal?.aborted && this.options.isCurrent?.() !== false;
     const paint = (frame, surfaceMaps = maps) => {
       if (!current()) return false;
-      const image = this.context.createImageData(frame.width, frame.height); image.data.set(frame.data); this.context.putImageData(image, 0, 0);
-      this.stats = frame.stats;
-      this.lastRaster = { time, sample, maps: surfaceMaps, contextVersion: version };
-      this.canvas.dataset.moonRenderer = 'native-terrain';
-      this.canvas.dataset.moonIlluminated = lighting.illuminatedFraction.toFixed(6);
-      this.canvas.dataset.moonRenderedAt = String(time);
-      this.canvas.dataset.moonShadowPixels = String(frame.stats.terrainShadow);
-      this.canvas.dataset.moonEarthshine = frame.stats.earthshine.toFixed(6);
-      this.canvas.dataset.moonDetail = surfaceMaps === loadingMaps ? (this.mapError ? 'fallback' : 'loading') : 'terrain';
-      this.canvas.dataset.moonRenderState = 'ready';
-      this.canvas.dataset.moonRenderBackend = frame.backend || (surfaceMaps === loadingMaps ? 'phase' : 'main');
-      if (surfaceMaps !== loadingMaps) this.options.onReady?.();
-      return true;
+      const image = this.context.createImageData(frame.width, frame.height);
+      image.data.set(frame.data);
+      if (daylight > 0) applyLunarDaylight(image.data, daylight);
+      // Crop the PNG around the existing antialiased disk without resampling any pixels.
+      const inset = this.imagePresenter ? Math.max(0, Math.floor((frame.width * (1 - options.discFraction) - 4) / 2)) : 0;
+      const size = frame.width - 2 * inset;
+      if (this.canvas.width !== size || this.canvas.height !== size) {
+        this.canvas.width = this.canvas.height = size;
+      }
+      this.context.putImageData(image, -inset, -inset);
+      const detail = surfaceMaps === loadingMaps ? (this.mapError ? 'fallback' : 'phase') : 'terrain';
+      const commit = () => {
+        this.stats = frame.stats;
+        this.lastRaster = { time, sample, maps: surfaceMaps, contextVersion: version };
+        this.canvas.dataset.moonRenderer = 'native-terrain';
+        this.canvas.dataset.moonIlluminated = lighting.illuminatedFraction.toFixed(6);
+        this.canvas.dataset.moonRenderedAt = String(time);
+        this.canvas.dataset.moonShadowPixels = String(frame.stats.terrainShadow);
+        this.canvas.dataset.moonEarthshine = frame.stats.earthshine.toFixed(6);
+        this.canvas.dataset.moonDetail = detail === 'phase' ? 'loading' : detail;
+        this.canvas.dataset.moonRenderState = 'ready';
+        this.canvas.dataset.moonRenderBackend = frame.backend || (surfaceMaps === loadingMaps ? 'phase' : 'main');
+        if (this.imagePresenter || surfaceMaps !== loadingMaps) this.options.onReady?.();
+        return true;
+      };
+      return this.imagePresenter
+        ? this.imagePresenter.paint(this.canvas, size / frame.width, detail, current).then(displayed => displayed && current() && commit())
+        : commit();
     };
-    if (this.maps === loadingMaps) {
-      const painted = paint(renderLunarPixels(lighting, maps, options)); this.renderJob = null;
-      this.whenRendered = Promise.resolve(painted);
+    const settle = promise => promise.catch(error => {
+      if (this.renderJob === job) this.renderError = error;
+      return false;
+    }).then(painted => {
+      if (this.renderJob === job) {
+        const active = current();
+        this.renderJob = null;
+        if (!painted) this.canvas.dataset.moonRenderState = this.renderError ? 'failed' : 'paused';
+        const pending = this.renderPending; this.renderPending = false;
+        if (pending && active) this.renderFrame();
+      }
+      return painted;
+    });
+    if (!terrain) {
+      const painted = paint(renderLunarPixels(lighting, maps, options));
+      if (this.imagePresenter) this.whenRendered = settle(Promise.resolve(painted));
+      else {
+        this.renderJob = null;
+        this.whenRendered = Promise.resolve(painted);
+      }
     } else {
-      // A scene first created in a hidden tab has no committed surface yet.
-      // Show its current physical phase immediately when that tab resumes.
-      if (!this.lastRaster) paint(renderLunarPixels(lighting, loadingMaps, { ...options, terrain: false }), loadingMaps);
-      this.canvas.dataset.moonRenderState = 'rendering';
-      const rows = lunarRasterRows(lighting, maps, options);
-      this.whenRendered = (async () => {
+      this.whenRendered = settle((async () => {
+        // A scene first created in a hidden tab has no committed surface yet.
+        // Show its current physical phase before the detailed work starts.
+        if (!this.lastRaster) {
+          await paint(renderLunarPixels(lighting, loadingMaps, { ...options, size: this.phaseSize, terrain: false }), loadingMaps);
+          if (!current()) return false;
+        }
+        this.canvas.dataset.moonRenderState = 'rendering';
         const frame = await this.workClient.render(lighting, maps, options, current);
         if (!current()) return false;
         if (this.readRequest().changed) { this.renderFrame(true); return false; }
         if (frame) return paint({ ...frame, backend: 'worker' });
+        const rows = lunarRasterRows(lighting, maps, { ...options, size: this.options.fallbackTerrainSize ?? options.size });
         let channel;
         try {
           const Channel = this.canvas.ownerDocument?.defaultView?.MessageChannel;
@@ -349,16 +485,7 @@ class HeaderWeatherMoonScene {
           } while (!result.done);
           return paint(result.value);
         } finally { closeChannel(); }
-      })().catch(error => { if (this.renderJob === job) this.renderError = error; return false; }).then(painted => {
-        if (this.renderJob === job) {
-          const active = current();
-          this.renderJob = null;
-          if (!painted) this.canvas.dataset.moonRenderState = this.renderError ? 'failed' : 'paused';
-          const pending = this.renderPending; this.renderPending = false;
-          if (pending && active) this.renderFrame();
-        }
-        return painted;
-      });
+      })());
     }
     return true;
   }
@@ -368,9 +495,10 @@ class HeaderWeatherMoonScene {
   dispose() {
     this.disposed = true; this.renderJob = null; this.renderPending = false;
     this.workClient.dispose();
+    this.imagePresenter?.dispose();
     if (this.canvas.__moonSurfaceOwner === this.owner) {
       this.context.clearRect(0, 0, this.canvas.width, this.canvas.height);
-      this.canvas.style.removeProperty('rotate'); delete this.canvas.__moonSurfaceOwner;
+      delete this.canvas.__moonSurfaceOwner;
     }
     this.maps = null;
   }
@@ -383,10 +511,10 @@ export async function createHeaderWeatherMoonScene(canvas, options = {}) {
   // Keep the correct phase visible during the one-time terrain download. This
   // loading surface invents no craters; the detailed NASA surface replaces it.
   const scene = new HeaderWeatherMoonScene(canvas, loadingMaps, options);
-  canvas.dataset.moonDetail = 'loading'; canvas.hidden = false;
+  canvas.dataset.moonDetail = 'loading'; canvas.hidden = Boolean(options.image);
   scene.whenReady = (async () => {
     try {
-      const maps = await sharedMaps();
+      const maps = await sharedLunarMaps();
       if (!current() || canvas.__moonSurfaceOwner !== scene.owner) throw obsolete();
       scene.maps = maps; scene.renderFrame(true);
       let pending;
@@ -401,7 +529,11 @@ export async function createHeaderWeatherMoonScene(canvas, options = {}) {
       return scene;
     } catch (error) {
       if (!current() || canvas.__moonSurfaceOwner !== scene.owner) scene.dispose();
-      else { scene.mapError = error; canvas.dataset.moonDetail = 'fallback'; }
+      else {
+        scene.mapError = error;
+        canvas.dataset.moonDetail = 'fallback';
+        if (options.image?.dataset.moonDetail === 'phase') options.image.dataset.moonDetail = 'fallback';
+      }
       throw error;
     }
   })();

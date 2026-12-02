@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lunarLighting } from '../assets/js/weather-lunar-time.js';
-import { renderLunarPixels, lunarSurfaceNormal, lunarTerrainVisibility, canonicalLunarView, createHeaderWeatherMoonScene } from '../assets/js/header-weather-moon-scene.js';
+import { renderLunarPixels, lunarSurfaceNormal, lunarTerrainVisibility, canonicalLunarView, createHeaderWeatherMoonScene, applyLunarDaylight } from '../assets/js/header-weather-moon-scene.js';
 
 const RADIUS = 1737.4;
 const dot = (a,b) => a.x*b.x+a.y*b.y+a.z*b.z;
@@ -54,6 +54,41 @@ test('transparent exterior and opaque unlit lunar surface are independent of ima
   for(let index=3;index<dark.data.length;index+=4)assert.equal(dark.data[index],bright.data[index]);
   const alphas=new Set(dark.data.filter((_,index)=>index%4===3));
   assert.ok(alphas.size>2,'antialiasing affects geometry, not a black-key transparency threshold');
+});
+
+test('daylight lunar pixels only add light while full night preserves the shadow', () => {
+  const night = new Uint8ClampedArray([10, 12, 14, 255, 180, 176, 174, 255, 0, 0, 0, 0]);
+  const day = night.slice(), twilight = night.slice(), nightFrame = night.slice();
+  applyLunarDaylight(day, 1);
+  applyLunarDaylight(twilight, .5);
+  applyLunarDaylight(nightFrame, 0);
+  assert.equal(day[3], 0);
+  assert.deepEqual([...day.slice(4, 7)], [255, 255, 255]);
+  assert.ok(day[7] > 0 && day[7] < night[7]);
+  assert.equal(day[11], 0);
+  assert.equal(twilight[3], 128);
+  assert.deepEqual(nightFrame, night);
+});
+
+test('screen roll and display color are baked into the disk without coloring the exterior', () => {
+  const lighting = idealLighting(.5), maps = mapsFor();
+  const options = { size: 65, screenRoll: 0, earthshine: false, terrain: false };
+  const original = renderLunarPixels(lighting, maps, options);
+  const oriented = renderLunarPixels(lighting, maps, {
+    ...options, screenRoll: Math.PI / 2, displayGrade: true,
+  });
+  const right = pixel(original, 42, 32);
+  assert.ok(right[0] > 0 && right[0] < 216 && right[3] === 255);
+  assert.deepEqual(pixel(oriented, 32, 42), [
+    ...right.slice(0, 3).map(channel => Math.round(channel * 1.18)), 255,
+  ]);
+  assert.deepEqual(pixel(oriented, 32, 22), [0, 0, 0, 255]);
+  for (let offset = 0; offset < oriented.data.length; offset += 4) {
+    assert.equal(oriented.data[offset + 3], original.data[offset + 3]);
+    if (!oriented.data[offset + 3]) {
+      assert.equal(oriented.data[offset] | oriented.data[offset + 1] | oriented.data[offset + 2], 0);
+    }
+  }
 });
 
 test('Earthshine is faint and cool, strongest near new Moon, and cannot change phase or silhouette alpha',()=>{
@@ -181,18 +216,19 @@ test('native scene respects owner/dispose/visibility/abort boundaries and foreca
     globalThis.fetch=async url=>{requests++;return {ok:true,blob:async()=>new Blob([],{type:String(url).includes('moon-height')?'height':'albedo'})};};
     globalThis.createImageBitmap=async blob=>({width:64,height:32,kind:blob.type,close(){closed++;}});
     globalThis.document={createElement(){let current;return {width:0,height:0,getContext(){return {drawImage(image){current=image;},clearRect(){},getImageData(){const data=new Uint8ClampedArray(64*32*4);for(let i=0;i<64*32;i++){data.set(current.kind==='height'?[78,32,0,255]:[150,150,150,255],i*4);}return {data};}};}};}};
-    let writes=0,clears=0,reduced=false,current=true,clock=Date.parse('2026-11-06T11:00:00Z');
+    let writes=0,clears=0,current=true,clock=Date.parse('2026-11-06T11:00:00Z');
     const context={createImageData(width,height){return {data:new Uint8ClampedArray(width*height*4)};},putImageData(){writes++;},clearRect(){clears++;}};
-    const canvas={isConnected:true,width:0,height:0,dataset:{},ownerDocument:{hidden:false,defaultView:{matchMedia(){return {matches:reduced};}}},style:{setProperty(key,value,priority){this[key]=value;this[`${key}Priority`]=priority;},removeProperty(key){delete this[key];}},getContext(){return context;}};
+    const canvas={isConnected:true,width:0,height:0,dataset:{},ownerDocument:{hidden:false},style:{},getContext(){return context;}};
     const options={size:65,geoState:{latitude:51.23,longitude:6.78,timeMs:clock},getTimeMs:()=>clock,isCurrent:()=>current};
     const first=await createHeaderWeatherMoonScene(canvas,options);assert.equal(writes,2,'phase-only loading frame then decoded terrain frame');assert.equal(requests,2);assert.equal(closed,2);
-    assert.equal(canvas.style.transition,'rotate 1s linear');assert.equal(canvas.style.transitionPriority,'important','local rotation must override the shared canvas opacity transition');
+    assert.equal(canvas.style.rotate, undefined);
+    assert.doesNotMatch(canvas.style.cssText, /rotate|filter/);
     first.renderFrame();assert.equal(writes,2,'unchanged sky reuses its raster');
     const forecast=Date.parse('2026-11-24T14:53:00Z');first.setGeoState({...options.geoState,appearanceTimeMs:forecast});
     await first.whenRendered;
     assert.equal(first.getLightingState().timeMs,forecast);assert.equal(Number(canvas.dataset.moonRenderedAt),forecast);
     const settled=writes;canvas.ownerDocument.hidden=true;assert.equal(first.renderFrame(true),false);assert.equal(writes,settled);
-    canvas.ownerDocument.hidden=false;reduced=true;first.renderFrame(true);assert.equal(canvas.style.transition,'none');assert.equal(canvas.style.transitionPriority,'important');
+    canvas.ownerDocument.hidden=false;first.renderFrame(true);assert.equal(canvas.style.rotate, undefined);
     current=false;const beforeObsolete=writes;assert.equal(first.renderFrame(true),false);assert.equal(writes,beforeObsolete);current=true;
     const second=await createHeaderWeatherMoonScene(canvas,options),secondWrites=writes;
     assert.equal(first.renderFrame(true),false);assert.equal(writes,secondWrites,'old owner cannot overwrite the new instance');
@@ -246,51 +282,53 @@ async function withDeferredFactory(run) {
 
 const loadingOptions=timeMs=>({size:97,geoState:{latitude:51.23,longitude:6.78,timeMs},getTimeMs:()=>timeMs});
 
-test('dome scenes add the sky roll without changing the laboratory portrait or lunar raster', async () => {
+test('dome scenes apply the sky roll to loading and terrain pixels while keeping the same phase', async () => {
   await withDeferredFactory(async ({ mount, target, release }) => {
     const time = Date.parse('2026-11-06T11:00:00Z'), laboratory = target(), dome = target();
     const labPending = mount(laboratory.canvas, loadingOptions(time));
     const domePending = mount(dome.canvas, { ...loadingOptions(time), skyProjection: 'dome' });
-    const lighting = lunarLighting(time, 51.23, 6.78), view = canonicalLunarView(lighting);
-    assert.ok(Math.abs(parseFloat(laboratory.canvas.style.rotate) - view.angle) < 1e-12);
-    assert.ok(Math.abs(parseFloat(dome.canvas.style.rotate) - view.angle - lighting.skyDomeRollRad) < 1e-12);
-    assert.deepEqual(dome.frames[0], laboratory.frames[0], 'the roll is CSS presentation, never altered physical phase or terrain');
+    const lighting = lunarLighting(time, 51.23, 6.78);
+    const flat = mapsFor(() => 0, 2, 1);
+    const expected = screenRoll => renderLunarPixels(lighting, flat, {
+      size: 97, terrain: false, displayGrade: true, screenRoll,
+    }).data;
+    assert.deepEqual(laboratory.frames[0], expected(0));
+    assert.deepEqual(dome.frames[0], expected(lighting.skyDomeRollRad));
+    assert.notDeepEqual(dome.frames[0], laboratory.frames[0]);
     release();
     const [labScene, domeScene] = await Promise.all([labPending, domePending]);
-    assert.deepEqual(dome.pixels, laboratory.pixels, 'decoded original maps and native raster are identical');
-    let previous = parseFloat(dome.canvas.style.rotate), previousExpected = view.angle + lighting.skyDomeRollRad, seams = 0;
-    for (let hour = 1; hour <= 24; hour++) {
-      const appearanceTimeMs = time + hour * 3600000;
-      domeScene.setGeoState({ ...loadingOptions(time).geoState, appearanceTimeMs });
-      const state = domeScene.getLightingState(), expected = canonicalLunarView(state).angle + state.skyDomeRollRad;
-      const actual = parseFloat(dome.canvas.style.rotate);
-      if (Math.abs(expected - previousExpected) > Math.PI) seams++;
-      assert.ok(Math.abs(Math.atan2(Math.sin(actual - expected), Math.cos(actual - expected))) < 1e-12);
-      assert.ok(Math.abs(actual - previous) <= Math.PI + 1e-12, 'crossing the angular seam takes the short rotation');
-      previous = actual; previousExpected = expected;
-      await domeScene.whenRendered;
-    }
-    assert.ok(seams > 0, 'the daily sequence actually crosses a wrapped angular seam');
+    assert.notDeepEqual(dome.pixels, laboratory.pixels);
+    assert.deepEqual(dome.pixels.filter((_, offset) => offset % 4 === 3),
+      laboratory.pixels.filter((_, offset) => offset % 4 === 3));
+    assert.equal(domeScene.getLightingState().illuminatedFraction, labScene.getLightingState().illuminatedFraction);
+    assert.equal(dome.canvas.style.rotate, undefined);
     labScene.dispose(); domeScene.dispose();
   });
 });
 
 test('deferred shared map download immediately paints the correct featureless phase on both canvases, then replaces it once',async()=>{
   await withDeferredFactory(async({mount,target,state,release})=>{
-    const time=Date.parse('2026-11-06T11:00:00Z'),a=target(),b=target(),options=loadingOptions(time);
+    const time=Date.parse('2026-11-06T11:00:00Z'),a=target(),b=target();
+    const options = { ...loadingOptions(time), terrainSize: 193, fallbackTerrainSize: 129 };
     const one=mount(a.canvas,options),two=mount(b.canvas,options);
     assert.equal(a.frames.length,1);assert.equal(b.frames.length,1);
+    assert.equal(a.canvas.width, 97);
+    assert.equal(b.canvas.height, 97);
     assert.equal(a.canvas.hidden,false);assert.equal(a.canvas.dataset.moonDetail,'loading');
     const lighting=lunarLighting(time,51.23,6.78),displayFraction=Number(a.canvas.dataset.moonIlluminated);
     assert.ok(Math.abs(displayFraction-lighting.illuminatedFraction)<.000001,'loading consumes the same exact UTC appearance state');
     assert.ok(Math.abs(displayFraction-.0821339)<.0005,'the independent JPL bound confirms a thin crescent rather than a full placeholder');
-    const flat=renderLunarPixels(lighting,mapsFor(()=>0,2,1),{size:97,terrain:false});
+    const flat=renderLunarPixels(lighting,mapsFor(()=>0,2,1),{size:97,terrain:false,screenRoll:0,displayGrade:true});
     assert.deepEqual(a.frames[0],flat.data,'the loading frame contains no invented crater/height texture');
     assert.equal(state.requests.length,2,'two simultaneous canvases share one request per map');
     assert.equal(state.closed,0);
     release();const [first,second]=await Promise.all([one,two]);
     assert.equal(a.frames.length,2);assert.equal(b.frames.length,2);assert.equal(state.closed,2);
     assert.equal(a.canvas.dataset.moonDetail,'terrain');
+    assert.equal(a.canvas.dataset.moonRenderBackend, 'main');
+    assert.equal(a.canvas.width, 129);
+    assert.equal(b.canvas.height, 129);
+    assert.equal(a.frames[1].length, 129 * 129 * 4);
     assert.notDeepEqual(a.frames[0],a.frames[1],'the decoded albedo landmark replaces the uniform loading surface');
     assert.equal(first.getLightingState().timeMs,time);assert.equal(second.getLightingState().timeMs,time);
     first.dispose();second.dispose();
@@ -552,5 +590,75 @@ test('deferred terrain exposes a live phase scene that accepts selections during
     release(); assert.equal(await scene.whenReady, scene);
     assert.equal(t.canvas.dataset.moonDetail, 'terrain'); assert.equal(Number(t.canvas.dataset.moonRenderedAt), selected);
     scene.dispose();
+  });
+});
+
+test('only the latest decoded lunar image is published and disposal cancels pending PNG work', { timeout: 5000 }, async () => {
+  await withDeferredFactory(async ({ mount, target }) => {
+    const { canvas } = target(), options = loadingOptions(Date.parse('2026-11-06T11:00:00Z'));
+    const decodes = [], created = [], revoked = [], published = [];
+    const styles = new Map();
+    const view = canvas.ownerDocument.defaultView;
+    view.URL = {
+      createObjectURL(blob) {
+        assert.equal(blob.type, 'image/png');
+        const url = `blob:moon-fixture-${created.length}`;
+        created.push(url);
+        return url;
+      },
+      revokeObjectURL(url) { revoked.push(url); },
+    };
+    view.Image = class {
+      decode() { return new Promise(resolve => decodes.push({ url: this.src, resolve })); }
+      removeAttribute() { delete this.src; }
+    };
+    canvas.toBlob = (callback, type) => callback(new Blob([], { type }));
+    let source;
+    const image = {
+      ownerDocument: canvas.ownerDocument, dataset: {}, hidden: true,
+      style: { setProperty: (key, value) => styles.set(key, value), removeProperty: key => styles.delete(key) },
+      get src() { return source; },
+      set src(url) { source = url; published.push(url); },
+      getAttribute: name => name === 'src' ? source : undefined,
+      removeAttribute(name) { if (name === 'src') source = undefined; },
+    };
+    const scene = await mount(canvas, { ...options, image, deferTerrain: true });
+    const waitForDecode = async index => {
+      await new Promise(resolve => setImmediate(resolve));
+      const request = decodes[index];
+      assert.ok(request, `lunar image ${index} should start decoding`);
+      assert.equal(request.url, created[index]);
+      return request;
+    };
+    const select = offset => {
+      scene.setGeoState({ ...options.geoState, appearanceTimeMs: options.geoState.timeMs + offset });
+      return scene.whenRendered;
+    };
+    try {
+      const initial = scene.whenRendered, first = await waitForDecode(0);
+      assert.ok(canvas.hidden && image.hidden, 'the buffer and undecoded image are both hidden');
+      first.resolve(); assert.equal(await initial, true);
+      assert.equal(image.src, first.url);
+      assert.equal(image.dataset.moonDetail, 'phase');
+
+      const obsolete = select(60000), old = await waitForDecode(1);
+      const latest = select(120000), next = await waitForDecode(2);
+      assert.equal(image.src, first.url, 'a visible frame is retained while replacements decode');
+      next.resolve(); assert.equal(await latest, true);
+      old.resolve(); assert.equal(await obsolete, false);
+      assert.deepEqual(published, [first.url, next.url]);
+      assert.equal(Number(canvas.dataset.moonRenderedAt), options.geoState.timeMs + 120000);
+      assert.deepEqual([...revoked].sort(), [first.url, old.url].sort());
+
+      const unfinished = select(180000), cancelled = await waitForDecode(3);
+      scene.dispose();
+      assert.equal(await unfinished, false, 'disposal settles without a native decode callback');
+      cancelled.resolve();
+      assert.deepEqual(published, [first.url, next.url]);
+      assert.deepEqual([...revoked].sort(), [...created].sort(), 'each created URL is released exactly once');
+      assert.equal(image.src, undefined);
+      assert.equal(image.hidden, true);
+      assert.equal(styles.size, 0);
+    } finally { scene.dispose(); }
   });
 });

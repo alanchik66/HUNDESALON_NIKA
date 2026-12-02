@@ -6,8 +6,8 @@
  */
 import { r as toInteropDefault } from '../dist-widget/rolldown-runtime-CwX0HnDi.mjs';
 import { n as getJsxRuntime, r as getReact } from '../dist-widget/react-vendor-DdSZTPSL.mjs';
-import { n as isPartlyCloudy, r as shouldShowSun, t as weatherConditionType } from './weather-service.mjs?v=20261103-weather-parity-v6';
-import { solarPhase } from '../../assets/js/weather-solar-time.js?v=20261103-weather-parity-v6';
+import { n as isPartlyCloudy, r as shouldShowSun, t as weatherConditionType } from './weather-service.mjs?v=20261201-weather-live-v1';
+import { solarPhase, solarPosition } from '../../assets/js/weather-solar-time.js?v=20261201-weather-live-v1';
 import {
   C as o,
   D as s,
@@ -39,22 +39,27 @@ import {
   x as N,
   y as P,
 } from '../dist-widget/weather-3d-CKX6ob-m.mjs?v=20260728-weather-geo-v8';
-const cloudTextureUrl = new URL(`/assets/images/weather/cloud-9225a9f1.png`, import.meta.url);
-cloudTextureUrl.search = new URL(import.meta.url).search;
 const cloudMotionUrl = new URL('../../assets/js/weather-cloud-motion.js', import.meta.url);
 cloudMotionUrl.search = new URL(import.meta.url).search;
 const cloudMotion = await import(cloudMotionUrl.href);
+const cumulusTexture = cloudMotion.cloudSpriteUrl('cumulus');
+const deckTexture = cloudMotion.cloudSpriteUrl('deck');
 
 // Own the slow wind field; the dependency only draws the existing cloud billboards.
 function WeatherCloudLayer(props) {
-  const { band, ...cloudProps } = props;
+  const { band, puffGrowth = 2, levelTexture = false, ...cloudProps } = props;
   const weather = React.useContext(CloudMotionContext), { gl, viewport } = N();
   const group = React.useRef(), records = React.useRef([]);
   const position = React.useMemo(() => [...props.position], [props.position[0], props.position[1], props.position[2]]);
   const bounds = React.useMemo(() => [...props.bounds], [props.bounds[0], props.bounds[1], props.bounds[2]]);
   const seed = cloudMotion.cloudSeed(position), wind = cloudMotion.cloudWind(weather);
-  const appearanceTarget = cloudMotion.resolveCloudBandAppearance(cloudMotion.resolveCloudAppearance(weather), band);
-  const bases = React.useMemo(() => new WeakMap(), [seed, bounds, props.volume, props.segments, props.color]);
+  const atmosphere = cloudMotion.resolveCloudAppearance(weather);
+  const appearanceTarget = cloudMotion.resolveCloudBandAppearance(atmosphere, band);
+  const shallowDeck = cloudMotion.resolveCloudSpriteFamily(atmosphere) === 'deck';
+  const motionBand = band ?? (position[2] < -4 ? 2 : position[2] < -2.7 ? 1 : 0);
+  // A stratiform sprite already contains multiple clouds. Fewer overlapping copies keep its silhouette visible.
+  const segments = shallowDeck ? Math.max(3, Math.round(props.segments * .65)) : props.segments;
+  const bases = React.useMemo(() => new WeakMap(), [seed, bounds, props.volume, segments, props.color, puffGrowth]);
   const capture = React.useCallback((record, index) => { records.current[index] = record; }, []);
   const memory = React.useMemo(() => ({ layer: {}, puff: {}, viewport: {}, worldScale: new c(), last: '' }), []);
   const reduced = React.useMemo(() => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)'), []);
@@ -72,25 +77,56 @@ function WeatherCloudLayer(props) {
     const size = reduced?.matches ? Object.assign(memory.viewport, { width: viewport.width, height: viewport.height, time: now }) : cloudMotion.smoothCloudViewport(memory.viewport, viewport.width, viewport.height, now);
     const width = size.width / Math.max(.01, Math.abs(memory.worldScale.x));
     const height = size.height / Math.max(.01, Math.abs(memory.worldScale.y));
-    const pose = cloudMotion.sampleCloudLayer(flow, seed, .35, memory.layer);
+    const pose = cloudMotion.sampleCloudLayer(flow, seed, .35, memory.layer, motionBand);
     const appearanceState = band === undefined ? flow.appearance ||= {} : (flow.bands ||= [])[band] ||= {};
     const appearance = cloudMotion.smoothCloudAppearance(appearanceState, appearanceTarget, now, reduced?.matches);
     group.current.position.set(position[0] + pose.x * width, position[1] + (pose.y + appearance.lift) * height, position[2] + pose.z);
     group.current.scale.set(pose.scaleX * appearance.spreadX, pose.scaleY * appearance.flattenY, 1);
-    records.current.length = props.segments;
+    records.current.length = segments;
     records.current.forEach((record, index) => {
       let base = bases.get(record);
-      // The previous growth=4 added 0..4; retain its mean size without cyclic inflation.
-      if (!base) { base = { x: record.position.x, y: record.position.y, z: record.position.z, volume: record.volume + 2, rotation: record.rotation }; bases.set(record, base); }
+      // A fixed puff size avoids rhythmic inflation.
+      if (!base) { base = { x: record.position.x, y: record.position.y, z: record.position.z, volume: record.volume + puffGrowth, rotation: record.rotation }; bases.set(record, base); }
       const puff = cloudMotion.sampleCloudPuff(flow, seed, index, memory.puff);
       record.position.set(base.x + puff.x * bounds[0], base.y + puff.y * bounds[1], base.z + puff.z * bounds[2]);
       record.volume = base.volume * puff.volume;
-      record.rotation = base.rotation + puff.rotation;
-      record.opacity = props.opacity * pose.opacity * appearance.opacity;
+      record.rotation = (levelTexture || shallowDeck ? Math.sin(base.rotation * 2) * .10 : base.rotation) + puff.rotation;
+      record.opacity = props.opacity * pose.opacity * appearance.opacity * puff.density;
     });
     group.current.updateMatrixWorld(true);
   }, -1);
-  return React.createElement(O, { ...cloudProps, ref: group, position, bounds, seed, speed: 0, growth: 0, opacity: 1, distribute: capture });
+  return React.createElement(O, { ...cloudProps, ref: group, position, bounds, seed, segments, speed: 0, growth: 0, opacity: 1, distribute: capture });
+}
+
+// Position the banks across the actual header viewport, including the compact dashboard.
+function HeaderCloudBanks({ appearance, isNight }) {
+  const { viewport } = N();
+  const width = Math.min(42, Math.max(8, viewport.width));
+  const height = Math.min(12, Math.max(5, viewport.height));
+  const overcast = appearance.condition === 'overcast';
+  const deck = cloudMotion.resolveCloudSpriteFamily(appearance) === 'deck';
+  const banks = overcast ? [
+    { band: 0, segments: 11, x: -.31, y: .08, z: -2.6, width: .29, height: .13, volume: .133, color: isNight ? '#4b5663' : '#aab4bd', opacity: .92 },
+    { band: 1, segments: 12, x: .06, y: .23, z: -3.8, width: .39, height: .14, volume: .16, color: isNight ? '#626d78' : '#d6dce1', opacity: 1 },
+    { band: 0, segments: 8, x: .37, y: .045, z: -1.8, width: .17, height: .10, volume: .10, color: isNight ? '#424d58' : '#9daab3', opacity: .76 },
+    { band: 2, segments: 6, x: -.19, y: .39, z: -5.2, width: .32, height: .10, volume: .11, color: isNight ? '#505d6b' : '#bdc8d1', opacity: .62 },
+  ] : [
+    { band: 0, segments: 8, x: .21, y: .04, z: -1.7, width: .17, height: .13, volume: .10, color: isNight ? '#788494' : '#eef3f8', opacity: 1 },
+    { band: 1, segments: 9, x: -.22, y: .15, z: -3.4, width: .23, height: .14, volume: .118, color: isNight ? '#788492' : '#ecf1f5', opacity: 1 },
+    { band: 0, segments: 5, x: -.45, y: -.04, z: -2.1, width: .12, height: .10, volume: .075, color: isNight ? '#616d7d' : '#cdd9e2', opacity: .8 },
+    { band: 2, segments: 7, x: .20, y: .28, z: -4.8, width: .31, height: .10, volume: .115, color: isNight ? '#748397' : '#e5edf5', opacity: .91 },
+  ];
+  const intensity = overcast ? .50 : .88;
+  return React.createElement('group', { renderOrder: 2 },
+    React.createElement(h, { material: d, texture: deck ? deckTexture : cumulusTexture }, banks.map((bank, index) =>
+      React.createElement(WeatherCloudLayer, {
+        key: index, band: bank.band, segments: bank.segments, puffGrowth: .4,
+        fade: 17, smallestVolume: .66, levelTexture: deck,
+        bounds: [width * bank.width, height * bank.height, 1.4],
+        volume: width * bank.volume, color: bank.color, opacity: intensity * bank.opacity,
+        position: [width * bank.x, height * bank.y, bank.z],
+      }),
+    )));
 }
 
 function useHeaderNativeRain(ref, enabled, returnMode = false) {
@@ -122,6 +158,24 @@ function resolveWeatherScenePhase(weather, nowMs = Date.now(), syncedPhase) {
   if (phase.phase !== 'unavailable') return phase;
   const night = weather?.current?.is_day === 0;
   return { phase: night ? 'night' : 'day', starOpacity: night ? 1 : 0 };
+}
+
+function resolveWeatherSceneLightPosition(weather, nowMs) {
+  const { lat, lon } = weather?.location || {};
+  const { latitude, longitude, appearanceTimeMs } = weather?.weatherMeta || {};
+  const coordinate = value => value == null || value === '' ? NaN : Number(value);
+  const timeMs = Number.isFinite(appearanceTimeMs) ? appearanceTimeMs : nowMs;
+  const { azimuthDeg, elevationDeg } = solarPosition(timeMs, coordinate(lat ?? latitude), coordinate(lon ?? longitude));
+  if (!Number.isFinite(elevationDeg)) return [0, 30, 50];
+
+  const azimuth = azimuthDeg * Math.PI / 180;
+  const elevation = elevationDeg * Math.PI / 180;
+  const horizontal = 85 * Math.cos(elevation);
+  return [-horizontal * Math.sin(azimuth), 85 * Math.sin(elevation), -horizontal * Math.cos(azimuth)];
+}
+
+function createDecorativeSceneEvents() {
+  return { enabled: false, priority: 1 };
 }
 
 var React = toInteropDefault(getReact()),
@@ -448,7 +502,9 @@ var MOON_ALPHA_VIDEO_URL = new URL(
     compact: r = !1,
     isPartlyCloudy: i = !1,
   }) => {
-    const layers = cloudMotion.resolveCloudAppearance(React.useContext(CloudMotionContext)).bandCoverage;
+    const atmosphere = cloudMotion.resolveCloudAppearance(React.useContext(CloudMotionContext));
+    const layers = atmosphere.bandCoverage;
+    const texture = cloudMotion.resolveCloudSpriteFamily(atmosphere) === 'deck' ? deckTexture : cumulusTexture;
     const showHigh = !i || layers?.[2] > 0;
     let a = { primary: `#FFFFFF`, secondary: `#F8F8F8`, tertiary: `#F0F0F0`, light: `#FAFAFA`, intensity: e },
       c = r && typeof window < `u` && window.innerWidth <= 899;
@@ -459,7 +515,7 @@ var MOON_ALPHA_VIDEO_URL = new URL(
           scale: [1, 1, 1],
           children: (0, jsxRuntime.jsxs)(h, {
             material: d,
-                texture: cloudTextureUrl.href,
+              texture,
             children: [
               (0, jsxRuntime.jsx)(WeatherCloudLayer, {
                 band: 0,
@@ -503,7 +559,7 @@ var MOON_ALPHA_VIDEO_URL = new URL(
             renderOrder: 2,
             children: (0, jsxRuntime.jsxs)(h, {
               material: d,
-                texture: cloudTextureUrl.href,
+              texture,
               children: [
                 (0, jsxRuntime.jsx)(WeatherCloudLayer, {
                   band: 0,
@@ -547,7 +603,7 @@ var MOON_ALPHA_VIDEO_URL = new URL(
               renderOrder: 2,
               children: (0, jsxRuntime.jsxs)(h, {
                 material: d,
-                texture: cloudTextureUrl.href,
+                texture,
                 children: [
                   (0, jsxRuntime.jsx)(WeatherCloudLayer, {
                     band: 0,
@@ -588,7 +644,7 @@ var MOON_ALPHA_VIDEO_URL = new URL(
               renderOrder: 2,
               children: (0, jsxRuntime.jsxs)(h, {
                 material: d,
-                texture: cloudTextureUrl.href,
+                texture,
                 children: [
                   (0, jsxRuntime.jsx)(WeatherCloudLayer, {
                     band: 0,
@@ -1112,7 +1168,7 @@ var MOON_ALPHA_VIDEO_URL = new URL(
       })
     );
   },
-  WeatherLightning = ({ compact: e = !1, externalRain = false }) => {
+  WeatherLightning = ({ compact: e = !1, externalRain = false, externalClouds = false }) => {
     let t = (0, React.useRef)(),
       n = (0, React.useRef)();
     const pulse = React.useRef(null), motion = React.useRef(null);
@@ -1132,12 +1188,12 @@ var MOON_ALPHA_VIDEO_URL = new URL(
       e
         ? (0, jsxRuntime.jsxs)(`group`, {
             children: [
-              (0, jsxRuntime.jsx)(`group`, {
+              !externalClouds && (0, jsxRuntime.jsx)(`group`, {
                 ref: t,
                 renderOrder: 2,
                 children: (0, jsxRuntime.jsxs)(h, {
                   material: d,
-                  texture: cloudTextureUrl.href,
+                  texture: cumulusTexture,
                   children: [
                     (0, jsxRuntime.jsx)(WeatherCloudLayer, {
                       segments: 36,
@@ -1185,12 +1241,12 @@ var MOON_ALPHA_VIDEO_URL = new URL(
           })
         : (0, jsxRuntime.jsxs)(`group`, {
             children: [
-              (0, jsxRuntime.jsx)(`group`, {
+              !externalClouds && (0, jsxRuntime.jsx)(`group`, {
                 ref: t,
                 renderOrder: 2,
                 children: (0, jsxRuntime.jsxs)(h, {
                   material: d,
-                  texture: cloudTextureUrl.href,
+                  texture: cumulusTexture,
                   children: [
                     (0, jsxRuntime.jsx)(WeatherCloudLayer, {
                       segments: 20,
@@ -1307,13 +1363,10 @@ var MOON_ALPHA_VIDEO_URL = new URL(
     variant: o = `default`,
     externalRain = false,
     externalMixed = false,
+    externalClouds = false,
+    isNight = false,
   }) => {
-    let s = (() => {
-        if (!e?.location?.localtime) return !1;
-        let t = e.location.localtime,
-          n = new Date(t).getHours();
-        return n >= 19 || n <= 6;
-      })(),
+    let s = isNight,
       c = e?.current?.condition?.text,
       l = c ? weatherConditionType(c) : null,
       cloudAppearance = cloudMotion.resolveCloudAppearance(e),
@@ -1321,6 +1374,7 @@ var MOON_ALPHA_VIDEO_URL = new URL(
       u = o === `header`,
       d = o === `header-panel`,
       f = u;
+    const renderClouds = props => externalClouds ? null : (0, jsxRuntime.jsx)(WeatherClouds, props);
     return t || !e
       ? null
       : (0, jsxRuntime.jsx)(CloudMotionContext.Provider, { value: e, children: (0, jsxRuntime.jsxs)(`group`, {
@@ -1329,6 +1383,10 @@ var MOON_ALPHA_VIDEO_URL = new URL(
           children: [
             (() => {
               let e = isPartlyCloudy(c) || l === `sunny` && cloudAppearance.coverage > 0;
+              if ((u || d) && (cloudAppearance.condition === 'overcast' ||
+                cloudAppearance.condition === 'broken' && (cloudAppearance.measured || e || l === 'cloudy'))) {
+                return !externalClouds && cloudAppearance.opacity > 0 ? React.createElement(HeaderCloudBanks, { appearance: cloudAppearance, isNight: s }) : null;
+              }
               return l === `sunny`
                 ? e
                   ? (0, jsxRuntime.jsxs)(jsxRuntime.Fragment, {
@@ -1336,7 +1394,7 @@ var MOON_ALPHA_VIDEO_URL = new URL(
                         s
                           ? (0, jsxRuntime.jsx)(LegacyMoonPlaceholder, { compact: f })
                           : (0, jsxRuntime.jsx)(LegacySunPlaceholder, { compact: f }),
-                        (0, jsxRuntime.jsx)(WeatherClouds, {
+                        renderClouds({
                           intensity: f ? 0.44 : 0.5,
                           speed: 0.1,
                           isPartlyCloudy: !0,
@@ -1355,7 +1413,7 @@ var MOON_ALPHA_VIDEO_URL = new URL(
                           s
                             ? (0, jsxRuntime.jsx)(LegacyMoonPlaceholder, { compact: f })
                             : (0, jsxRuntime.jsx)(LegacySunPlaceholder, { compact: f }),
-                          (0, jsxRuntime.jsx)(WeatherClouds, {
+                          renderClouds({
                             intensity: f ? 0.52 : 0.6,
                             speed: 0.1,
                             isPartlyCloudy: !0,
@@ -1364,7 +1422,7 @@ var MOON_ALPHA_VIDEO_URL = new URL(
                           }),
                         ],
                       })
-                    : (0, jsxRuntime.jsx)(WeatherClouds, {
+                    : renderClouds({
                         intensity: f ? 0.6 : 0.8,
                         speed: 0.1,
                         isPartlyCloudy: !1,
@@ -1374,7 +1432,7 @@ var MOON_ALPHA_VIDEO_URL = new URL(
                   : l === `rainy`
                     ? (0, jsxRuntime.jsxs)(jsxRuntime.Fragment, {
                         children: [
-                          (0, jsxRuntime.jsx)(WeatherClouds, {
+                          renderClouds({
                             intensity: f ? 0.58 : 0.8,
                             speed: 0.15,
                             portalMode: n,
@@ -1386,7 +1444,7 @@ var MOON_ALPHA_VIDEO_URL = new URL(
                     : l === `snowy`
                       ? (0, jsxRuntime.jsxs)(jsxRuntime.Fragment, {
                           children: [
-                            (0, jsxRuntime.jsx)(WeatherClouds, {
+                            renderClouds({
                               intensity: f ? 0.5 : 0.6,
                               speed: 0.05,
                               portalMode: n,
@@ -1396,9 +1454,9 @@ var MOON_ALPHA_VIDEO_URL = new URL(
                           ],
                         })
                       : l === `stormy`
-                        ? (0, jsxRuntime.jsx)(WeatherLightning, { compact: f, externalRain })
+                        ? (0, jsxRuntime.jsx)(WeatherLightning, { compact: f, externalRain, externalClouds })
                         : l === `foggy`
-                          ? (0, jsxRuntime.jsx)(WeatherClouds, {
+                          ? renderClouds({
                               intensity: f ? 0.56 : 0.9,
                               speed: 0.05,
                               portalMode: n,
@@ -1410,7 +1468,7 @@ var MOON_ALPHA_VIDEO_URL = new URL(
                                   s
                                     ? (0, jsxRuntime.jsx)(LegacyMoonPlaceholder, { compact: f })
                                     : (0, jsxRuntime.jsx)(LegacySunPlaceholder, { compact: f }),
-                                  (0, jsxRuntime.jsx)(WeatherClouds, {
+                                  renderClouds({
                                     intensity: f ? 0.44 : 0.5,
                                     speed: 0.1,
                                     isPartlyCloudy: !0,
@@ -1601,12 +1659,20 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
       React.useEffect(() => {
         const interval = 1e3 / e;
         const canvas = n.domElement;
-        const header = canvas.getRootNode?.().host?.closest?.('header.header');
+        const host = canvas.getRootNode?.().host;
+        const header = host?.closest?.('header.header');
         const region = header?.querySelector?.('.top-row') || header || canvas;
+        const viewport = header && window.matchMedia('(max-width: 900px)');
+        const compact = canvas.closest('.weather-header-preview');
+        const panel = canvas.closest('.weather-header-dropdown');
         let frame = 0;
         let visible = true;
         let disposed = false;
+        const curtainPausesScene = () => viewport?.matches && (compact
+          ? host.dataset.weatherExpanded === 'true' || host.hasAttribute('data-weather-panel-retained')
+          : panel && host.dataset.weatherExpanded !== 'true');
         const active = () => !disposed && !document.hidden && visible && canvas.isConnected !== false &&
+          !curtainPausesScene() &&
           (!header || (!document.body?.classList?.contains('hide-header') &&
             !document.documentElement?.classList?.contains('site-loading')));
         const tick = timestamp => {
@@ -1631,6 +1697,8 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
         const headerState = header && document.body && typeof MutationObserver === 'function' ? new MutationObserver(sync) : null;
         headerState?.observe(document.body, { attributes: true, attributeFilter: ['class'] });
         if (headerState && document.documentElement) headerState.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+        if (headerState) headerState.observe(host, { attributes: true, attributeFilter: ['data-weather-expanded', 'data-weather-panel-retained'] });
+        viewport?.addEventListener('change', sync);
         document.addEventListener('visibilitychange', sync);
         window.addEventListener('pageshow', sync);
         sync();
@@ -1638,6 +1706,7 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
           disposed = true;
           observer?.disconnect();
           headerState?.disconnect();
+          viewport?.removeEventListener('change', sync);
           document.removeEventListener('visibilitychange', sync);
           window.removeEventListener('pageshow', sync);
           window.cancelAnimationFrame(frame);
@@ -1785,6 +1854,7 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
     onPortalWeatherDataChange: o,
     onSceneReady,
     sceneRecoveryVersion,
+    externalClouds = false,
     now = Date.now,
     getSolarPhase,
   }) => {
@@ -1794,7 +1864,6 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
       nativePrecipitation = useHeaderNativeRain(rainRoot, s || c, true),
       [l, u] = React.useState(!1),
       [d, p] = React.useState(null),
-      m = e?.location,
       h = React.useCallback(() => {
         (u(!1), p(null), i?.(!1), o?.(null));
       }, [i, o]),
@@ -1827,26 +1896,9 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
     React.useEffect(() => {
       a?.(() => h);
     }, [a, h]);
-    let phase = resolveWeatherScenePhase(e, now(), getSolarPhase?.()),
-      b = (0, React.useMemo)(() => {
-        if (!m) {
-          let e = new Date().getHours();
-          if (e >= 6 && e <= 18) {
-            let t = ((e - 6) / 12) * Math.PI;
-            return [Math.sin(t) * 50, Math.cos(t) * 50 + 25, 30];
-          }
-          return [0, -50, 0];
-        }
-        let { localtime: e } = m,
-          t = new Date(e),
-          n = t.getHours() + t.getMinutes() / 60;
-        if (n >= 6 && n <= 18) {
-          let e = ((n - 6) / 12) * Math.PI,
-            t = Math.sin(e) * 0.7 + 0.3;
-          return [Math.sin(e - Math.PI / 2) * 100 * 0.8, t * 100, Math.cos(e - Math.PI / 2) * 100 * 0.3];
-        }
-        return [0, -30, 50];
-      }, [m]),
+    const timeMs = now();
+    let phase = resolveWeatherScenePhase(e, timeMs, getSolarPhase?.()),
+      lightPosition = resolveWeatherSceneLightPosition(e, timeMs),
       x = phase.starOpacity > 0.02,
       C = phase.phase === 'sunset' ? 'dusk' : phase.phase,
       w = useVisibleSun(e, x),
@@ -1865,6 +1917,8 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
       children: [
         (0, jsxRuntime.jsxs)(f, {
           dpr: [1, 2],
+          // The embedded skies have no interactive 3D targets or pointer bindings.
+          events: s || c ? createDecorativeSceneEvents : undefined,
           // Header scenes keep a fixed camera; only actual size changes need measurement.
           resize: s || c ? { scroll: false } : undefined,
           frameloop: s || c ? `demand` : `always`,
@@ -1919,7 +1973,7 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
                   intensity: C === `dawn` || C === `dusk` ? 0.25 : x ? 0.2 : 0.4,
                 }),
                 (0, jsxRuntime.jsx)(`directionalLight`, {
-                  position: b,
+                  position: lightPosition,
                   intensity: C === `dawn` || C === `dusk` ? 0.6 : x ? 0.5 : 1,
                   color: C === `dawn` ? `#9B59B6` : C === `dusk` ? `#E67E22` : C === `night` ? `#4169E1` : `#FFFFFF`,
                 }),
@@ -1970,8 +2024,10 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
                           isLoading: t,
                           showConditionLabel: !n,
                           variant: r,
+                          isNight: x,
                           externalRain: Boolean(nativePrecipitation),
                           externalMixed: nativePrecipitation === 'mixed',
+                          externalClouds: externalClouds && (s || c),
                         }),
                         !s &&
                           !c &&

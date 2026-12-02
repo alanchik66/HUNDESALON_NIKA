@@ -21,11 +21,13 @@ async function receive(input) {
   if (input?.type !== 'render' || !maps || !Number.isSafeInteger(input.id) || input.id <= 0) throw new Error('Invalid lunar worker request.');
   const lighting = input.lighting, values = input.options || {};
   const options = { size: values.size ?? 384, discFraction: values.discFraction ?? .51,
-    earthshine: values.earthshine !== false, terrain: values.terrain !== false };
+    earthshine: values.earthshine !== false, terrain: values.terrain !== false,
+    screenRoll: values.screenRoll, displayGrade: values.displayGrade === true };
   if (!lighting?.valid || !vector(lighting.northDirection) || !vector(lighting.sunDirectionBody) || !vector(lighting.observerDirectionBody)
     || !['x', 'y', 'z'].every(axis => vector(lighting.bodyToView?.[axis])) || !Number.isFinite(lighting.illuminatedFraction)
     || lighting.illuminatedFraction < 0 || lighting.illuminatedFraction > 1 || !Number.isInteger(options.size) || options.size < 1 || options.size > 1024
-    || !Number.isFinite(options.discFraction) || options.discFraction <= 0 || options.discFraction > 1) throw new Error('Invalid lunar worker surface.');
+    || !Number.isFinite(options.discFraction) || options.discFraction <= 0 || options.discFraction > 1
+    || (options.screenRoll !== undefined && !Number.isFinite(options.screenRoll))) throw new Error('Invalid lunar worker surface.');
   const { renderLunarPixels } = await renderer();
   const frame = renderLunarPixels(lighting, maps, options);
   globalThis.postMessage({ type: 'frame', id: input.id, frame }, [frame.data.buffer]);

@@ -6,8 +6,15 @@
  */
 import { r as toInteropDefault } from '../dist-widget/rolldown-runtime-CwX0HnDi.mjs';
 import { n as getJsxRuntime, r as getReact, t as getReactDOM } from '../dist-widget/react-vendor-DdSZTPSL.mjs';
-import { i as weatherService } from './weather-service.mjs?v=20261103-weather-parity-v6';
-import { createWeatherController, createRetryableModuleLoader, createRecoverableScene, WEATHER_REFRESH_INTERVAL_MS, HEADER_WEATHER_RECOVERY_STYLES, resolveWeatherLocationNotice, resolveForecastCloudCover, resolveForecastNoonMs, buildForecastSceneContext, buildForecastSlots, formatWeatherObservationTime } from './weather-lifecycle.mjs?v=20261103-weather-parity-v6';
+import { i as weatherService } from './weather-service.mjs?v=20261201-weather-live-v1';
+import {
+  createWeatherController, createRetryableModuleLoader, createRecoverableScene, WEATHER_REFRESH_INTERVAL_MS,
+  HEADER_WEATHER_RECOVERY_STYLES, FORECAST_TILE_STYLES, resolveWeatherLocationNotice, resolveForecastCloudCover,
+  resolveForecastNoonMs, resolveForecastSceneMeta, buildForecastSceneContext, buildForecastSlots,
+  forecastSlotForPeriod, forecastPeriodLabel, renderWeatherForecastTile, createForecastTileSceneRef,
+  formatWeatherObservationTime, useHeaderWeatherPanelPresence,
+  resolveWeatherSearchSelection,
+} from './weather-lifecycle.mjs?v=20261201-weather-live-v1';
 var React = toInteropDefault(getReact()),
   jsxRuntime = getJsxRuntime(),
   LocationSearch = ({
@@ -68,7 +75,7 @@ var React = toInteropDefault(getReact()),
           ((resultQuery.current = e.toLowerCase()), v(n), b(!0));
         } catch {
           if (S.current !== t) return;
-          (v([]), b(!0));
+          ((resultQuery.current = e.toLowerCase()), v([]), b(!0));
         } finally {
           S.current === t && g(!1);
         }
@@ -95,23 +102,23 @@ var React = toInteropDefault(getReact()),
       L = async t => {
         const revision = ++selectionRevision.current;
         m(!0);
+        b(!1);
+        g(!1);
+        S.current += 1;
         try {
-          await e(t);
-          if (mounted.current && revision === selectionRevision.current) I();
+          const selected = await e(t);
+          if (selected !== false && mounted.current && revision === selectionRevision.current) I();
         } finally {
           if (mounted.current && revision === selectionRevision.current) m(!1);
         }
       },
       R = async e => {
-        if ((e.preventDefault(), d.trim() && !n)) {
-          let e = d.trim().toLowerCase();
-          const results = resultQuery.current === e ? _ : [];
-          await L(
-            results.find(t => t.label.toLowerCase() === e || t.name.toLowerCase() === e || t.query.toLowerCase() === e) ||
-              results[0] ||
-              d.trim()
-          );
-        }
+        e.preventDefault();
+        const query = d.trim();
+        if (!query || n || p) return;
+        const selection = resolveWeatherSearchSelection(query, _, resultQuery.current);
+        if (selection) await L(selection);
+        else if (query.length >= 2) b(!0);
       },
       z = async e => {
         await L(e);
@@ -133,8 +140,10 @@ var React = toInteropDefault(getReact()),
                     type: `text`,
                     value: d,
                     onChange: e => {
-                      (S.current += 1, (resultQuery.current = ``), v([]), f(e.target.value), !y && e.target.value.trim().length >= 2 && b(!0));
+                      const query = e.target.value;
+                      (S.current += 1, (resultQuery.current = ``), v([]), f(query), g(query.trim().length >= 2), b(query.trim().length >= 2));
                     },
+                    onKeyDown: event => { if (event.key === 'Escape') b(!1); },
                     onFocus: () => {
                       (_.length || d.trim().length >= 2) && b(!0);
                     },
@@ -238,7 +247,20 @@ var React = toInteropDefault(getReact()),
           },
           className: `${F} ${r ? `text-white/60 hover:text-white` : `text-black/60 hover:text-black`} text-xs md:text-sm transition-colors disabled:opacity-40 flex items-center space-x-1`,
           disabled: n || p,
-          children: [
+          children: c ? (0, jsxRuntime.jsxs)(`span`, {
+            className: `weather-location-selector__pill`,
+            children: [
+              (0, jsxRuntime.jsx)(`img`, {
+                className: `weather-location-selector__pin`,
+                src: `/assets/images/icons/locate.png`,
+                alt: ``,
+                width: 26,
+                height: 26,
+                decoding: `async`,
+              }),
+              (0, jsxRuntime.jsx)(`span`, { children: E }),
+            ],
+          }) : [
             (0, jsxRuntime.jsxs)(`svg`, {
               className: `w-3 h-3`,
               fill: `none`,
@@ -329,13 +351,14 @@ var React = toInteropDefault(getReact()),
   },
   DEFAULT_LOCATION = `Leipzig`,
   REFRESH_INTERVAL_MS = WEATHER_REFRESH_INTERVAL_MS,
-  Scene3D = createRecoverableScene(React, jsxRuntime.jsx, createRetryableModuleLoader(new URL('./scene.mjs?v=20261103-weather-parity-v6', import.meta.url).href)),
+  Scene3D = createRecoverableScene(React, jsxRuntime.jsx, createRetryableModuleLoader(new URL('./scene.mjs?v=20261201-weather-live-v1', import.meta.url).href)),
   localeCopy = {
     ru: {
       locationDeniedStatus: `Нет доступа. Нажмите «Моя геопозиция» или выберите город.`,
       locationTimeoutStatus: `Время определения геопозиции истекло`,
       locationUnavailableStatus: `Геопозиция недоступна`,
       headerLabel: `Ваша геолокация`,
+      selectedLabel: `Выбранное место`,
       salonLabel: `Салон в Лейпциге`,
       wind: `Ветер`,
       humidity: `Влажность`,
@@ -374,6 +397,7 @@ var React = toInteropDefault(getReact()),
       locationTimeoutStatus: `Час визначення геолокації минув`,
       locationUnavailableStatus: `Геолокація недоступна`,
       headerLabel: `Ваша геолокація`,
+      selectedLabel: `Вибране місце`,
       salonLabel: `Салон у Лейпцигу`,
       wind: `Вітер`,
       humidity: `Вологість`,
@@ -412,6 +436,7 @@ var React = toInteropDefault(getReact()),
       locationTimeoutStatus: `Standortermittlung hat zu lange gedauert`,
       locationUnavailableStatus: `Standort nicht verfügbar`,
       headerLabel: `Ihre Geolokation`,
+      selectedLabel: `Gewählter Ort`,
       salonLabel: `Salon in Leipzig`,
       wind: `Wind`,
       humidity: `Luftfeuchte`,
@@ -450,6 +475,7 @@ var React = toInteropDefault(getReact()),
       locationTimeoutStatus: `Location request timed out`,
       locationUnavailableStatus: `Location is unavailable`,
       headerLabel: `Your geolocation`,
+      selectedLabel: `Selected location`,
       salonLabel: `Salon in Leipzig`,
       wind: `Wind`,
       humidity: `Humidity`,
@@ -557,7 +583,7 @@ var React = toInteropDefault(getReact()),
       a = new Date(Number(n), Number(r) - 1, Number(i));
     return new Intl.DateTimeFormat(localeTags[t] || localeTags.en, full
       ? { weekday: `long`, day: `numeric`, month: `long`, year: `numeric` }
-      : { weekday: `short` }).format(a);
+      : { weekday: `long` }).format(a);
   },
   translateCondition = (e, t) =>
     (e &&
@@ -572,8 +598,10 @@ var React = toInteropDefault(getReact()),
     ``,
   weatherForForecastDay = (e, t) => {
     if (!e || !t || t.available === false) return e;
-    let n = t.day.avgtemp_c ?? t.day.maxtemp_c,
-      r = t.day.avgtemp_f ?? t.day.maxtemp_f;
+    const night = t.period === 'night';
+    const n = t.day.temp_c ?? t.day.avgtemp_c ?? t.day.maxtemp_c;
+    const r = t.day.temp_f ?? t.day.avgtemp_f ?? t.day.maxtemp_f;
+    const forecastMeta = resolveForecastSceneMeta(e.weatherMeta, t, e.location?.tz_id || e.location?.timezone);
     return {
       ...e,
       current: {
@@ -583,21 +611,23 @@ var React = toInteropDefault(getReact()),
         feelslike_c: n,
         feelslike_f: r,
         humidity: t.day.avghumidity ?? e.current.humidity,
-        wind_kph: t.day.maxwind_kph ?? e.current.wind_kph,
-        wind_mph: t.day.maxwind_mph ?? e.current.wind_mph,
-        gust_kph: t.day.maxwind_kph ?? e.current.gust_kph,
-        gust_mph: t.day.maxwind_mph ?? e.current.gust_mph,
-        precip_mm: t.day.totalprecip_mm ?? e.current.precip_mm,
-        precip_in: t.day.totalprecip_in ?? e.current.precip_in,
+        wind_kph: t.day.maxwind_kph ?? null,
+        wind_mph: t.day.maxwind_mph ?? null,
+        wind_degree: t.day.wind_degree ?? null,
+        wind_dir: t.day.wind_dir ?? null,
+        gust_kph: t.day.maxwind_kph ?? null,
+        gust_mph: t.day.maxwind_mph ?? null,
+        precip_mm: t.day.totalprecip_mm ?? null,
+        precip_in: t.day.totalprecip_in ?? null,
         vis_km: t.day.avgvis_km || e.current.vis_km,
         vis_miles: t.day.avgvis_miles || e.current.vis_miles,
         uv: t.day.uv ?? e.current.uv,
         condition: t.day.condition,
-        cloud: resolveForecastCloudCover(t),
-        is_day: 1,
+        cloud: forecastMeta.cloudCover,
+        is_day: night ? 0 : 1,
       },
-      location: { ...e.location, localtime: `${t.date} 12:00` },
-      weatherMeta: { ...e.weatherMeta, cloudLayers: null, appearanceTimeMs: resolveForecastNoonMs(t.date, e.location?.tz_id || e.location?.timezone) },
+      location: { ...e.location, localtime: `${t.date} ${night ? '00' : '12'}:00` },
+      weatherMeta: forecastMeta,
     };
   },
   weatherStatistics = (e, t) => [
@@ -620,6 +650,7 @@ function WeatherApp({
   runtimeController = null,
   now = Date.now,
   getSolarPhase,
+  onLocationSelect,
 }) {
   let [d, g] = (0, React.useState)(null),
     [_, v] = (0, React.useState)(!1),
@@ -632,7 +663,9 @@ function WeatherApp({
     [P, F] = (0, React.useState)(null),
     [I, L] = (0, React.useState)(``),
     [R, z] = (0, React.useState)(!1),
-    [B, V] = (0, React.useState)(null),
+    [forecastDate, V] = (0, React.useState)(null),
+    [forecastPeriods, setForecastPeriods] = (0, React.useState)({}),
+    forecastTilesRef = (0, React.useMemo)(createForecastTileSceneRef, []),
     ee = (0, React.useRef)(null),
     te = (0, React.useRef)(null),
     H = (0, React.useRef)(null),
@@ -640,13 +673,23 @@ function WeatherApp({
     controllerRef = (0, React.useRef)(null),
     controller = (controllerRef.current ||= runtimeController || createWeatherController({ service: weatherService, locale: u, initialLocation: t, fallbackLocation: n, useGeolocation: r, requireLocation: managedRefresh })),
     U = localeCopy[u] || localeCopy.en,
-    locationHeading = salonForecast ? U.salonLabel : U.headerLabel,
+    locationHeading = controller.getState().location?.manual ? U.selectedLabel : salonForecast ? U.salonLabel : U.headerLabel,
     W = e && l === `header`,
     G = () => controller.currentLocation().catch(error => { console.error(`Error loading weather:`, error); return false; }),
-    K = location => controller.setLocation(location).catch(error => { console.error(`Error loading weather for location:`, error); return false; }),
+    K = async location => {
+      try {
+        const loaded = await (onLocationSelect ? onLocationSelect(location) : controller.setLocation(location));
+        if (loaded) V(null);
+        return loaded;
+      } catch (error) {
+        console.error(`Error loading weather for location:`, error);
+        return false;
+      }
+    },
     q = e => {
       if (e) { D(e); setGeoPending(false); v(false); }
     };
+  const { panelPresent, panelSceneReady } = useHeaderWeatherPanelPresence(React, W && R, H);
   ((0, React.useEffect)(() => {
     let displayedWeather = null;
     const unsubscribe = controller.subscribe(state => {
@@ -684,7 +727,8 @@ function WeatherApp({
     }, [controller, managedRefresh]),
     (0, React.useEffect)(() => {
       V(null);
-    }, [d?.location?.name, d?.current?.last_updated_epoch]),
+      setForecastPeriods({});
+    }, [d?.location?.name, d?.location?.lat, d?.location?.lon]),
     (0, React.useEffect)(() => {
       if (!W) return;
       let e = ee.current?.getRootNode?.()?.host;
@@ -734,8 +778,10 @@ function WeatherApp({
         children: U.loadingScene,
       }),
     }),
-    ae = buildForecastSlots(d),
-    Q = B === null || !ae[B]?.available ? null : ae[B],
+    ae = buildForecastSlots(d, now()),
+    selectedIndex = ae.findIndex(day => day.date === forecastDate && day.available),
+    B = selectedIndex < 0 ? null : selectedIndex,
+    Q = B === null ? null : forecastSlotForPeriod(ae[B], forecastPeriods[forecastDate]),
     $ = (0, React.useMemo)(() => weatherForForecastDay(d, Q), [d, Q]),
     oe = $ ? weatherStatistics($, U) : [],
     se = d ? translateCondition(d.current.condition, u) : ``,
@@ -919,18 +965,21 @@ function WeatherApp({
             ],
           }),
           (d || canRecover) &&
-            R &&
+            panelPresent &&
             (0, jsxRuntime.jsxs)(`div`, {
               ref: H,
               id: `weatherHeaderDropdown`,
               className: `weather-header-dropdown`,
               role: `dialog`,
+              'data-weather-panel-scene': panelSceneReady ? '' : undefined,
               'aria-label': locationHeading,
+              'aria-hidden': R ? undefined : true,
+              inert: !R,
               children: [
                 $ && (0, jsxRuntime.jsxs)(`div`, {
                   className: `weather-header-dropdown__hero`,
                   children: [
-                    (0, jsxRuntime.jsx)(`div`, {
+                    panelSceneReady && (0, jsxRuntime.jsx)(`div`, {
                       className: `weather-header-dropdown__scene`,
                       children: (0, jsxRuntime.jsx)(React.Suspense, {
                         fallback: Z,
@@ -963,7 +1012,7 @@ function WeatherApp({
                             (0, jsxRuntime.jsxs)(`span`, {
                               className: `weather-header-dropdown__hero-meta`,
                               children: [
-                                Q ? formatForecastDate(Q.date, u, !0) : formatLocalTime($.location.localtime, u),
+                                Q ? `${formatForecastDate(Q.date, u, !0)} · ${forecastPeriodLabel(u, Q.period)}` : formatLocalTime($.location.localtime, u),
                                 !Q && de && (0, jsxRuntime.jsxs)(jsxRuntime.Fragment, { children: [` `, `· `, de] }),
                               ],
                             }),
@@ -1055,10 +1104,12 @@ function WeatherApp({
                       }),
                     d && (0, jsxRuntime.jsxs)(`div`, {
                       className: `weather-header-dropdown__forecast-list`,
+                      ref: panelSceneReady ? forecastTilesRef : null,
                       children: [
                         (0, jsxRuntime.jsxs)(`button`, {
                           type: `button`,
                           className: `weather-header-dropdown__forecast-pill${B === null ? ` is-active` : ``}`,
+                          'aria-pressed': B === null,
                           onClick: () => V(null),
                           children: [
                             (0, jsxRuntime.jsx)(`span`, { children: U.now }),
@@ -1067,29 +1118,21 @@ function WeatherApp({
                             }),
                           ],
                         }),
-                        ae.map((e, t) =>
-                          (0, jsxRuntime.jsxs)(
-                            `button`,
-                            {
-                              type: `button`,
-                              className: `weather-header-dropdown__forecast-pill${B === t && e.available ? ` is-active` : ``}`,
-                              'data-forecast-date': e.date,
-                              disabled: !e.available,
-                              'aria-disabled': !e.available,
-                              onClick: () => { if (e.available) V(previous => previous === t ? null : t); },
-                              children: [
-                                (0, jsxRuntime.jsx)(`span`, { children: formatForecastDate(e.date, u) }),
-                                (0, jsxRuntime.jsxs)(`strong`, {
-                                  children: e.available ? [Math.round(e.day.maxtemp_c), `°C / `, Math.round(e.day.mintemp_c), `°C`] : `— / —`,
-                                }),
-                                (0, jsxRuntime.jsx)(`em`, {
-                                  children: e.available ? translateCondition(e.day.condition, u) : U.forecastUnavailable,
-                                }),
-                              ],
+                        ae.map((slot, index) => {
+                          const period = forecastPeriods[slot.date] || 'day';
+                          const selected = forecastSlotForPeriod(slot, period);
+                          return renderWeatherForecastTile(jsxRuntime, {
+                            slot, weekday: formatForecastDate(slot.date, u), locale: u, period,
+                            location: d.location,
+                            active: B === index, artVisible: panelSceneReady,
+                            condition: slot.available ? translateCondition(selected.day.condition, u) : U.forecastUnavailable,
+                            onToggle: () => V(previous => previous === slot.date ? null : slot.date),
+                            onPeriodChange: nextPeriod => {
+                              setForecastPeriods(previous => ({ ...previous, [slot.date]: nextPeriod }));
+                              V(slot.date);
                             },
-                            e.date
-                          )
-                        ),
+                          });
+                        }),
                       ],
                     }),
                     $ && (0, jsxRuntime.jsxs)(`div`, {
@@ -1434,7 +1477,7 @@ var ReactDOM = toInteropDefault(getReactDOM()),
     let r = e.shadowRoot || e.attachShadow({ mode: `open` });
     if (!r.querySelector(`style[data-weather-widget-styles]`)) {
       let e = document.createElement(`style`);
-      ((e.dataset.weatherWidgetStyles = `true`), (e.textContent = widgetStyles + HEADER_WEATHER_RECOVERY_STYLES), r.appendChild(e));
+      ((e.dataset.weatherWidgetStyles = `true`), (e.textContent = widgetStyles + HEADER_WEATHER_RECOVERY_STYLES + FORECAST_TILE_STYLES), r.appendChild(e));
     }
     let i = r.querySelector(`[data-weather-widget-root]`);
     return (
@@ -1472,6 +1515,7 @@ var ReactDOM = toInteropDefault(getReactDOM()),
           runtimeController,
           now: t.now,
           getSolarPhase: t.getSolarPhase,
+          onLocationSelect: t.onLocationSelect,
         }),
       })
     );
@@ -1482,11 +1526,13 @@ var ReactDOM = toInteropDefault(getReactDOM()),
       refresh: runtimeController.refresh,
       setLocation: runtimeController.setLocation,
       getState: runtimeController.getState,
+      formatPlaceName: weatherService.formatPlaceName,
       observationTime: formatWeatherObservationTime,
       getForecastCloudCover: resolveForecastCloudCover,
       getForecastNoonMs: resolveForecastNoonMs,
       getForecastSceneContext: buildForecastSceneContext,
       getForecastSlots: buildForecastSlots,
+      getForecastSlotForPeriod: forecastSlotForPeriod,
       getForecastWeather: weatherForForecastDay,
       setLocationStatus: runtimeController.setLocationStatus,
       unmount: () => {

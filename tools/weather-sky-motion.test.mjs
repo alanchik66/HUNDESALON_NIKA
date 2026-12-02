@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parse } from 'espree';
 import * as astronomy from '../assets/js/weather-solar-time.js';
-import { withSkyPresentation, skyLane, solarMoonContrast, avoidSkyControl, applySkyPosition, skyOpticalCenter } from '../assets/js/header-weather-sky-motion.js';
+import { withSkyPresentation, skyLane, solarMoonContrast, avoidSkyControl, applySkyPosition, applySkyPositions, skyOpticalCenter } from '../assets/js/header-weather-sky-motion.js';
 
 const coordinates = { latitude: 51.23, longitude: 6.78 };
 const presentation = day => ({ phase: day ? 'day' : 'night', starOpacity: day ? 0 : 1,
@@ -21,6 +21,51 @@ test('daytime Moon follows its own horizon and a below-horizon Moon remains an e
   assert.equal(night.moon.sky.horizonOpacity, 0);
   assert.equal(night.moon.opacity, .72);
   assert.equal(night.starOpacity, 1);
+});
+
+test('a direct Sun needs daylight at the selected time and a break in the overcast', () => {
+  const hamm = { latitude: 51.68, longitude: 7.82, timeMs: Date.parse('2026-12-01T07:23:00Z') };
+  const clear = withSkyPresentation(presentation(true), hamm, astronomy, { mode: 'clear', starCloudCover: 0 });
+  assert.ok(clear.sun.active && clear.sun.sky.elevationDeg > 0);
+  for (const atmosphere of [{ mode: 'overcast' }, { starCloudCover: 1 }]) {
+    const cloudy = withSkyPresentation(presentation(true), hamm, astronomy, atmosphere);
+    assert.equal(cloudy.sun.active, false);
+    assert.equal(cloudy.sun.opacity, 0);
+    assert.deepEqual(cloudy.sun.sky, clear.sun.sky);
+    assert.deepEqual(cloudy.moon.sky, clear.moon.sky);
+    assert.ok(cloudy.moon.daylightTransmission < clear.moon.daylightTransmission);
+  }
+  for (const utc of ['2026-12-01T07:10:00Z', '2026-12-01T15:25:00Z']) {
+    assert.equal(withSkyPresentation(presentation(true), { ...hamm, timeMs: Date.parse(utc) }, astronomy).sun.opacity, 0);
+  }
+  const photoTime = { ...hamm, timeMs: Date.parse('2026-12-01T15:03:00Z') };
+  const broken = withSkyPresentation(presentation(true), photoTime, astronomy, { mode: 'overcast', starCloudCover: .50 });
+  assert.ok(broken.sun.active && broken.sun.sky.elevationDeg > 1, 'a broad label cannot hide the low Sun over measured broken cloud');
+  assert.equal(broken.backdrop.phase, 'sunset');
+  assert.equal(withSkyPresentation(presentation(true), photoTime, astronomy, { mode: 'overcast', starCloudCover: .98 }).sun.active, false);
+  assert.equal(astronomy.solarDiscOpacity(-.834), 0);
+  assert.ok(astronomy.solarDiscOpacity(-.8) > 0 && astronomy.solarDiscOpacity(-.8) < .02);
+  const forecast = { ...hamm, appearanceTimeMs: Date.parse('2026-12-02T11:00:00Z') };
+  const selected = { ...presentation(false), sun: { opacity: 1 } };
+  assert.equal(withSkyPresentation(selected, forecast, astronomy, { mode: 'clear' }).sun.active, true);
+  assert.equal(withSkyPresentation(selected, forecast, astronomy, { mode: 'overcast' }).sun.active, false);
+});
+
+test('the overcast morning Moon in Hamm is faint while the night keeps normal contrast', () => {
+  const hamm = { latitude: 51.68, longitude: 7.82, timeMs: Date.parse('2026-12-02T08:26:00Z') };
+  const overcast = { mode: 'overcast', starCloudCover: 1 };
+  const clear = withSkyPresentation(presentation(true), hamm, astronomy, { mode: 'clear', starCloudCover: 0 }).moon;
+  const cloudy = withSkyPresentation(presentation(true), hamm, astronomy, overcast).moon;
+  assert.equal(cloudy.daylight, 1);
+  assert.deepEqual(cloudy.sky, clear.sky);
+  assert.ok(cloudy.active && cloudy.opacity * cloudy.daylightTransmission >= .03
+    && cloudy.opacity * cloudy.daylightTransmission <= .05);
+
+  const night = { ...hamm, timeMs: Date.parse('2026-12-02T02:00:00Z') };
+  const clearNight = withSkyPresentation(presentation(false), night, astronomy).moon;
+  const cloudyNight = withSkyPresentation(presentation(false), night, astronomy, overcast).moon;
+  assert.equal(cloudyNight.daylight, 0);
+  assert.deepEqual(cloudyNight, clearNight);
 });
 
 test('Moon contrast follows gradual solar elevation rather than the legacy solar crossfade', () => {
@@ -303,6 +348,38 @@ function motionHarness() {
   return { overlay, region, writes, styles, root, children, attributes, advance: value => { now += value; } };
 }
 
+test('visible discs gain an edge gap inside their text-safe lanes and repeated ticks preserve it', () => {
+  for (const variant of ['preview', 'dropdown']) {
+    const sun = motionHarness(), moon = motionHarness();
+    const stack = { sun: sun.overlay, moon: moon.overlay };
+    stack.moon.dataset.orbRole = 'moon';
+    stack.moon.closest = () => sun.region;
+    sun.region.classList.contains = name => variant === 'preview' && name === 'weather-header-preview';
+    sun.region.querySelector = selector => {
+      if (selector === '[data-orb-role="moon"]') return stack.moon;
+      if (selector === '.weather-header-card__title-block') {
+        return { getBoundingClientRect: () => ({ left: 12, right: 166.5, width: 154.5, height: 49 }) };
+      }
+      return null;
+    };
+    const sunPart = { active: true, opacity: 1, sky: { x: .48, y: .5 } };
+    const moonPart = { active: true, opacity: .48, sky: { x: .52, y: .5 } };
+    const sunRadius = 68 * .247, moonRadius = 68 * .255;
+    const positions = () => [stack.sun, stack.moon].map(el => el.getBoundingClientRect().left + 34);
+    applySkyPositions(stack, moonPart, sunPart);
+    const [left, right] = positions();
+    assert.ok(right - left - sunRadius - moonRadius >= 28);
+    assert.ok(left - sunRadius >= (variant === 'preview' ? 166.5 : 12) + 4.99);
+    assert.ok(right + moonRadius <= 363 - 4.99);
+    assert.equal(moon.styles.get('--orb-moon-sun-contrast'), '1.0000');
+    applySkyPositions(stack, moonPart, sunPart);
+    assert.deepEqual(positions(), [left, right]);
+    applySkyPositions(stack, moonPart, { ...sunPart, active: false, opacity: 0 });
+    assert.ok(positions()[1] < right, 'a lone Moon returns to its projected position');
+    assert.equal(moon.styles.get('--orb-moon-sun-contrast'), '1');
+  }
+});
+
 test('continuous CSS positions retain the same base anchor and reuse the existing clock', () => {
   const h = motionHarness();
   const east = { sky: { x: 0, y: 1 } }, west = { sky: { x: 1, y: 1 } };
@@ -573,7 +650,7 @@ test('a failed optional sky UI module keeps the original astronomical clock avai
   };
   const body = source.slice(...declaration.range).replace(/\bimport\s*\(/g, 'loadModule(');
   const load = new Function('loadModule', 'resolveHeaderWeatherSunSceneModuleUrl', `
-    let headerWeatherSolarClockModulePromise = null, headerWeatherSolarClockModuleRetry = 0;
+    let headerWeatherSolarClockModulePromise = null, headerWeatherSolarClockModuleRetry = 0, drawWeatherOrbFrame;
     ${body}
     return loadHeaderWeatherSolarClockModule;
   `)(loadModule, () => 'https://preview.example/assets/js/header-weather-sun-scene.js?v=qa-current');
@@ -586,12 +663,13 @@ test('a failed optional sky UI module keeps the original astronomical clock avai
 test('the actual shell passes physical sky visibility to both source lifecycles and forwards forecast time', async () => {
   const expression = await shellStack, sources = [], sky = [], times = [], satellite = [];
   const geoState = { ...coordinates, timeMs: Date.parse('2026-11-06T18:00:00Z') };
-  const clock = { ...astronomy, withSkyPresentation, applySkyPosition: (overlay, part) => sky.push([overlay.kind, part]),
+  const clock = { ...astronomy, withSkyPresentation, applySkyPositions: (stack, moon, sun) => sky.push([stack.moon.kind, moon], [stack.sun.kind, sun]),
     solarPosition(time, ...args) { times.push(time); return astronomy.solarPosition(time, ...args); } };
-  const bindings = { host: { __weatherSolarClock: clock }, presentation: presentation(false), geoState, orbAtmosphere: {},
+  const bindings = { host: { __weatherSolarClock: clock }, solarClock: { ...clock, applyHeaderWeatherOrbAtmosphere: () => {} },
+    presentation: presentation(false), geoState, orbAtmosphere: {},
     sunAssetConfig: { type: 'header-sun' }, moonAssetConfig: { type: 'video-keyed' },
     resolveHeaderWeatherOrbFixedLayout: () => ({}), applyHeaderWeatherOrbCrossfade: () => {}, applyHeaderWeatherOrbLayout: () => {},
-    setHeaderWeatherOrbSource: (overlay, kind) => sources.push([overlay.kind, kind]), applyHeaderWeatherOrbAtmosphere: () => {},
+    setHeaderWeatherOrbSource: (overlay, kind) => sources.push([overlay.kind, kind]),
     syncHeaderWeatherSatelliteClouds: (_host, overlay, scene, moon, active) => satellite.push({ overlay, scene, moon, active }),
     updateHeaderWeatherSunSceneGeo: () => {}, stopHeaderWeatherSunScene: () => {}, getHeaderWeatherPressureLang: () => 'ru' };
   const apply = new Function(...Object.keys(bindings), `return ${expression};`)(...Object.values(bindings));

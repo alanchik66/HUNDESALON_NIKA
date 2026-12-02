@@ -9,6 +9,7 @@ const UNKNOWN = 255;
 const PROJECTION_WIDTH = 72;
 const PROJECTION_HEIGHT = 28;
 const OBSERVED_CLASS = 'weather-satellite-clouds';
+const LUNAR_TRANSMISSION = '--orb-moon-satellite-transmission';
 // RGB columns read at evenly spaced heights from the official MSG CTH WMS legend (0.32–16 km).
 const TOP_COLORS = [
   [0, 0, 0], [79, 35, 0], [124, 35, 50], [174, 9, 154], [117, 0, 216],
@@ -188,9 +189,24 @@ function loadCloudGrid(document) {
   return request;
 }
 
-function clearScene(state) {
-  state.canvas?.remove();
-  if (state.canvas) state.canvas = null;
+function clearProjectedCloud(state) {
+  if (!state.canvas) return false;
+  state.canvas.remove();
+  state.canvas = null;
+  return true;
+}
+
+function clearLunarTransmission(overlay) {
+  if (overlay.dataset.weatherCloudObservedAt === undefined) return false;
+  delete overlay.dataset.weatherCloudObservedAt;
+  delete overlay.dataset.weatherCloudObservedClear;
+  overlay.style.removeProperty(LUNAR_TRANSMISSION);
+  return true;
+}
+
+function clearScene(state, overlay) {
+  clearProjectedCloud(state);
+  clearLunarTransmission(overlay);
   state.key = '';
   return null;
 }
@@ -241,7 +257,21 @@ function createOverlay(document) {
   return canvas;
 }
 
-export async function syncHeaderWeatherSatelliteClouds(overlay, observer, position, active) {
+function smoothWindow(value, start, end) {
+  const t = Math.max(0, Math.min(1, (value - start) / (end - start)));
+  return t * t * (3 - 2 * t);
+}
+
+export function satelliteCloudOverlayAlpha(cloud, mean, moonDistance, edgeX, edgeY) {
+  // The regional sky already represents total cloud cover. This directional raster
+  // contributes local structure, while its full attenuation stays near the Moon.
+  const lunar = 1 - smoothWindow(moonDistance, .65, 1.65);
+  const edge = smoothWindow(edgeX, 0, .13) * smoothWindow(edgeY, 0, .24);
+  const detail = Math.max(0, cloud - mean) * .32;
+  return Math.round(164 * edge * (cloud * lunar + detail * (1 - lunar)));
+}
+
+export async function syncHeaderWeatherSatelliteClouds(overlay, observer, position, active, { daylight = false } = {}) {
   if (!overlay) return null;
   let state = scenes.get(overlay);
   if (!state && !active) return null;
@@ -250,37 +280,62 @@ export async function syncHeaderWeatherSatelliteClouds(overlay, observer, positi
   const document = overlay.ownerDocument;
   if (!active || document.hidden || !overlay.isConnected || Number.isFinite(observer?.appearanceTimeMs) ||
     !isInSatelliteCoverage(observer) || !Number.isFinite(position?.azimuthDeg) ||
-    !Number.isFinite(position?.elevationDeg) || position.elevationDeg < 12) return clearScene(state);
+    !Number.isFinite(position?.elevationDeg) || position.elevationDeg < 12) return clearScene(state, overlay);
+  const switched = daylight ? clearProjectedCloud(state) : clearLunarTransmission(overlay);
+  if (switched) state.key = '';
 
   let grid = latest;
   if (!isRecentCloudSnapshot(grid) || Date.now() - lastAttempt >= REFRESH_DELAY) grid = await loadCloudGrid(document);
   if (revision !== state.revision) return null;
-  if (!grid || !overlay.isConnected || document.hidden || !spatialCell(grid, observer)) return clearScene(state);
+  if (!grid || !overlay.isConnected || document.hidden || !spatialCell(grid, observer)) return clearScene(state, overlay);
+  const observationKey = [grid.observedAt, observer.latitude.toFixed(4), observer.longitude.toFixed(4),
+    position.azimuthDeg.toFixed(1), position.elevationDeg.toFixed(1)].join(':');
+
+  if (daylight) {
+    const key = `day:${observationKey}`;
+    if (key === state.key) return grid.observedAt;
+    const coverage = sampleLunarCloudRay(grid, observer, position.elevationDeg, position.azimuthDeg);
+    if (coverage === null) return clearScene(state, overlay);
+    // The projected density is a model. Use it to soften the disk itself, not to
+    // paint a second atmospheric layer on the much brighter daytime background.
+    const transmission = Math.exp(-2.2 * coverage);
+    overlay.style.setProperty(LUNAR_TRANSMISSION, transmission.toFixed(4));
+    overlay.dataset.weatherCloudObservedAt = grid.observedAt;
+    overlay.dataset.weatherCloudObservedClear = String(coverage === 0);
+    state.key = key;
+    return grid.observedAt;
+  }
+
   const region = overlay.closest('.weather-header-preview,.weather-header-dropdown__hero');
-  if (!region) return clearScene(state);
+  if (!region) return clearScene(state, overlay);
   const box = region.getBoundingClientRect(), lunar = overlay.getBoundingClientRect();
-  if (!box.width || !box.height || !lunar.width || !lunar.height) return clearScene(state);
+  if (!box.width || !box.height || !lunar.width || !lunar.height) return clearScene(state, overlay);
   const key = [
-    grid.observedAt, observer.latitude.toFixed(4), observer.longitude.toFixed(4),
-    position.azimuthDeg.toFixed(1), position.elevationDeg.toFixed(1), Math.round(box.width),
-    Math.round(box.height), Math.round(lunar.left - box.left), Math.round(lunar.top - box.top),
+    observationKey, Math.round(box.width),
+    Math.round(box.height), Math.round(lunar.width), Math.round(lunar.height),
+    Math.round(lunar.left - box.left), Math.round(lunar.top - box.top),
   ].join(':');
   if (key === state.key) return grid.observedAt;
 
   const frame = projectFrame(grid, observer, position, box, lunar);
-  if (!frame) return clearScene(state);
+  if (!frame) return clearScene(state, overlay);
   const canvas = state.canvas ||= createOverlay(document), context = canvas.getContext('2d');
-  if (!context) return clearScene(state);
+  if (!context) return clearScene(state, overlay);
+  const moonX = lunar.left + lunar.width * .5 - box.left;
+  const moonY = lunar.top + lunar.height * .5 - box.top;
   const image = context.createImageData(canvas.width, canvas.height);
   for (let y = 0; y < canvas.height; y += 1) {
+    const sy = (y + .5) / canvas.height;
     for (let x = 0; x < canvas.width; x += 1) {
+      const sx = (x + .5) / canvas.width;
       const index = y * canvas.width + x, i = index * 4;
-      const edge = Math.min(x, y, canvas.width - 1 - x, canvas.height - 1 - y);
-      const opacity = frame.pixels[index] * Math.min(1, edge / 4);
+      const moonDistance = Math.hypot((sx * box.width - moonX) / (lunar.width * .5),
+        (sy * box.height - moonY) / (lunar.height * .5));
       image.data[i] = 40;
       image.data[i + 1] = 49;
       image.data[i + 2] = 58;
-      image.data[i + 3] = Math.round(164 * opacity);
+      image.data[i + 3] = satelliteCloudOverlayAlpha(
+        frame.pixels[index], frame.mean, moonDistance, Math.min(sx, 1 - sx), Math.min(sy, 1 - sy));
     }
   }
   context.putImageData(image, 0, 0);

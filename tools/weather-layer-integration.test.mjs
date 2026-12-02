@@ -33,7 +33,7 @@ function regionFixture(){
   const root={children:[],append(node){this.children.push(node);node.parentNode=this;}},attrs=new Map(),children=[];
   const region={isConnected:true,children,ownerDocument:{createElement:()=>({})},getRootNode:()=>root,
     setAttribute:(key,value)=>attrs.set(key,value),removeAttribute:key=>attrs.delete(key),getAttribute:key=>attrs.get(key)??null,
-    querySelector:()=>children.find(node=>node.dataset?.weatherLayer==='rain')??null,contains:node=>children.includes(node)};
+    querySelector:selector=>children.find(node=>selector===`canvas[data-weather-layer="${node.dataset?.weatherLayer}"]`)??null,contains:node=>children.includes(node)};
   return{region,root,attrs};
 }
 async function machine(loader){
@@ -45,7 +45,7 @@ async function machine(loader){
 function layerFactory(){
   const creates=[],updates=[];let disposals=0,failUpdate=false;
   const createHeaderWeatherRainLayer=(region,options)=>{
-    const canvas={dataset:{weatherLayer:'rain'}};region.children.push(canvas);creates.push({...options});
+    const canvas={dataset:{weatherLayer:options.surface?'rain-glass':'rain'}};region.children.push(canvas);creates.push({...options});
     return{update(value){if(failUpdate)throw Error('update failed');updates.push({...value});},dispose(){disposals++;region.children.splice(region.children.indexOf(canvas),1);}};
   };
   return{module:{createHeaderWeatherRainLayer},creates,updates,get disposals(){return disposals;},fail(){failUpdate=true;}};
@@ -75,6 +75,16 @@ test('precipitation windows normalize rates while missing intervals and dry weat
     assert.doesNotThrow(()=>headerWeatherRainOptions({...host,__weatherCurrentMeta:{weatherCode:63,precipitation:invalid,precipitationIntervalSeconds:invalid,precipitationRateMmPerHour:invalid}}));
     assert.equal(headerWeatherRainOptions({...host,__weatherCurrentMeta:{weatherCode:63,precipitationRateMmPerHour:invalid}}).precipitationMm,null);
   }
+});
+
+test('a newly committed dry observation supersedes a cached rain observation', () => {
+  const clearWeather = { current: { condition: { code: 1000, text: 'Clear' } },
+    weatherMeta: { weatherCode: 0, precipitation: 0, windSpeedKph: 6 } };
+  const cachedRain = { ...host, __weatherCurrentMeta: { weatherCode: 65, precipitationRateMmPerHour: 12 } };
+  assert.equal(headerWeatherRainOptions(cachedRain).kind, 'rain');
+  assert.deepEqual(headerWeatherRainOptions(cachedRain, null, clearWeather), {
+    kind: 'none', precipitationMm: null, intensity: 'light', showers: false, windKph: 6, windDegree: 0,
+  });
 });
 
 test('precipitation categories preserve drizzle, showers and hail in every locale, with snow and ice pellets excluded',()=>{
@@ -117,6 +127,23 @@ test('legacy rain remains until a successful native create and pending updates c
   m.syncHeaderWeatherRain(h.region,{host,forecast});
   factory.fail();m.syncHeaderWeatherRain(h.region,{host});assert.equal(h.attrs.has('data-weather-native-rain'),false);
   assert.equal(h.attrs.has('data-weather-native-precipitation'),false);assert.equal(factory.disposals,1);
+});
+
+test('full glass has its own lifecycle and leaves weather renderer suppression to the local air layer', async () => {
+  const full = regionFixture(), air = regionFixture(), factory = layerFactory(), machineApi = await machine(async () => factory.module);
+  machineApi.syncHeaderWeatherRain(full.region, { host, surface: 'menu' });
+  machineApi.syncHeaderWeatherRain(air.region, { host, glassRegion: full.region });
+  await flush();
+  assert.equal(full.attrs.get('data-weather-native-glass'), 'ready');
+  assert.equal(full.attrs.has('data-weather-native-rain'), false);
+  assert.equal(full.root.children.length, 0);
+  assert.equal(air.attrs.get('data-weather-native-rain'), 'ready');
+  assert.equal(air.attrs.has('data-weather-native-glass'), false);
+  assert.equal(factory.creates[0].surface, 'menu');
+  assert.equal(factory.creates[1].glassRegion, full.region);
+  machineApi.disposeHeaderWeatherRain(full.region);
+  assert.equal(full.attrs.has('data-weather-native-glass'), false);
+  assert.equal(air.attrs.get('data-weather-native-rain'), 'ready');
 });
 
 test('optional import failure preserves legacy rain and retry is bounded rather than requested each clock tick',async()=>{
@@ -168,15 +195,15 @@ test('actual rainy and lightning React branches suppress only legacy rain after 
     const nodes=flatten(icon({weatherData:{location:{localtime:'2026-11-07 12:00'},current:{condition:{text:'rainy'}}},showConditionLabel:false,variant:'header-panel',externalRain:ready}));
     assert.equal(nodes.filter(node=>node.type===WeatherRain).length,ready?0:1);assert.equal(nodes.filter(node=>node.type===WeatherClouds).length,1);
   }
-  const cloudTextureUrl=new URL('https://preview.example/assets/images/weather/cloud-9225a9f1.png?v=fixture');
-  const lightningBindings={jsxRuntime,WeatherRain,WeatherCloudLayer:()=>{},React:{useRef:()=>({current:null})},P:()=>{},h:()=>{},d:{},O:()=>{},cloudTextureUrl};
+  const cumulusTexture=cloudMotion.cloudSpriteUrl('cumulus','https://preview.example/assets/js/weather-cloud-motion.js?v=fixture');
+  const lightningBindings={jsxRuntime,WeatherRain,WeatherCloudLayer:()=>{},React:{useRef:()=>({current:null})},P:()=>{},h:()=>{},d:{},O:()=>{},cumulusTexture};
   const lightning=new Function(...Object.keys(lightningBindings),`return ${variable(text,'WeatherLightning')};`)(...Object.values(lightningBindings));
   for(const compact of [false,true])for(const externalRain of [false,true]){
     const nodes=flatten(lightning({compact,externalRain}));
     assert.equal(nodes.filter(node=>node.type===WeatherRain).length,externalRain?0:1);
     const clouds=nodes.filter(node=>node.type===lightningBindings.h);
     assert.equal(clouds.length,1);
-    assert.equal(clouds[0].props.texture,cloudTextureUrl.href,'both lightning layouts must load the canonical local cloud atlas');
+    assert.equal(clouds[0].props.texture,cumulusTexture,'both lightning layouts must load the canonical local cloud texture');
   }
 });
 
@@ -186,12 +213,14 @@ test('every authored cloud container supplies the local atlas instead of relying
     if(node.type==='CallExpression'&&node.arguments[0]?.name==='h'&&node.arguments[1]?.type==='ObjectExpression')containers.push(node.arguments[1]);
     return false;
   });
-  assert.equal(containers.length,6,'four weather profiles and both lightning layouts are covered');
+  assert.equal(containers.length,7,'the header overcast deck, four weather profiles and both lightning layouts are covered');
+  assert.match(text,/const cumulusTexture = cloudMotion\.cloudSpriteUrl\('cumulus'\)/);
+  assert.match(text,/const deckTexture = cloudMotion\.cloudSpriteUrl\('deck'\)/);
   for(const container of containers){
     const texture=container.properties.find(property=>property.key?.name==='texture')?.value;
-    assert.equal(texture?.type,'MemberExpression');
-    assert.equal(texture.object.name,'cloudTextureUrl');
-    assert.equal(texture.property.name,'href');
+    assert.ok(texture,'an explicit texture is required for every cloud batch');
+    const sources=texture.type==='ConditionalExpression'?[texture.consequent,texture.alternate]:[texture];
+    assert.ok(sources.every(source=>source.type==='Identifier'&&['texture','deckTexture','cumulusTexture'].includes(source.name)));
   }
 });
 
@@ -199,7 +228,7 @@ test('an unresolved optional rain import cannot delay the real astronomy clock l
   const text=await shell,clock={solarPosition:()=>{}},calls=[],pending=deferred();
   const code=['loadHeaderWeatherSolarClockModule','syncHeaderWeatherRainLayer'].map(name=>declaration(text,name)).join('\n').replace(/\bimport\s*\(/g,'loadModule(');
   const loadModule=url=>{calls.push(url);return url.includes('rain-integration')?pending.promise:Promise.resolve({skyClock:clock});};
-  const api=new Function('loadModule','resolveHeaderWeatherSunSceneModuleUrl','performance',`let headerWeatherSolarClockModulePromise=null,headerWeatherSolarClockModuleRetry=0,headerWeatherRainIntegration,headerWeatherRainRetryAt=0;${code};return{loadHeaderWeatherSolarClockModule,syncHeaderWeatherRainLayer};`)(loadModule,()=> 'https://preview.example/assets/js/header-weather-sun-scene.js?v=current',{now:()=>1000});
-  api.syncHeaderWeatherRainLayer({},{});assert.equal(await api.loadHeaderWeatherSolarClockModule(),clock);
-  assert.equal(calls.length,2);assert.ok(calls[0].includes('rain-integration'));pending.resolve({});await flush();
+  const api=new Function('loadModule','resolveHeaderWeatherSunSceneModuleUrl','performance',`let headerWeatherSolarClockModulePromise=null,headerWeatherSolarClockModuleRetry=0,headerWeatherRainIntegration,headerWeatherRainRetryAt=0;const pendingHeaderWeatherRain=new Map();${code};return{loadHeaderWeatherSolarClockModule,syncHeaderWeatherRainLayer};`)(loadModule,()=> 'https://preview.example/assets/js/header-weather-sun-scene.js?v=current',{now:()=>1000});
+  api.syncHeaderWeatherRainLayer({isConnected:true},{});assert.equal(await api.loadHeaderWeatherSolarClockModule(),clock);
+  assert.equal(calls.length,2);assert.ok(calls[0].includes('rain-integration'));pending.resolve({syncHeaderWeatherRain(){}});await flush();
 });

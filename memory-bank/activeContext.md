@@ -395,3 +395,15 @@
 - Resume references discovery: актуальные7 public repositories reviewed/upToDate, drift0; число не считается константой. Clientpack exclusion проверен отдельно: BrowserQA/activeContext не входят в74 public inputs, generated index читает только клиентский SendPulse документ. Эти внутренние записи не синхронизировать в клиентскую базу.
 - Дальше без микроблокировок: final source freeze; existing knowledge check (metadata regeneration только с неизменными256 chunks/text), Graphify, byte inventory/manual delta и masked scan; затем один полный existing QA9 со всеми обязательными Chromium/WebKit gates и фактическими counts/skips. Проверить final compiled bootstrap7+actual stamp и critical dist against exact ced CI artifact, явно учитывая reviewed main/style/site-shell/page/motion/SW изменения; binary hashes напрямую.
 - После PASS — final source/security review root; обычный explicit git add только проверенных paths, cached diff/check, commit и normal push main. Старый pinned74 staging helper не применять. Current-revision CI/Security, mandatory MacWK и immutable artifact — единственная authority; existing watcher FULL_SHA подтверждает canonical по тому же artifact. После deploy — sequential public UI/assets/cache proof и закрытый SW upgrade profile. Generated fingerprint/Graphify/full inventory здесь не заменяют semantic review; byte coverage не называется ручной проверкой всех файлов.
+
+### 2026-12-01 09:09:51 UTC — поиск породы в записи
+
+- Единое поле поиска показывает совпадения сразу под строкой. Подтверждённая порода остаётся видимой в том же блоке. На мобильных фильтр шерсти расположен ниже. Общий компонент выбора сохраняет нативное значение формы и поддерживает клавиатурную навигацию. [Проверка интерфейса](../knowledge/03_Resources/Browser_Interaction_and_Overlay_QA.md)
+
+### 2026-12-01 09:20:56 UTC — выбор породы в поле поиска
+
+- Поиск, выбранная порода и стрелка раскрытия используют одну строку. Подтверждённое значение хранится в нативном списке, черновик управляет совпадениями до выбора или отмены. [Проверка интерфейса](../knowledge/03_Resources/Browser_Interaction_and_Overlay_QA.md)
+
+### 2026-12-01 09:57:34 UTC — сворачивание записи
+
+- Обычная форма сворачивается до кнопки «Продолжить запись». В текущей вкладке она восстанавливает введённые поля, фото и шаг с повторной проверкой времени визита. Проверен переход через страницу «Контакты» в Chromium и WebKit. [Проверка интерфейса](../knowledge/03_Resources/Browser_Interaction_and_Overlay_QA.md)

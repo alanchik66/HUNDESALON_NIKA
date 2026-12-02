@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { buildForecastSlots, hasCompleteForecast, createWeatherController, resolveForecastCloudCover, resolveForecastNoonMs, parseWeatherCurrentTime, isCurrentWeatherFresh } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
+import { buildForecastSlots, forecastSlotForPeriod, hasCompleteForecast, renderWeatherForecastTile, createWeatherController, resolveForecastSceneMeta, parseWeatherCurrentTime, isCurrentWeatherFresh } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
 
 const sourceDirectory = new URL('../3d-weather-codrops-main/src/', import.meta.url);
 const readSource = name => readFile(new URL(name, sourceDirectory), 'utf8');
@@ -344,32 +344,65 @@ test('partial retry cleanup rejects old location callbacks and follows request, 
   } finally { controller.dispose(); }
 });
 
+function createForecastCardsRenderer(source) {
+  const start = source.indexOf('                        ae.map(');
+  const end = source.indexOf('\n                      ],', start);
+  assert.ok(start >= 0 && end > start, 'forecast card rendering must be present');
+  const render = new Function(
+    'ae', 'B', 'V', 'U', 'u', 'jsxRuntime', 'formatForecastDate', 'translateCondition',
+    'forecastPeriods', 'forecastSlotForPeriod', 'renderWeatherForecastTile', 'setForecastPeriods', 'd', 'panelSceneReady',
+    `return (${source.slice(start, end).trim().replace(/,$/, '')});`
+  );
+  const jsx = (type, props, key) => ({ type, props, key });
+  return ({ slots, selection = null, select, copy, locale, formatDate, translate, data,
+    periods = {}, setPeriods = () => {} }) => render(
+    slots, selection, select, copy, locale, { jsx, jsxs: jsx }, formatDate, translate,
+    periods, forecastSlotForPeriod, renderWeatherForecastTile, setPeriods, data, true
+  );
+}
+
+function clickForecastButton(button) {
+  if (!button.props.disabled) button.props.onClick();
+}
+
+
 for (const filename of ['widget.mjs', 'header-preview.mjs', 'header-dropdown.mjs']) {
   test(`${filename}: the fourth forecast tile selects its own date and weather`, async () => {
     const source = await readSource(filename);
-    const listExpression = source.match(/\bae = ([^\n]+),\n/)[1];
-    const selectedExpression = source.match(/\bQ = (B === null[^\n]+),\n/)[1];
-    const select = new Function('buildForecastSlots', 'd', 'B', `const ae = ${listExpression}; const Q = ${selectedExpression}; return { days: ae, selected: Q };`).bind(null, data => buildForecastSlots(data, Date.parse('2026-11-03T12:00:00Z')));
-    const forecastDay = new Function('resolveForecastCloudCover', 'resolveForecastNoonMs', `return (${binding(source, 'weatherForForecastDay', 'weatherStatistics')});`)(resolveForecastCloudCover, resolveForecastNoonMs);
+    const selection = source.match(/\bae = [^\n]+,\r?\n\s+selectedIndex = [^\n]+,\r?\n\s+B = [^\n]+,\r?\n\s+Q = [^\n]+,/);
+    assert.ok(selection, 'forecast selection must resolve the stored calendar date');
+    const select = new Function('buildForecastSlots', 'forecastSlotForPeriod', 'd', 'forecastDate', 'renderTimeMs', 'forecastPeriods',
+      `const now = () => renderTimeMs; const ${selection[0].slice(0, -1)}; return { days: ae, selected: Q };`).bind(null, buildForecastSlots, forecastSlotForPeriod);
+    const forecastDay = new Function('resolveForecastSceneMeta',
+      `return (${binding(source, 'weatherForForecastDay', 'weatherStatistics')});`)(resolveForecastSceneMeta);
     const dates = ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07'];
     const data = {
       current: { temp_c: 8, pressure_mb: 1013.25 },
-      location: { name: 'Leipzig', localtime: '2026-11-03 06:37' },
+      location: { name: 'Leipzig', localtime: '2026-11-03 06:37', tz_id: 'Europe/Berlin' },
       forecast: { forecastday: dates.map((date, index) => ({
-        date, day: { maxtemp_c: 10 + index, mintemp_c: 5 + index, condition: { text: `Day ${index}` } },
+        date, day: { maxtemp_c: 10 + index, mintemp_c: 5 + index, condition: { text: `Day ${index}` },
+          periods: { night: { temp_c: 5 + index, condition: { text: `Night ${index}` } } } },
       })) },
     };
-    const { days, selected } = select(data, 3);
+    const now = Date.parse('2026-11-03T12:00:00Z');
+    const nextDay = Date.parse('2026-11-03T23:00:00Z');
+    const { days, selected } = select(data, dates[3], now, {});
     assert.deepEqual(days.map(day => day.date), dates.slice(0, 4));
     assert.equal(selected.date, '2026-11-06');
     const selectedWeather = forecastDay(data, selected);
     assert.equal(selectedWeather.location.localtime, '2026-11-06 12:00');
     assert.equal(selectedWeather.current.temp_c, 13);
     assert.equal(selectedWeather.current.condition.text, 'Day 3');
-    assert.equal(select(data, null).selected, null);
+    const night = forecastDay(data, select(data, dates[3], now, { [dates[3]]: 'night' }).selected);
+    assert.equal(night.location.localtime, '2026-11-06 00:00');
+    assert.equal(night.current.temp_c, 8);
+    assert.equal(night.current.condition.text, 'Night 3');
+    assert.equal(select(data, dates[3], nextDay, {}).selected.date, dates[3], 'a new local day cannot shift the selected date');
+    assert.equal(select(data, dates[0], nextDay, {}).selected, null, 'an expired selection returns to current weather');
+    assert.equal(select(data, null, now, {}).selected, null);
     assert.equal(forecastDay(data, null), data, 'current weather remains available');
     const partial = { ...data, forecast: { forecastday: data.forecast.forecastday.slice(0, 3) } };
-    const incomplete = select(partial, 3);
+    const incomplete = select(partial, dates[3], now, {});
     assert.equal(incomplete.days.length, 4);
     assert.deepEqual(incomplete.days[3], { date: '2026-11-06', available: false });
     assert.equal(incomplete.selected, null, 'a missing forecast must not be selected for details');
@@ -386,49 +419,46 @@ for (const filename of ['widget.mjs', 'header-preview.mjs', 'header-dropdown.mjs
       new Function(`return (${binding(source, 'conditionCodeLabels', 'conditionTextLabels')});`)(),
       new Function(`return (${binding(source, 'conditionTextLabels', 'localeTags')});`)()
     );
-    const start = source.indexOf('                        ae.map(');
-    const end = source.indexOf('\n                      ],', start);
-    assert.ok(start >= 0 && end > start, 'forecast card rendering must be present');
-    const render = new Function('ae', 'u', 'U', 'B', 'V', 'jsxRuntime', 'formatForecastDate', 'translateCondition',
-      `return (${source.slice(start, end).trim().replace(/,$/, '')});`);
-    const jsx = (type, props, key) => ({ type, props, key });
+    const render = createForecastCardsRenderer(source);
     const actual = forecastDay('2026-11-04', 0, -2);
     actual.day.condition = { code: 1000, text: 'Sunny' };
     const data = { current: {}, location: { localtime: '2026-11-04 12:00' }, forecast: { forecastday: [actual] } };
     const slots = buildForecastSlots(data);
     for (const [locale, unavailable] of [['ru', 'Прогноз недоступен'], ['uk', 'Прогноз недоступний'], ['de', 'Vorhersage nicht verfügbar'], ['en', 'Forecast unavailable']]) {
       const selections = [];
-      let selectedIndex = 1;
-      const select = updater => { selectedIndex = updater(selectedIndex); selections.push(selectedIndex); };
-      const cards = render(slots, locale, copy[locale], selectedIndex, select, { jsx, jsxs: jsx }, formatDate, translate);
+      let selectedDate = slots[1].date;
+      const select = updater => { selectedDate = updater(selectedDate); selections.push(selectedDate); };
+      const cards = render({ slots, selection: 1, select, copy: copy[locale], locale, formatDate, translate, data });
+      const mainButtons = cards.map(card => card.props.children[0]);
+      const periodButtons = card => card.props.children[1].props.children;
       assert.equal(cards.length, 4, locale);
       assert.equal(new Set(cards.map(card => card.key)).size, 4);
-      assert.deepEqual(cards.map(card => card.props['data-forecast-date']), slots.map(day => day.date));
-      assert.deepEqual(cards.map(card => card.props.children[0].props.children), slots.map(day => formatDate(day.date, locale)));
-      assert.deepEqual(cards[0].props.children[1].props.children, [0, '°C / ', -2, '°C']);
-      assert.equal(cards[0].props.children[2].props.children, translate(actual.day.condition, locale));
-      cards[0].props.onClick();
-      assert.deepEqual(selections, [0]);
-      for (const card of cards.slice(1)) {
-        assert.equal(card.props.disabled, true);
-        assert.equal(card.props['aria-disabled'], true);
-        assert.equal(card.props.children[1].props.children, '— / —');
-        assert.equal(card.props.children[2].props.children, unavailable);
-        assert.ok(!card.props.className.includes('is-active'));
-        card.props.onClick();
-      }
-      assert.deepEqual(selections, [0], 'unavailable cards cannot change the selected detail day');
+      assert.deepEqual(mainButtons.map(button => button.props['data-forecast-date']), slots.map(day => day.date));
+      const weekdays = slots.map(day => formatDate(day.date, locale).replace(/^\p{L}/u, letter => letter.toLocaleUpperCase(locale)));
+      assert.deepEqual(mainButtons.map(button => button.props.children[1].props.children), weekdays);
+      assert.deepEqual(periodButtons(cards[0]).map(button => button.props.children[0].props.children), ['0°C', '-2°C']);
+      assert.equal(mainButtons[0].props.children[2].props.children, translate(actual.day.condition, locale));
+      clickForecastButton(mainButtons[0]);
+      assert.deepEqual(selections, [slots[0].date]);
+      cards.slice(1).forEach((card, index) => {
+        const main = mainButtons[index + 1];
+        assert.equal(main.props.disabled, true);
+        assert.equal(main.props.children[2].props.children, unavailable);
+        for (const periodButton of periodButtons(card)) {
+          assert.equal(periodButton.props.disabled, true);
+          assert.equal(periodButton.props['aria-pressed'], false);
+          assert.equal(periodButton.props.children[0].props.children, '—');
+          clickForecastButton(periodButton);
+        }
+        clickForecastButton(main);
+      });
+      assert.deepEqual(selections, [slots[0].date], 'unavailable cards cannot change the selected detail day');
     }
   });
 
   test(`${filename}: selecting a daily tile again returns to current weather without another control`, async () => {
     const source = await readSource(filename);
-    const start = source.indexOf('                        ae.map(');
-    const end = source.indexOf('\n                      ],', start);
-    assert.ok(start >= 0 && end > start, 'forecast card rendering must be present');
-    const render = new Function('ae', 'B', 'V', 'U', 'u', 'jsxRuntime', 'formatForecastDate', 'translateCondition',
-      `return (${source.slice(start, end).trim().replace(/,$/, '')});`);
-    const jsx = (type, props, key) => ({ type, props, key });
+    const render = createForecastCardsRenderer(source);
     const data = { current: {}, location: { localtime: '2026-11-04 22:39' }, forecast: {
       forecastday: ['2026-11-04', '2026-11-06', '2026-11-07'].map(date => forecastDay(date)),
     } };
@@ -440,26 +470,27 @@ for (const filename of ['widget.mjs', 'header-preview.mjs', 'header-dropdown.mjs
       queued.push(updater);
     };
     const flush = () => { for (const updater of queued.splice(0)) selected = updater(selected); };
-    const cards = render(slots, selected, select, { forecastUnavailable: 'Unavailable' }, 'en',
-      { jsx, jsxs: jsx }, date => date, condition => condition.text);
-    cards[0].props.onClick();
+    const cards = render({ slots, select, copy: { forecastUnavailable: 'Unavailable' }, locale: 'en',
+      formatDate: date => date, translate: condition => condition.text, data });
+    const mainButtons = cards.map(card => card.props.children[0]);
+    clickForecastButton(mainButtons[0]);
     flush();
-    assert.equal(selected, 0, 'a first tap selects the real daily forecast');
-    cards[0].props.onClick();
+    assert.equal(selected, slots[0].date, 'a first tap selects the real daily forecast');
+    clickForecastButton(mainButtons[0]);
     flush();
     assert.equal(selected, null, 'a second tap returns to current weather');
-    cards[2].props.onClick();
+    clickForecastButton(mainButtons[2]);
     flush();
-    assert.equal(selected, 2);
-    cards[3].props.onClick();
+    assert.equal(selected, slots[2].date);
+    clickForecastButton(mainButtons[3]);
     flush();
-    assert.equal(selected, 3, 'another available tile selects its own date');
-    cards[0].props.onClick();
-    cards[0].props.onClick();
+    assert.equal(selected, slots[3].date, 'another available tile selects its own date');
+    clickForecastButton(mainButtons[0]);
+    clickForecastButton(mainButtons[0]);
     assert.equal(queued.length, 2);
     flush();
     assert.equal(selected, null, 'rapid repeated taps toggle correctly before React renders again');
-    cards[1].props.onClick();
+    clickForecastButton(mainButtons[1]);
     assert.equal(queued.length, 0, 'an unavailable tile must not call the state setter');
     assert.equal(selected, null);
     assert.equal(data.forecast.forecastday.length, 3);

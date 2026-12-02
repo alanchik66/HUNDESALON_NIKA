@@ -34,7 +34,7 @@ test('capsule contours follow wide, tiny and circular buttons with mirrored outw
   assert.equal(capsulePoint(20, NaN, 0), null);
   assert.equal(contourHalfWidth(0), 0);
   assert.equal(contourHalfWidth(1), 0);
-  assert.equal(contourHalfWidth(0.5), 0.325);
+  assert.equal(contourHalfWidth(0.5), .32 * (.325 / .48));
   assert.ok(contourHalfWidth(0.01) < 0.002, 'both tips taper below a visible round line cap');
 });
 
@@ -291,7 +291,7 @@ test('the menu contour preserves rounded panel styles and paints only an open ac
   assert.equal(h.frames.size, 1);
   h.step(1000); h.step(2000);
   const canvas = nav.children[0], core = canvas.context.statistics.fills.filter(fill => fill.fillStyle?.kind === 'linear').at(-2);
-  const expected = buildContourFrame(359, 419, 1000, MENU_CONTOUR_TIMING, 1, 27.5);
+  const expected = buildContourFrame(359, 419, 1000, MENU_CONTOUR_TIMING, .17, 27.5);
   core.points.forEach(([x, y], index) => {
     assert.ok(Math.abs(x / 3 - 16.5 - expected.branches[0].polygon[index][0]) < 1e-9);
     assert.ok(Math.abs(y / 3 - 16.5 - expected.branches[0].polygon[index][1]) < 1e-9);
@@ -433,12 +433,13 @@ test('the exact assistant palette and computed periods feed the reusable contour
   const assistant = readFileSync(new URL('../assets/js/ai-chat.js', import.meta.url), 'utf8');
   const colors = new Function(`return [${assistant.match(/const rimColors = \[([^]*?)\];/)[1]}];`)();
   assert.deepEqual(MENU_CONTOUR_COLORS, colors);
+  const launcherHalfWidth = Number(assistant.match(/width = step === 0 \|\| step === 32 \? 0 : ([\d.]+) \* Math.sin/)?.[1]);
   const document = {
     querySelectorAll: () => colors.map(color => ({ getAttribute: () => color })), querySelector: () => ({ hidden: true }),
   };
   const reference = readContourReference(document, { getComputedStyle: () => ({ animationDuration: '6.4s, 12.8s' }) });
   assert.deepEqual(reference, { colors, cycleMs: 6400, hueMs: 12800,
-    scale: 0.325 / 0.48, halfWidth: 0.325, filter: MENU_CONTOUR_FILTER });
+    scale: .325 / .48, halfWidth: launcherHalfWidth * (.325 / .48), filter: MENU_CONTOUR_FILTER });
 });
 
 test('a hidden reference resolves its SVG percentage width through definite CSS geometry without using a transformed box', () => {
@@ -449,7 +450,7 @@ test('a hidden reference resolves its SVG percentage width through definite CSS 
     : node === rim ? { width: 'calc(100% + 7.0375px)', left: '-3.51875px', filter: MENU_CONTOUR_FILTER }
       : { animationDuration: '6.4s, 12.8s' } });
   assert.equal(reference.scale, .510375);
-  assert.equal(reference.halfWidth, .24498);
+  assert.equal(reference.halfWidth, .32 * .510375);
 });
 
 test('the actual draw paints one source-over RGB core per side and only a blurred native trail at every backing ratio', () => {
@@ -466,15 +467,15 @@ test('the actual draw paints one source-over RGB core per side and only a blurre
       assert.equal(trails.length, 2);
       assert.ok(fills.every(fill => fill.globalCompositeOperation === 'source-over'), 'additive painting must not whiten the core or its antialiased edge');
       assert.equal(canvas.values.get('--menu-contour-filter'), MENU_CONTOUR_FILTER, 'the assistant group filter applies after complete canvas composition');
-      const expected = buildContourFrame(target.offsetWidth - 1, target.offsetHeight - 1, 3200, MENU_CONTOUR_TIMING, .48 * .510375);
+      const expected = buildContourFrame(target.offsetWidth - 1, target.offsetHeight - 1, 3200, MENU_CONTOUR_TIMING, .32 * .510375);
       for (let side = 0; side < 2; side += 1) {
         const core = cores[side], trail = trails[side];
         assert.equal(core.shadowBlur, 0); assert.equal(core.shadowColor, 'transparent');
         assert.equal(core.globalAlpha, 1);
         const outer = core.points[16], inner = core.points[49];
-        assert.ok(Math.abs(Math.hypot(outer[0] - inner[0], outer[1] - inner[1]) / ratio - 2 * .48 * .510375) < 1e-10, 'real drawn width must follow the measured assistant SVG scale');
+        assert.ok(Math.abs(Math.hypot(outer[0] - inner[0], outer[1] - inner[1]) / ratio - 2 * .32 * .510375) < 1e-10, 'real drawn width must follow the measured assistant SVG scale');
         assert.ok(trail.points.every(([x]) => x < 0), 'the solid trail source stays outside the bitmap');
-        assert.ok(Math.abs(trail.shadowBlur - 2 * 1.3 * .510375 * ratio) < 1e-12, 'native shadow sigma matches the reference SVG blur');
+        assert.ok(Math.abs(trail.shadowBlur - 2 * .86 * .510375 * ratio) < 1e-12, 'native shadow sigma matches the reference SVG blur');
         trail.points.forEach(([x, y], index) => {
           assert.ok(Math.abs((x + trail.shadowOffsetX) / ratio - expected.branches[side].trail[index][0] - 16.5) < 1e-9);
           assert.ok(Math.abs(y / ratio - expected.branches[side].trail[index][1] - 16.5) < 1e-9);
@@ -533,16 +534,16 @@ test('late mounting, target and viewport resize recalibrate width without readin
     const core = context.statistics.fills.filter(fill => fill.fillStyle?.kind === 'linear').at(-1);
     return Math.hypot(core.points[16][0] - core.points[49][0], core.points[16][1] - core.points[49][1]) / 3;
   };
-  assert.ok(Math.abs(drawnWidth() - .65) < 1e-10, 'a not-yet-mounted assistant uses the compatible fallback');
+  assert.ok(Math.abs(drawnWidth() - 2 * .32 * (.325 / .48)) < 1e-10, 'a not-yet-mounted assistant uses the compatible fallback');
   h.mountAssistant(51.0375);
   h.observers.mutation[0].emit([]); await Promise.resolve(); h.step(3300);
-  assert.ok(Math.abs(drawnWidth() - .48996) < 1e-10);
+  assert.ok(Math.abs(drawnWidth() - 2 * .32 * .510375) < 1e-10);
   h.assistant.width = 68.24;
   h.observers.resize[0].emit([{ target: h.document.targets[0] }]); h.step(3400);
-  assert.ok(Math.abs(drawnWidth() - .655104) < 1e-10, 'the untransformed computed SVG width updates after viewport changes');
+  assert.ok(Math.abs(drawnWidth() - 2 * .32 * .6824) < 1e-10, 'the untransformed computed SVG width updates after viewport changes');
   h.assistant.width = 51.0375;
   h.window.fire('resize'); h.step(3500);
-  assert.ok(Math.abs(drawnWidth() - .48996) < 1e-10);
+  assert.ok(Math.abs(drawnWidth() - 2 * .32 * .510375) < 1e-10);
   api.dispose();
 });
 

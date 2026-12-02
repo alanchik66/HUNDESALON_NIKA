@@ -7,6 +7,8 @@ import { startStaticTestServer } from './lib/static-test-server.mjs';
 
 const engines = { chromium, webkit };
 const selectedEngines = (process.env.BOOKING_SELECT_ENGINES || 'chromium,webkit').split(',');
+// The entrance loader can delay first interactions and direct links for up to 15 seconds.
+const bookingEntranceTimeout = 20000;
 const outputRoot = path.resolve(
   process.env.BOOKING_SELECT_OUTPUT || 'output/release-2026-11-17/remediation/select-fix'
 );
@@ -15,7 +17,7 @@ for (const name of selectedEngines) {
   if (process.env.BOOKING_SELECT_PHASES !== 'fallback')
     test(
       `${name}: mounted booking selects enhance once and preserve native change behavior`,
-      { timeout: 45000 },
+      { timeout: 130000 },
       async () => {
         const out = path.join(outputRoot, name);
         await mkdir(out, { recursive: true });
@@ -34,43 +36,42 @@ for (const name of selectedEngines) {
           result.checkpoints.push(name);
           await save();
         };
-        const nativePointer = async locator => {
+        // Verify the hit point directly when the animated dialog holds a nested scrollport.
+        const nativePointer = async (locator, waitForClickResult) => {
           await locator.waitFor({ state: 'visible', timeout: 5000 });
-          await locator.evaluate(element =>
-            element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
-          );
-          const samples = [];
-          for (let index = 0; index < 3; index++) {
-            if (index) await page.waitForTimeout(150);
-            samples.push(
-              await locator.evaluate(element => {
-                const bounds = element.getBoundingClientRect(),
-                  root = element.getRootNode();
-                const hit = root.elementFromPoint?.(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
-                const closeTarget = element.matches('.modal-close');
-                const ancestors = [];
-                if (closeTarget)
-                  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-                    const style = getComputedStyle(parent);
-                    ancestors.push({
-                      tag: parent.tagName,
-                      id: parent.id,
-                      className: parent.className,
-                      transform: style.transform,
-                      animationName: style.animationName,
-                      animationDuration: style.animationDuration,
-                    });
-                  }
-                return {
-                  bounds: bounds.toJSON(),
-                  transform: getComputedStyle(element).transform,
-                  hitTarget: hit === element || element.contains(hit),
-                  hitTag: hit?.tagName,
-                  closeTarget,
-                  ancestors,
-                };
-              })
-            );
+          const sample = scroll => locator.evaluate((element, scroll) => {
+            if (scroll) element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+            const bounds = element.getBoundingClientRect(),
+              root = element.getRootNode();
+            const hit = root.elementFromPoint?.(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+            const closeTarget = element.matches('.modal-close');
+            const ancestors = [];
+            if (closeTarget)
+              for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+                const style = getComputedStyle(parent);
+                ancestors.push({
+                  tag: parent.tagName,
+                  id: parent.id,
+                  className: parent.className,
+                  transform: style.transform,
+                  animationName: style.animationName,
+                  animationDuration: style.animationDuration,
+                });
+              }
+            return {
+              bounds: bounds.toJSON(),
+              transform: getComputedStyle(element).transform,
+              hitTarget: hit === element || element.contains(hit),
+              hitTag: hit?.tagName,
+              closeTarget,
+              ancestors,
+            };
+          }, scroll);
+          const samples = [await sample(true)];
+          const needsStablePosition = samples[0].closeTarget;
+          for (let index = 1; index < 3 && (needsStablePosition || !samples.at(-1).hitTarget); index++) {
+            await page.waitForTimeout(150);
+            samples.push(await sample(false));
           }
           result.pointers.push({ target: locator.toString(), samples });
           await save();
@@ -82,7 +83,10 @@ for (const name of selectedEngines) {
               Math.abs(final.bounds.x - previous.bounds.x) < 0.5 && Math.abs(final.bounds.y - previous.bounds.y) < 0.5,
               'close target remains stationary before the native pointer click'
             );
-          await page.mouse.click(final.bounds.x + final.bounds.width / 2, final.bounds.y + final.bounds.height / 2);
+          await Promise.all([
+            waitForClickResult?.(),
+            page.mouse.click(final.bounds.x + final.bounds.width / 2, final.bounds.y + final.bounds.height / 2),
+          ]);
         };
         const mountedSelects = () =>
           page.locator('#booking-modal .booking-selection select:not([hidden])').evaluateAll(selects =>
@@ -90,7 +94,7 @@ for (const name of selectedEngines) {
               field: [...select.attributes].find(attribute => attribute.name.startsWith('data-booking-'))?.name,
               wrappers: select.closest('.site-select') ? 1 : 0,
               nested: select.closest('.site-select')?.parentElement?.closest('.site-select') ? 1 : 0,
-              triggers: select.closest('.site-select')?.querySelectorAll(':scope > .site-select__trigger').length || 0,
+               triggers: select.closest('.site-select')?.querySelectorAll('.site-select__trigger').length || 0,
               nativeHidden: getComputedStyle(select).clipPath !== 'none',
             }))
           );
@@ -101,6 +105,13 @@ for (const name of selectedEngines) {
             'every mounted visible field uses exactly one shared select control'
           );
         };
+        const waitForBookingClosed = () => page.waitForFunction(
+          () =>
+            !document.querySelector('#booking-modal')?.classList.contains('active') &&
+            !document.body.classList.contains('booking-modal-open'),
+          null,
+          { timeout: 4000, polling: 50 }
+        );
         try {
           server = await startStaticTestServer(process.cwd(), { port: 0 });
           result.origin = server.baseUrl;
@@ -126,16 +137,78 @@ for (const name of selectedEngines) {
               },
             })
           );
+          await context.addInitScript(() => {
+            // Weather is covered separately. Keep its startup reads off WebKit's navigation transport.
+            const fixtureBody = JSON.stringify({ error: 'No weather location in the booking QA fixture' });
+            const isWeatherRead = (method, input) => {
+              if (String(method).toUpperCase() !== 'GET') return false;
+              try {
+                const url = new URL(input, location.href);
+                const localWeather = url.origin === location.origin &&
+                  ['/api/weather', '/reverse-geocode'].includes(url.pathname);
+                const astronomy = url.origin === 'https://api.sunrise-sunset.org' && url.pathname === '/json';
+                return localWeather || astronomy;
+              } catch {
+                return false;
+              }
+            };
+            const nativeFetch = window.fetch;
+            window.fetch = (input, options) => {
+              const request = input instanceof window.Request ? input : null;
+              if (!isWeatherRead(options?.method ?? request?.method ?? 'GET', request?.url ?? input)) {
+                return nativeFetch.call(window, input, options);
+              }
+              return Promise.resolve(new window.Response(fixtureBody, {
+                status: 404,
+                headers: { 'content-type': 'application/json' },
+              }));
+            };
+
+            const fixtureXhrs = new WeakSet();
+            const xhr = window.XMLHttpRequest.prototype;
+            const nativeOpen = xhr.open;
+            const nativeSend = xhr.send;
+            xhr.open = function (method, url, ...options) {
+              const result = nativeOpen.call(this, method, url, ...options);
+              if (isWeatherRead(method, url) && options[0] !== false) fixtureXhrs.add(this);
+              else fixtureXhrs.delete(this);
+              return result;
+            };
+            xhr.send = function (body) {
+              if (!fixtureXhrs.delete(this)) return nativeSend.call(this, body);
+              window.queueMicrotask(() => {
+                const reply = { readyState: 4, status: 404, statusText: 'Not Found', responseText: fixtureBody };
+                for (const [field, value] of Object.entries(reply)) {
+                  Object.defineProperty(this, field, { configurable: true, value });
+                }
+                try {
+                  this.dispatchEvent(new Event('loadend'));
+                } finally {
+                  for (const field of Object.keys(reply)) delete this[field];
+                }
+              });
+            };
+          });
           const origin = new URL(server.baseUrl);
           await context.route('**/*', route => {
             const request = route.request(),
               url = new URL(request.url());
+            if (url.pathname === '/assets/js/site-select.js') {
+              (result.selectModuleRequests ||= []).push(url.href);
+            }
             if (!['GET', 'HEAD'].includes(request.method())) {
               result.blockedMutations.push({ method: request.method(), pathname: url.pathname });
               return route.abort();
             }
-            if (url.pathname === '/api/weather')
-              return route.fulfill({ status: 503, json: { error: 'Labelled offline booking QA fixture' } });
+            if (url.pathname === '/assets/js/header-weather-moon-work.js') {
+              // Keep rapid document navigations independent of the lunar worker lifecycle.
+              return route.fulfill({
+                contentType: 'text/javascript',
+                body: 'export const createLunarWorkClient = () => ({ render: async () => null, dispose() {} });',
+              });
+            }
+            if (url.pathname === '/booking-availability')
+              return route.fulfill({ json: { success: true, configured: true, busyIntervals: [] } });
             if (url.pathname === '/assets/js/local-dev-refresh.js') return route.fulfill({ body: '// isolated QA' });
             return url.origin === origin.origin || ['fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname)
               ? route.continue()
@@ -148,6 +221,11 @@ for (const name of selectedEngines) {
             waitUntil: 'domcontentloaded',
             timeout: 12000,
           });
+          await page.waitForFunction(
+            () => !window.NikaSiteLoader?.active,
+            null,
+            { timeout: bookingEntranceTimeout, polling: 50 }
+          );
           await nativePointer(page.locator('[data-cookie-choice="necessary"]'));
           await page.locator('.cookie-consent').waitFor({ state: 'hidden', timeout: 5000 });
           await checkpoint('native-necessary-consent');
@@ -159,8 +237,180 @@ for (const name of selectedEngines) {
             { timeout: 4000, polling: 50 }
           );
           result.initialMount = await mountedSelects();
-          await checkpoint('first-mount-measured');
           assertMounted(result.initialMount);
+          const expectedSelectModule = await page.evaluate(() => {
+            const script = Array.from(document.scripts).find(candidate => {
+              const src = new URL(candidate.src, document.baseURI);
+              return src.origin === location.origin && src.pathname === '/assets/js/main.js';
+            });
+            const main = new URL(script.src);
+            main.pathname = '/assets/js/site-select.js';
+            return main.href;
+          });
+          assert.deepEqual(result.selectModuleRequests, [expectedSelectModule],
+            'managed selectors load one local module with the same asset version as main');
+          await checkpoint('first-mount-measured');
+
+          const mobileLayout = await page.waitForFunction(() => {
+            const modal = document.getElementById('booking-modal');
+            const selection = modal.querySelector('.booking-selection').getBoundingClientRect();
+            const rect = element => element.getBoundingClientRect();
+            const actions = Array.from(modal.querySelectorAll('#step-1 .modal-buttons > button'), button => {
+              const bounds = rect(button);
+              return { leftOffset: bounds.left - selection.left, rightOffset: bounds.right - selection.right };
+            });
+            // Opening motion can project elements at different heights onto different horizontal coordinates.
+            if (actions.some(action => Math.abs(action.leftOffset) >= 2 || Math.abs(action.rightOffset) >= 2)) {
+              return false;
+            }
+            return {
+              steps: Array.from(modal.querySelectorAll('.step-indicator .step'), step => {
+                const number = step.querySelector('.booking-step-number');
+                const label = step.querySelector('.booking-step-label');
+                return { top: rect(step).top, numberOnLeft: Boolean(number && label && rect(number).right < rect(label).left) };
+              }),
+              cardTracks: Array.from(
+                modal.querySelectorAll('[data-booking-service-buttons], [data-booking-extras]'),
+                list => getComputedStyle(list).gridAutoRows
+              ),
+              actions,
+            };
+          }, null, { timeout: 4000, polling: 50 });
+          result.mobileLayout = await mobileLayout.jsonValue();
+          const { steps, cardTracks, actions } = result.mobileLayout;
+          assert.equal(steps.length, 3);
+          assert.ok(steps.every(step => step.numberOnLeft && Math.abs(step.top - steps[0].top) < 2));
+          assert.deepEqual(cardTracks, ['auto', 'auto']);
+          assert.equal(actions.length, 2);
+          assert.ok(actions.every(action => Math.abs(action.leftOffset) < 2 && Math.abs(action.rightOffset) < 2));
+          await checkpoint('mobile-booking-layout-measured');
+
+          const breedPicker = page.locator('[data-booking-breed-picker]');
+          const breedSearch = breedPicker.getByRole('combobox', { name: 'Поиск породы' });
+          const breedSelect = breedPicker.locator('[data-booking-breed]');
+          const browseBreeds = breedPicker.getByRole('button', { name: 'Список пород и категорий' });
+          const breedResults = breedPicker.getByRole('listbox', { name: 'Поиск породы' });
+          const labrador = breedResults.getByRole('option', { name: 'Лабрадор-ретривер', exact: true });
+          const assertBreedAtRest = async (entry, expectedBreed) => {
+            await page.waitForFunction(() => document.activeElement?.matches('#step-1 > h3'));
+            const state = await breedSearch.evaluate(input => ({
+              value: input.value, start: input.selectionStart, end: input.selectionEnd,
+              focused: input === document.activeElement,
+            }));
+            assert.equal(state.focused, false, `${entry}: the search must wait for user focus`);
+            assert.equal(state.start, state.end, `${entry}: the confirmed name must not be selected`);
+            if (expectedBreed) assert.equal(state.value, expectedBreed);
+            (result.breedEntryFocus ||= {})[entry] = state;
+          };
+          const initialBreed = await breedSelect.inputValue();
+          const initialBreedLabel = await breedSelect.evaluate(select => select.selectedOptions[0].textContent.trim());
+          await breedSelect.evaluate(select => {
+            window.__bookingBreedChanges = 0;
+            select.addEventListener('change', () => window.__bookingBreedChanges++);
+          });
+          assert.equal(await breedSearch.inputValue(), initialBreedLabel);
+          await assertBreedAtRest('open', initialBreedLabel);
+          assert.equal(await breedPicker.getByText('Порода или категория', { exact: true }).count(), 0);
+
+          await nativePointer(browseBreeds);
+          await breedResults.waitFor();
+          assert.ok(await breedResults.getByRole('option').count() > 100, 'the inline arrow opens the full list');
+          await nativePointer(browseBreeds);
+          await nativePointer(breedSearch);
+          assert.equal(await breedSearch.evaluate(input => input.selectionStart === input.selectionEnd), true,
+            'a tap places the caret without selecting the entire confirmed name');
+          const cancelledComposition = await breedSearch.evaluate(input => {
+            input.dispatchEvent(new window.CompositionEvent('compositionstart'));
+            const duringComposition = input.value;
+            input.dispatchEvent(new window.CompositionEvent('compositionend'));
+            return [duringComposition, input.value];
+          });
+          assert.deepEqual(cancelledComposition, ['', initialBreedLabel], 'a cancelled composition preserves the breed');
+          await page.keyboard.insertText('Лаб');
+          assert.equal(await breedSearch.inputValue(), 'Лаб', 'typing replaces the displayed selection');
+          await labrador.waitFor();
+          result.breedSearch = await breedPicker.evaluate(picker => {
+            const rect = selector => picker.querySelector(selector).getBoundingClientRect();
+            const search = rect('[data-booking-search]');
+            const toggle = rect('.site-select__trigger');
+            return {
+              inputCount: picker.querySelectorAll('input').length,
+              menuOffset: rect('.site-select__menu').top - search.bottom,
+              menuBottom: rect('.site-select__menu').bottom,
+              inlineToggle: Math.abs(toggle.right - search.right) < 1 &&
+                Math.abs(toggle.top - search.top) < 1 && Math.abs(toggle.bottom - search.bottom) < 1 &&
+                toggle.width >= 43,
+              coatTop: picker.nextElementSibling.getBoundingClientRect().top,
+            };
+          });
+          assert.equal(result.breedSearch.inputCount, 1, 'one search field serves the breed picker');
+          assert.ok(result.breedSearch.menuOffset >= 0 && result.breedSearch.menuOffset <= 10);
+          assert.ok(result.breedSearch.inlineToggle);
+          assert.ok(result.breedSearch.menuBottom < result.breedSearch.coatTop);
+          assert.equal(await breedSelect.inputValue(), initialBreed, 'typing preserves the selected breed');
+
+          await breedSearch.fill('несуществующая порода 123456');
+          const noBreeds = breedPicker.getByRole('status').filter({ hasText: 'Породы не найдены' });
+          await noBreeds.waitFor({ state: 'visible' });
+          await breedSearch.press('Escape');
+          assert.equal(await breedSearch.getAttribute('aria-expanded'), 'false');
+          assert.equal(await breedSearch.inputValue(), initialBreedLabel, 'Escape restores the confirmed breed');
+          assert.equal(await breedSearch.evaluate(input => input.selectionStart === input.selectionEnd), true,
+            'restoring the confirmed name leaves the caret collapsed');
+          assert.equal(await page.locator('#booking-modal').getAttribute('aria-hidden'), 'false');
+
+          await breedSearch.fill('лабрадор ретривер');
+          const labradorValue = await labrador.getAttribute('data-value');
+          await breedSearch.press('ArrowDown');
+          assert.equal(await breedSearch.getAttribute('aria-activedescendant'), await labrador.getAttribute('id'));
+          await breedSearch.press('Enter');
+          assert.equal(await breedSelect.inputValue(), labradorValue);
+          assert.equal(await breedSearch.getAttribute('aria-expanded'), 'false');
+          assert.equal(await breedSearch.inputValue(), 'Лабрадор-ретривер');
+          await nativePointer(browseBreeds);
+          await breedResults.waitFor();
+          assert.ok(await breedResults.getByRole('option').count() > 100, 'the full list reopens after choosing a breed');
+          await nativePointer(browseBreeds);
+          await breedSearch.fill('пудель');
+          await breedSearch.press('Tab');
+          assert.equal(await breedSearch.getAttribute('aria-expanded'), 'false');
+          assert.equal(await breedSearch.inputValue(), 'Лабрадор-ретривер', 'leaving the field discards the draft');
+          assert.equal(await page.evaluate(() => window.__bookingBreedChanges), 1, 'only a confirmed breed updates the form');
+          await checkpoint('inline-breed-search-and-keyboard-selection');
+
+          const breedRow = breedPicker.locator('.booking-selection__breed-row');
+          await breedRow.evaluate(row => {
+            if (row.contains(document.activeElement)) document.activeElement.blur();
+            row.scrollIntoView({ block: 'center', behavior: 'instant' });
+          });
+          assert.equal(await breedRow.evaluate(row => row.matches(':focus-within')), false);
+          const rim = breedRow.locator('.booking-selection__breed-rim');
+          const assertContourMotion = async () => {
+            const contour = await rim.evaluate(element => {
+              const style = getComputedStyle(element, '::before');
+              return {
+                image: style.backgroundImage,
+                width: getComputedStyle(element).paddingTop,
+                animation: style.animationName,
+                duration: style.animationDuration,
+                transform: style.transform,
+              };
+            });
+            assert.match(contour.image, /conic-gradient/);
+            assert.equal(contour.width, '0.5px');
+            assert.equal(contour.animation, 'booking-breed-rim-turn');
+            assert.equal(contour.duration, '6.4s');
+            await page.waitForFunction(initial => {
+              const element = document.querySelector('#booking-modal .booking-selection__breed-rim');
+              const current = getComputedStyle(element, '::before').transform;
+              return current !== 'none' && current !== initial;
+            }, contour.transform);
+          };
+          await assertContourMotion();
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          await assertContourMotion();
+          await page.emulateMedia({ reducedMotion: 'no-preference' });
+          await checkpoint('breed-contour-visible-with-and-without-motion');
 
           const coat = page.locator('[data-booking-coat-filter]');
           const value = await coat.evaluate(select => [...select.options].find(option => option.value)?.value);
@@ -253,20 +503,13 @@ for (const name of selectedEngines) {
             true,
             'the close control must own its center after inner scrolling'
           );
-          try {
-            await page.screenshot({ path: path.join(out, 'booking-enhanced.png'), timeout: 3000 });
-          } catch (error) {
-            result.screenshotError = error.message;
-          }
-          await nativePointer(page.locator('#booking-modal .modal-close'));
-          await page.waitForFunction(
-            () =>
-              !document.querySelector('#booking-modal')?.classList.contains('active') &&
-              !document.body.classList.contains('booking-modal-open'),
-            null,
-            { timeout: 3000, polling: 50 }
-          );
-          await checkpoint('native-close-unlocks-page');
+          const breedBeforeMinimize = await breedSearch.inputValue();
+          await breedSearch.focus();
+          await nativePointer(page.locator('#booking-modal [data-booking-minimize]'));
+          await waitForBookingClosed();
+          const resumeDock = page.locator('[data-booking-draft-resume]');
+          await resumeDock.waitFor({ state: 'visible' });
+          await checkpoint('native-minimize-unlocks-page');
           await nativePointer(page.locator('#open-booking-btn'));
           await page.waitForFunction(
             () => document.querySelector('#booking-modal')?.classList.contains('is-alive'),
@@ -275,7 +518,154 @@ for (const name of selectedEngines) {
           );
           result.secondMount = await mountedSelects();
           assertMounted(result.secondMount);
+          await assertBreedAtRest('resume', breedBeforeMinimize);
           await checkpoint('reopen-without-duplicate-wrappers');
+
+          await nativePointer(page.locator('#step-1.active [data-booking-close]'));
+          await waitForBookingClosed();
+          await resumeDock.waitFor({ state: 'hidden' });
+          await page.evaluate(() => sessionStorage.clear());
+          await page.goto('about:blank');
+          await page.goto(server.baseUrl + '/ru/onlayn-bronirovanie.html#open-booking-btn', {
+            waitUntil: 'domcontentloaded',
+            timeout: 12000,
+          });
+          await page.waitForFunction(
+            () => {
+              const dialog = document.querySelector('#booking-modal.active.is-alive[aria-hidden="false"]');
+              return dialog?.querySelector('#step-1.active')?.getBoundingClientRect().height > 0 &&
+                dialog.contains(document.activeElement);
+            },
+            null,
+            { timeout: bookingEntranceTimeout, polling: 50 }
+          );
+          result.directEntry = await mountedSelects();
+          assertMounted(result.directEntry);
+          await assertBreedAtRest('direct-link', initialBreedLabel);
+          await checkpoint('direct-link-opens-first-step');
+
+          const modal = page.locator('#booking-modal');
+          const waitForStep = (step, timeout) => modal.locator(`#step-${step}.active`).waitFor({ state: 'visible', timeout });
+          await nativePointer(modal.locator('[data-booking-service-buttons] button').first());
+          await modal.locator('[data-booking-client-type]').selectOption('returning', { force: true });
+          await modal.locator('[data-booking-coat-condition]').selectOption('good', { force: true });
+          await modal.locator('[data-booking-behavior]').selectOption('calm', { force: true });
+          await nativePointer(modal.locator('#next-step-1'));
+          await waitForStep(2);
+
+          const tomorrow = await page.evaluate(() => {
+            const date = new Date();
+            date.setDate(date.getDate() + 1);
+            return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+              .map(part => String(part).padStart(2, '0')).join('-');
+          });
+          const dateChoice = modal.locator(`.calendar-day[data-date="${tomorrow}"]`);
+          const dateInput = modal.locator('#selected-date');
+          const waitForAvailability = () => page.waitForResponse(
+            response => new URL(response.url()).pathname === '/booking-availability',
+            { timeout: 5000 }
+          );
+          if (await dateChoice.count()) await nativePointer(dateChoice, waitForAvailability);
+          else {
+            await Promise.all([
+              waitForAvailability(),
+              dateInput.evaluate((input, value) => {
+                input.value = value;
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+              }, tomorrow),
+            ]);
+          }
+          await page.waitForFunction(
+            () => document.querySelector('[data-booking-availability-status]')?.dataset.state === 'configured',
+            null,
+            { timeout: 5000, polling: 50 }
+          );
+          await nativePointer(modal.locator('.time-slot').first());
+          const timeInput = modal.locator('#selected-time');
+          const chosenTime = await timeInput.inputValue();
+          assert.ok(chosenTime, 'the fixture offers a real appointment time');
+          await nativePointer(modal.locator('#next-step-2'));
+          await waitForStep(3);
+
+          const form = modal.locator('#booking-form');
+          const contact = {
+            name: 'Тест черновика',
+            email: 'booking-draft@example.test',
+            phone: '+490000000000',
+            message: 'Комментарий к пробной записи',
+          };
+          for (const [field, value] of Object.entries(contact)) {
+            await form.locator(`[name="${field}"]`).fill(value);
+          }
+          const photo = {
+            name: 'draft-pet.png',
+            mimeType: 'image/png',
+            buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==', 'base64'),
+          };
+          await form.locator('[name="pet_photo"]').setInputFiles(photo);
+          const nameInput = await form.locator('[name="name"]').elementHandle();
+          const minimizeBooking = modal.locator('[data-booking-minimize]');
+          await minimizeBooking.waitFor({ state: 'visible' });
+          await minimizeBooking.press('Enter');
+          await waitForBookingClosed();
+          await nativePointer(resumeDock);
+          await waitForStep(3);
+          await resumeDock.waitFor({ state: 'hidden' });
+          assert.equal(
+            await nameInput.evaluate(input => input === document.querySelector('#booking-form [name="name"]')),
+            true,
+            'minimize and resume keep the same form mounted in the current document'
+          );
+          await nameInput.dispose();
+          assert.equal(await form.locator('[name="email"]').inputValue(), contact.email);
+          await checkpoint('same-page-draft-resumes-current-step');
+
+          contact.message = 'Последние изменения перед переходом';
+          await form.locator('[name="message"]').fill(contact.message);
+          await minimizeBooking.press('Enter');
+          await waitForBookingClosed();
+          await Promise.all([
+            page.waitForURL('**/ru/kontakty.html', { waitUntil: 'domcontentloaded', timeout: 12000 }),
+            page.locator('.footer-nav a[href$="kontakty.html"]').press('Enter'),
+          ]);
+          await resumeDock.waitFor({ state: 'visible' });
+          assert.equal(await resumeDock.getAttribute('href'), '/ru/onlayn-bronirovanie.html#booking-draft');
+          await nativePointer(resumeDock);
+          await waitForStep(3, bookingEntranceTimeout);
+          await resumeDock.waitFor({ state: 'hidden' });
+          assert.equal(new URL(page.url()).pathname, '/ru/onlayn-bronirovanie.html');
+          for (const [field, value] of Object.entries(contact)) {
+            assert.equal(await form.locator(`[name="${field}"]`).inputValue(), value, `restored contact field: ${field}`);
+          }
+          assert.equal(await dateInput.inputValue(), tomorrow);
+          assert.equal(await timeInput.inputValue(), chosenTime);
+          await page.waitForFunction(
+            name => document.querySelector('#booking-form [name="pet_photo"]')?.files?.[0]?.name === name,
+            photo.name,
+            { timeout: 5000, polling: 50 }
+          );
+          const restoredPhoto = await form.locator('[name="pet_photo"]').evaluate(async input => {
+            const file = input.files[0];
+            return { mimeType: file.type, bytes: Array.from(new Uint8Array(await file.arrayBuffer())) };
+          });
+          assert.equal(restoredPhoto.mimeType, photo.mimeType);
+          assert.deepEqual(restoredPhoto.bytes, [...photo.buffer], 'the restored attachment keeps its original bytes');
+          await checkpoint('cross-page-draft-restores-appointment-contacts-and-photo');
+
+          await nativePointer(modal.locator('#prev-step-3'));
+          await waitForStep(2);
+          await nativePointer(modal.locator('#prev-step-2'));
+          await waitForStep(1);
+          await assertBreedAtRest('return-to-step');
+          await nativePointer(modal.locator('#step-1 [data-booking-close]'));
+          await waitForBookingClosed();
+          await resumeDock.waitFor({ state: 'hidden' });
+          await page.reload({ waitUntil: 'domcontentloaded', timeout: 12000 });
+          await page.waitForFunction(() => Boolean(window.HundesalonBookingDraft));
+          assert.equal(await page.evaluate(() => window.HundesalonBookingDraft.read()), null);
+          await resumeDock.waitFor({ state: 'hidden' });
+          await checkpoint('explicit-cancel-discards-draft-after-reload');
+
           assert.deepEqual(result.errors, [], 'no uncaught JS errors');
           assert.deepEqual(result.blockedMutations, [], 'test does not attempt submissions');
 

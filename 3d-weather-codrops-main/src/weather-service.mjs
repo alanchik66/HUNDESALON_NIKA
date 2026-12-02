@@ -5,7 +5,7 @@
  * Existing dependency runtimes remain explicitly vendored build inputs.
  */
 import { n as e } from '../dist-widget/rolldown-runtime-CwX0HnDi.mjs';
-import { hasCompleteForecast, WEATHER_REFRESH_INTERVAL_MS, isCurrentWeatherFresh, parseWeatherCurrentTime } from './weather-lifecycle.mjs?v=20261103-weather-parity-v6';
+import { hasCompleteForecast, WEATHER_REFRESH_INTERVAL_MS, isCurrentWeatherFresh, parseWeatherCurrentTime } from './weather-lifecycle.mjs?v=20261201-weather-live-v1';
 function t(e, t) {
   return function () {
     return e.apply(t, arguments);
@@ -1960,6 +1960,70 @@ var axios = ln(N);
   (axios.getAdapter = Qt.getAdapter),
   (axios.HttpStatusCode = cn),
   (axios.default = axios));
+
+const SEARCH_CYRILLIC = /\p{Script=Cyrillic}/u;
+const SEARCH_LATIN = /\p{Script=Latin}/u;
+const SEARCH_TRANSLITERATION = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'zh', з: 'z', и: 'i',
+  й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't',
+  у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '',
+  э: 'e', ю: 'yu', я: 'ya', і: 'i', ї: 'yi', є: 'ye', ґ: 'g', ў: 'u', ј: 'j',
+  љ: 'lj', њ: 'nj', џ: 'dzh', ђ: 'dj', ћ: 'ch', ѕ: 'dz', ќ: 'k', ѓ: 'g',
+};
+
+function romanizeSearchText(text, countryCode = '') {
+  const usesH = countryCode === 'BY' || countryCode === 'UA';
+  return String(text || '').replace(/\p{Script=Cyrillic}/gu, letter => {
+    const lower = letter.toLowerCase();
+    const replacement = lower === 'г' && usesH ? 'h' : SEARCH_TRANSLITERATION[lower];
+    if (replacement === undefined) return letter;
+    return letter !== lower && replacement ? replacement[0].toUpperCase() + replacement.slice(1) : replacement;
+  });
+}
+
+function formatSearchPlaceName(value, locale, countryCode) {
+  const text = String(value || '').trim();
+  return ['de', 'en'].includes(Z(locale))
+    ? romanizeSearchText(text, String(countryCode || '').toUpperCase())
+    : text;
+}
+
+function searchCountryName(countryCode, fallback, locale) {
+  if (!/^[A-Z]{2}$/.test(countryCode)) return fallback;
+  try {
+    return new Intl.DisplayNames([locale], { type: 'region', fallback: 'none' }).of(countryCode) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function isLatinSearchText(value) {
+  return Boolean(value) && SEARCH_LATIN.test(value) && !SEARCH_CYRILLIC.test(value);
+}
+
+function searchPlaceVariant(row, locale) {
+  const isLatinLocale = locale === 'de' || locale === 'en';
+  const countryCode = String(row.countryCode || '').trim().toUpperCase();
+  const preferred = field => {
+    const values = row.variants.map(value => value[field]).filter(Boolean);
+    if (isLatinLocale) return values.find(isLatinSearchText) || formatSearchPlaceName(values[0], locale, countryCode);
+    return values[0] || '';
+  };
+  const name = preferred('name');
+  const region = preferred('region');
+  const country = searchCountryName(countryCode, preferred('country'), locale);
+  const { variants, providerId, ...location } = row;
+  const parts = [...new Set([name, region, country].filter(Boolean))];
+  return { ...location, name, region, country, countryCode, label: parts.join(', '), query: parts.join(', ') };
+}
+
+const FORECAST_SEARCH_ADDRESS_TYPES = new Set(['house', 'building', 'address', 'street', 'road', 'poi']);
+const FORECAST_SEARCH_ADDRESS_KEYS = new Set(['addr', 'amenity', 'building', 'craft', 'highway', 'leisure', 'office', 'shop', 'tourism']);
+
+function isForecastSearchAddress(type, key) {
+  return FORECAST_SEARCH_ADDRESS_TYPES.has(type) || FORECAST_SEARCH_ADDRESS_KEYS.has(key);
+}
+
 var compiledWeatherConfiguration = {
     BASE_URL: `./`,
     DEV: !1,
@@ -2029,7 +2093,7 @@ var compiledWeatherConfiguration = {
   Z = (e = `en`) => {
     let t = String(e || ``)
       .trim()
-      .toLowerCase();
+      .toLowerCase().split(/[-_]/)[0];
     return yn.has(t) ? t : `en`;
   },
   Q = (...e) => {
@@ -2063,9 +2127,9 @@ var compiledWeatherConfiguration = {
           name: String(e.name || e.label || ``).trim(),
           region: String(e.region || ``).trim(),
           country: String(e.country || ``).trim(),
+           countryCode: Q(e.countryCode, e.country_code).toUpperCase(),
           timezone: String(e.timezone || ``).trim(),
-        },
-        i = jn(r) || `${t},${n}`;
+         };
       return { query: `${t},${n}`, explicitMeta: r };
     }
     throw X();
@@ -2207,6 +2271,8 @@ var compiledWeatherConfiguration = {
     [`крым`, `Crimea`],
     [`крымский полуостров`, `Crimea`],
     [`сахалин`, `Sakhalin, Russia`],
+    [`сахара`, `Sahara`],
+    [`sahara`, `Sahara`],
     [`камчатка`, `Kamchatka, Russia`],
     [`сибирь`, `Siberia, Russia`],
     [`байкал`, `Lake Baikal, Russia`],
@@ -2239,23 +2305,43 @@ var compiledWeatherConfiguration = {
   _normSearchKey = e =>
     String(e || ``)
       .trim()
-      .toLowerCase()
+      .toLocaleLowerCase()
+      .normalize('NFC')
+      .replace(/\s*,\s*/g, ', ')
       .replace(/\s+/g, ` `),
   _searchLanguages = e => {
     let t = Z(e);
     return Array.from(new Set([t, `en`, `de`, ``]));
   },
-  _pushSearchResult = (e, t, n) => {
-    let r = t.id || `${t.latitude},${t.longitude}`,
-      i = t.label || An(t),
-      a = `${r}:${i}`;
-    return n.has(a) ? e : (n.add(a), e.push({ ...t, label: i, query: t.query || jn(t) }), e);
+  _dedupeSearchResults = rows => {
+    const result = [], byProvider = new Map(), byCoordinate = new Map();
+    for (const row of rows) {
+      const coordinate = `${String(row.countryCode || '').toUpperCase()}:${row.latitude.toFixed(4)},${row.longitude.toFixed(4)}`;
+      const region = _normSearchKey(romanizeSearchText(row.region));
+      const nearby = byCoordinate.get(coordinate) || [];
+      let group = byProvider.get(row.providerId) || nearby.find(place =>
+        place.variants.some(variant => !region || !variant.region ||
+          _normSearchKey(romanizeSearchText(variant.region)) === region));
+      if (!group) {
+        group = { ...row, variants: [] };
+        nearby.push(group);
+        byCoordinate.set(coordinate, nearby);
+        result.push(group);
+      }
+      if (row.providerId) byProvider.set(row.providerId, group);
+      if (!group.timezone && row.timezone) group.timezone = row.timezone;
+      if (!group.countryCode && row.countryCode) group.countryCode = row.countryCode;
+      group.variants.push(row);
+    }
+    return result;
   },
   _mapOpenMeteoSearchRow = (e, t) => {
     const latitude = coordinateNumber(e?.latitude, 90), longitude = coordinateNumber(e?.longitude, 180);
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
     return {
       id: `${latitude},${longitude}`,
+      providerId: e.id ? `geonames:${e.id}` : '',
+      featureType: e.feature_code || '',
       name: e.name || t,
       region: e.admin1 || e.admin2 || ``,
       country: e.country || ``,
@@ -2277,12 +2363,14 @@ var compiledWeatherConfiguration = {
     let t = e?.properties || {},
       n = coordinateNumber(e?.geometry?.coordinates?.[1], 90),
       r = coordinateNumber(e?.geometry?.coordinates?.[0], 180);
-    if (!Number.isFinite(n) || !Number.isFinite(r)) return null;
+    if (!Number.isFinite(n) || !Number.isFinite(r) || isForecastSearchAddress(t.type, t.osm_key)) return null;
     let i = t.name || t.city || t.county || t.state || ``,
       a = t.state || t.county || t.district || ``,
       o = t.country || ``;
     return {
       id: `${n},${r}`,
+      providerId: t.osm_id && t.osm_type ? `osm:${String(t.osm_type).toLowerCase().slice(0, 1)}:${t.osm_id}` : '',
+      featureType: t.osm_value || t.type || '',
       name: i,
       region: a,
       country: o,
@@ -2300,8 +2388,10 @@ var compiledWeatherConfiguration = {
     let t = e?.address || {},
       n = coordinateNumber(e?.lat, 90),
       r = coordinateNumber(e?.lon, 180);
-    if (!Number.isFinite(n) || !Number.isFinite(r)) return null;
+    if (!Number.isFinite(n) || !Number.isFinite(r) ||
+      isForecastSearchAddress(e?.addresstype || e?.type, e?.category || e?.class)) return null;
     let i = Q(
+        e?.name,
         t.name,
         t.city,
         t.town,
@@ -2316,6 +2406,8 @@ var compiledWeatherConfiguration = {
       o = Q(t.country);
     return {
       id: `${n},${r}`,
+      providerId: e?.osm_id && e?.osm_type ? `osm:${String(e.osm_type).toLowerCase().slice(0, 1)}:${e.osm_id}` : '',
+      featureType: e?.addresstype || e?.type || '',
       name: i || ``,
       region: a || ``,
       country: o || ``,
@@ -2329,20 +2421,24 @@ var compiledWeatherConfiguration = {
       query: [i, a, o].filter(Boolean).join(`, `),
     };
   },
-  _fetchOpenMeteoSearch = async (e, t) => {
-    let n = [];
-    for (let r of _searchLanguages(t)) {
-      let i = { name: e, count: 12, format: `json` };
-      r && (i.language = r);
+  _fetchOpenMeteoSearch = async (query, locale) => {
+    const results = [];
+    const needsLatinVariant = locale === 'de' || locale === 'en';
+    for (const language of _searchLanguages(locale)) {
+      const params = { name: query, count: 12, format: 'json' };
+      if (language) params.language = language;
       try {
-        let t = await axios.get(mn, { params: i, timeout: 1e4 });
-        for (let r of t.data?.results || []) {
-          const row = _mapOpenMeteoSearchRow(r, e);
-          if (row) n.push(row);
+        const response = await axios.get(mn, { params, timeout: 1e4 });
+        for (const result of response.data?.results || []) {
+          const row = _mapOpenMeteoSearchRow(result, query);
+          if (row) results.push(row);
         }
+        if (results.length && (!needsLatinVariant || _dedupeSearchResults(results).every(place =>
+          ['name', 'region'].every(field => !place.variants.some(variant => SEARCH_CYRILLIC.test(variant[field] || '')) ||
+            place.variants.some(variant => isLatinSearchText(variant[field])))))) break;
       } catch {}
     }
-    return n;
+    return results;
   },
   _fetchPhotonSearch = async (e, t) => {
     try {
@@ -2365,18 +2461,24 @@ var compiledWeatherConfiguration = {
       return [];
     }
   },
-  _rankSearchResults = (e, t) => {
-    let n = _normSearchKey(t);
-    return [...e].sort((e, t) => {
-      let r = e => {
-        let t = _normSearchKey(e.name),
-          r = _normSearchKey(e.region),
-          i = _normSearchKey(e.country),
-          a = _normSearchKey(e.label);
-        return t === n ? 0 : t.startsWith(n) ? 1 : a.includes(n) ? 2 : r.includes(n) || i.includes(n) ? 3 : 9;
-      };
-      return r(e) - r(t);
-    });
+  _rankSearchResults = (rows, query, alias, locale) => {
+    const queryKey = _normSearchKey(query);
+    const [aliasName, aliasCountry] = _normSearchKey(alias).split(', ');
+    const rank = (row, place) => {
+      const names = [place.name, ...row.variants.map(item => item.name)].map(_normSearchKey);
+      const countries = [place.country, ...row.variants.map(item => item.country)].map(_normSearchKey);
+      if (aliasName && names.includes(aliasName) && (!aliasCountry || countries.includes(aliasCountry))) {
+        return row.variants.some(variant => /^(?:region|desert|state|island|adm[1-4]|rgn)$/i.test(variant.featureType)) ? -1 : 0;
+      }
+      if (names.includes(queryKey)) return 1;
+      if (names.some(name => name.startsWith(queryKey))) return 2;
+      if ([place.label, ...row.variants.map(item => item.label)].some(label => _normSearchKey(label).includes(queryKey))) return 3;
+      return 4;
+    };
+    return rows.map(row => {
+      const place = searchPlaceVariant(row, locale);
+      return { place, rank: rank(row, place) };
+    }).sort((left, right) => left.rank - right.rank).map(entry => entry.place);
   },
   Hn = async (e, t = `en`) => {
     if (e.explicitMeta)
@@ -2386,7 +2488,7 @@ var compiledWeatherConfiguration = {
     let n = Fn(e.query);
     return n ? $(n, t) : Vn(e.query, t);
   },
-  Un = (e, t) =>
+  Un = (e, t, selected = false) =>
     !e?.location || !t
       ? e
       : {
@@ -2394,17 +2496,17 @@ var compiledWeatherConfiguration = {
           location: {
             ...e.location,
             name: t.name || e.location.name,
-            region: t.region || e.location.region,
-            country: t.country || e.location.country,
-            country_code: t.countryCode || e.location.country_code,
+            region: selected ? t.region : t.region || e.location.region,
+            country: selected ? t.country : t.country || e.location.country,
+            country_code: selected ? t.countryCode : t.countryCode || e.location.country_code,
             lat: t.latitude ?? e.location.lat,
             lon: t.longitude ?? e.location.lon,
-            tz_id: e.location.tz_id || t.timezone || ``,
+            tz_id: e.location.tz_id || e.location.timezone || t.timezone || ``,
           },
         },
   Wn = async (e, t, n = `en`) => {
     if (!e?.location) return e;
-    if (t?.explicitMeta?.name) return Un(e, t.explicitMeta);
+    if (t?.explicitMeta?.name) return e;
     let r = Number(e.location.lat),
       i = Number(e.location.lon);
     if (Number.isFinite(r) && Number.isFinite(i)) return Un(e, await $({ latitude: r, longitude: i }, n));
@@ -2579,14 +2681,17 @@ var compiledWeatherConfiguration = {
         },
         timeout: 1e4,
       });
-    return Kn(e.query, n, r.data);
+    const location = e.explicitMeta?.name ? { latitude: n.latitude, longitude: n.longitude } : n;
+    return Kn(e.query, location, r.data);
   },
   weatherService = {
+    formatPlaceName: formatSearchPlaceName,
     getCurrentWeather: async (e, t = {}) => {
       let n = Pn(e),
         r = n.query,
         i = Z(t.locale),
         a = `hn_weather_resilience_v2:${i}:${r}`,
+        selected = e => n.explicitMeta?.name ? Un(e, n.explicitMeta, true) : e,
         o = (e, t = !1) => {
           if (!e?.data?.current || !e.data.location || !Array.isArray(e.data.forecast?.forecastday)) return null;
           let n = Date.now(),
@@ -2595,8 +2700,8 @@ var compiledWeatherConfiguration = {
           if (!Number.isFinite(i) || i > n || !hasCompleteForecast(e.data, i)) return null;
           if (Number.isFinite(r) && r > n && n - i < WEATHER_REFRESH_INTERVAL_MS &&
             isCurrentWeatherFresh(e.data, n) && hasCompleteForecast(e.data, n))
-            return e.data ? { ...e.data, cached: true, fromCache: true, stale: false, cacheSavedAt: i } : null;
-          if (t && Number.isFinite(i) && n - i < 1728e5) return e.data || null;
+             return selected({ ...e.data, cached: true, fromCache: true, stale: false, cacheSavedAt: i });
+           if (t && Number.isFinite(i) && n - i < 1728e5) return selected(e.data);
           return null;
         },
         s = e => {
@@ -2613,11 +2718,11 @@ var compiledWeatherConfiguration = {
         c = e => {
           if (!isCurrentWeatherFresh(e, Date.now())) throw Error('Current weather timestamp is stale or invalid.');
           // A partial response can update current readings without replacing the last complete forecast.
-          if (!e || e.stale || !hasCompleteForecast(e, Date.now()) || typeof localStorage > `u`) return e;
+           if (!e || e.stale || !hasCompleteForecast(e, Date.now()) || typeof localStorage > `u`) return selected(e);
           try {
             localStorage.setItem(a, JSON.stringify({ savedAt: Date.now(), expiresAt: Date.now() + WEATHER_REFRESH_INTERVAL_MS, data: e }));
           } catch {}
-          return e;
+           return selected(e);
         },
         l = s(!1),
         u = s(!0),
@@ -2690,19 +2795,18 @@ var compiledWeatherConfiguration = {
       }
     },
     searchLocations: async (e, t = {}) => {
-      let n = Nn(e),
-        r = Z(t.locale),
-        i = _normSearchKey(n),
-        a = new Set(),
-        o = [],
-        s = _searchAliasMap.get(i),
-        c = Array.from(new Set([n, s].filter(Boolean)));
-      for (let e of c) {
-        for (let t of await _fetchOpenMeteoSearch(e, r)) o = _pushSearchResult(o, t, a);
-        if (o.length < 6) for (let t of await _fetchPhotonSearch(e, r)) o = _pushSearchResult(o, t, a);
-        if (o.length < 4) for (let t of await _fetchNominatimSearch(e, r)) o = _pushSearchResult(o, t, a);
+      const query = Nn(e), locale = Z(t.locale), alias = _searchAliasMap.get(_normSearchKey(query));
+      const queries = new Map([query, alias].filter(Boolean).map(value => [_normSearchKey(value), value]));
+      const rows = [];
+      for (const [key, value] of queries) {
+        const results = await _fetchOpenMeteoSearch(value, locale);
+        if (_dedupeSearchResults(results).length < 6 || (alias && key === _normSearchKey(alias))) {
+          results.push(...await _fetchPhotonSearch(value, locale));
+        }
+        if (_dedupeSearchResults(results).length < 4) results.push(...await _fetchNominatimSearch(value, locale));
+        rows.push(...results);
       }
-      return _rankSearchResults(o, n).slice(0, 12);
+      return _rankSearchResults(_dedupeSearchResults(rows), query, alias, locale).slice(0, 12);
     },
     getCurrentLocation: () =>
       new Promise((e, t) => {

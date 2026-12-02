@@ -274,16 +274,9 @@
   position: absolute;
   inset: 0;
   z-index: 2;
-  padding: 1px;
+  padding: var(--site-contour-hairline, 0.5px);
   border-radius: inherit;
-  background: linear-gradient(
-    110deg,
-    rgb(201 168 76 / 92%),
-    rgb(61 218 166 / 82%) 34%,
-    rgb(255 224 142 / 96%) 55%,
-    rgb(33 143 111 / 90%) 79%,
-    rgb(201 168 76 / 92%)
-  );
+  background: var(--site-contour-gold-emerald);
   background-size: 260% 260%;
   -webkit-mask:
     linear-gradient(#fff 0 0) content-box,

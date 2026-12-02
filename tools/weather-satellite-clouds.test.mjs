@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cloudPixel, cloudTopFromColor, decodeCloudGrid, isInSatelliteCoverage, isRecentCloudSnapshot, raySurfacePosition, sampleCloudGrid,
-  sampleLunarCloudRay, skyDirectionFromCloudProjection, validateCloudSnapshot,
+  sampleLunarCloudRay, satelliteCloudOverlayAlpha, skyDirectionFromCloudProjection, syncHeaderWeatherSatelliteClouds, validateCloudSnapshot,
 } from '../assets/js/header-weather-satellite-clouds.js';
 
 const now = Date.parse('2026-11-20T19:45:00Z');
@@ -97,4 +97,112 @@ test('observed rays follow the existing dome orientation around the south-facing
   assert.ok(eastOfSouth.azimuth < 180 && westOfSouth.azimuth > 180);
   assert.equal(skyDirectionFromCloudProjection(0, -.5).azimuth, 0);
   assert.equal(skyDirectionFromCloudProjection(-.5, 0).azimuth, 90);
+});
+
+test('uniform satellite cover attenuates the Moon without painting a second cloud sheet across the panel', () => {
+  const alpha = distance => satelliteCloudOverlayAlpha(.8, .8, distance, .4, .4);
+  assert.equal(alpha(0), Math.round(164 * .8));
+  assert.equal(alpha(.55), alpha(0));
+  assert.ok(alpha(1) > alpha(1.3));
+  assert.ok(alpha(1.3) > alpha(1.6));
+  assert.equal(alpha(1.65), 0);
+  assert.equal(alpha(4), 0);
+  assert.ok(satelliteCloudOverlayAlpha(.8, .8, 0, .4, .11) < alpha(0));
+  assert.equal(satelliteCloudOverlayAlpha(.8, .8, 0, .4, 0), 0);
+});
+
+test('observed cloud structure survives away from the Moon and eases into transparent panel edges', () => {
+  const alpha = (edgeX, edgeY) => satelliteCloudOverlayAlpha(.9, .3, 3, edgeX, edgeY);
+  assert.ok(alpha(.4, .4) > alpha(.08, .13));
+  assert.ok(alpha(.08, .13) > alpha(.02, .13));
+  assert.equal(alpha(0, .4), 0);
+  assert.equal(alpha(.4, 0), 0);
+  assert.equal(satelliteCloudOverlayAlpha(0, .3, 0, .4, .4), 0);
+});
+
+test('daylight uses only lunar transmission and switches cleanly between daytime, nighttime, and stale observations', async t => {
+  let time = now;
+  let hold = false;
+  let release;
+  t.mock.method(Date, 'now', () => time);
+  t.mock.method(globalThis, 'fetch', () => hold
+    ? new Promise(resolve => { release = () => resolve(Response.json(snapshot)); })
+    : Promise.resolve(Response.json(snapshot)));
+
+  const raster = new Uint8ClampedArray(snapshot.width * snapshot.height * 4).fill(255);
+  const context = {
+    drawImage() {},
+    getImageData: () => ({ data: raster }),
+    createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+    putImageData() {},
+  };
+  const document = {
+    hidden: false,
+    createElement(tag) {
+      if (tag === 'img') {
+        return {
+          naturalWidth: snapshot.width,
+          naturalHeight: snapshot.height,
+          set src(_) { globalThis.queueMicrotask(() => this.onload()); },
+        };
+      }
+      return {
+        dataset: {}, style: {}, isConnected: false, setAttribute() {},
+        getContext: () => context,
+        remove() { this.isConnected = false; },
+      };
+    },
+  };
+  const children = [];
+  const region = {
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 360, height: 110 }),
+    appendChild(canvas) { children.push(canvas); canvas.isConnected = true; },
+  };
+  const style = new Map();
+  const overlay = {
+    ownerDocument: document, dataset: {}, isConnected: true,
+    style: { setProperty: (key, value) => style.set(key, value), removeProperty: key => style.delete(key) },
+    closest: () => region,
+    getBoundingClientRect: () => ({ left: 155, top: 35, width: 52, height: 52 }),
+  };
+  const observer = { latitude: 51.32, longitude: 12.4 };
+  const position = { elevationDeg: 45, azimuthDeg: 180 };
+  const property = '--orb-moon-satellite-transmission';
+  const update = (daylight, active = true) => syncHeaderWeatherSatelliteClouds(overlay, observer, position, active, { daylight });
+  const activeCanvases = () => children.filter(child => child.isConnected);
+
+  assert.equal(await update(false), observedAt);
+  assert.equal(activeCanvases().length, 1);
+  assert.equal(activeCanvases()[0].dataset.weatherCloudObservedAt, observedAt);
+  assert.equal(await update(true), observedAt);
+  assert.equal(activeCanvases().length, 0);
+  assert.equal(overlay.dataset.weatherCloudObservedAt, observedAt);
+  assert.ok(Number(style.get(property)) > .1 && Number(style.get(property)) < .2);
+  assert.equal(await update(false), observedAt);
+  assert.equal(activeCanvases().length, 1);
+  assert.equal(overlay.dataset.weatherCloudObservedAt, undefined);
+  assert.equal(style.has(property), false);
+
+  time += 6 * 60000;
+  hold = true;
+  const sunrise = update(true);
+  assert.equal(activeCanvases().length, 0);
+  const backToNight = update(false);
+  release();
+  hold = false;
+  assert.equal(await sunrise, null);
+  assert.equal(await backToNight, observedAt);
+  assert.equal(activeCanvases().length, 1);
+  assert.equal(style.has(property), false);
+
+  assert.equal(await update(true), observedAt);
+  assert.equal(await update(true, false), null);
+  assert.equal(overlay.dataset.weatherCloudObservedAt, undefined);
+  assert.equal(style.has(property), false);
+  assert.equal(await update(true), observedAt);
+  time += 30 * 60000;
+  assert.equal(await update(true), null);
+  assert.equal(activeCanvases().length, 0);
+  assert.equal(overlay.dataset.weatherCloudObservedAt, undefined);
+  assert.equal(style.has(property), false);
 });

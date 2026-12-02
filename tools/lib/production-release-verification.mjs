@@ -280,6 +280,15 @@ export function resolveWeatherReleaseAssets(projectRoot, runtimeRoot) {
     publicPath(`${MOON_VIDEO_PATH}?v=${encodeURIComponent(version)}`),
     publicPath(`/assets/js/header-weather-sky-motion.js?v=${encodeURIComponent(version)}`),
     publicPath(`/assets/js/header-weather-satellite-clouds.js?v=${encodeURIComponent(version)}`),
+    publicPath(`/assets/js/header-weather-moon-scene.js?v=${encodeURIComponent(version)}`),
+    publicPath(`/assets/js/header-weather-rain-layer.js?v=${encodeURIComponent(version)}`),
+    publicPath(`/assets/js/weather-forecast-tile-scenes.js?v=${encodeURIComponent(version)}`),
+    publicPath(`/assets/js/weather-forecast-tile-renderer.js?v=${encodeURIComponent(version)}`),
+    publicPath(`/assets/js/weather-rain-glass.js?v=${encodeURIComponent(version)}`),
+    publicPath(`/assets/js/weather-solar-time.js?v=${encodeURIComponent(version)}`),
+    publicPath(`/assets/js/site-select.js?v=${encodeURIComponent(version)}`),
+    publicPath(`/assets/js/booking-draft-photo.js?v=${encodeURIComponent(version)}`),
+    publicPath(`/assets/css/price-booking-flow.css?v=${encodeURIComponent(version)}`),
     publicPath(`/assets/js/contact-map.js?v=${encodeURIComponent(version)}`),
     publicPath(`${MAP_FRAME_PATH}?v=${encodeURIComponent(version)}`));
 }

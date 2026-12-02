@@ -184,6 +184,43 @@ test('neutral nighttime API observations return a night icon without changing th
   for (const day of payload.forecast.forecastday) assert.match(day.day.condition.icon, /\/day\/122\.png$/);
 });
 
+test('MET daily forecasts expose measured local daylight and nighttime periods independently', async t => {
+  const samples = [
+    { time: '2026-11-03T12:00:00Z', temperature: 9, cloud: 10, symbol: 'clearsky_day', wind: 2 },
+    { time: '2026-11-03T13:00:00Z', temperature: 12, cloud: 20, symbol: 'clearsky_day', wind: 3 },
+    { time: '2026-11-03T20:00:00Z', temperature: 7, cloud: 85, symbol: 'heavyrain_day', wind: 6 },
+    { time: '2026-11-03T21:00:00Z', temperature: 3, cloud: 95, symbol: 'lightrain', wind: 4 },
+    { time: '2026-11-04T00:15:00+01:00', temperature: -2, cloud: 45, symbol: 'snow', wind: 0 },
+    { time: '2026-11-05T12:00:00Z', temperature: 8, cloud: null },
+    { time: '2026-11-06T12:00:00Z', temperature: 8, cloud: 30, symbol: 'fair_day' },
+  ];
+  const met = metFixture(samples);
+  for (const [index, entry] of met.properties.timeseries.entries()) {
+    const sample = samples[index];
+    entry.data.instant.details.wind_speed = sample.wind;
+    entry.data.next_1_hours.summary.symbol_code = sample.symbol;
+    entry.data.next_1_hours.details = { precipitation_amount: 0.3 };
+  }
+  const harness = weatherHarness(t, { met });
+  const payload = await (await harness.request()).json();
+  const [first, second, unknown, daylightOnly] = payload.forecast.forecastday.map(entry => entry.day);
+  assert.deepEqual([first.maxtemp_c, first.mintemp_c, first.totalprecip_mm], [12, 3, 1.2]);
+  const { day, night } = first.periods;
+  assert.deepEqual([day.temp_c, day.temp_f, day.avgcloud, day.maxwind_kph], [12, 53.6, 15, 10.8]);
+  assert.deepEqual([night.temp_c, night.temp_f, night.avgcloud, night.maxwind_kph, night.weatherCode], [3, 37.4, 90, 21.6, 65]);
+  assert.match(day.condition.icon, /\/day\/113\.png$/);
+  assert.match(night.condition.icon, /\/night\//);
+  assert.equal(day.totalprecip_mm, undefined);
+  assert.equal(night.totalprecip_mm, undefined);
+  assert.deepEqual(Object.keys(second.periods), ['night']);
+  assert.equal(second.periods.night.temp_c, -2, '23:15 UTC is part of the next local calendar date');
+  assert.equal(second.periods.night.maxwind_kph, 0);
+  assert.equal(unknown.maxtemp_c, 8);
+  assert.equal(unknown.periods, undefined, 'temperature without condition evidence is not presented as a fabricated clear period');
+  assert.deepEqual(Object.keys(daylightOnly.periods), ['day']);
+  assert.equal(daylightOnly.periods.day.maxwind_kph, undefined);
+});
+
 test('missing, automatic and invalid time zones resolve from the selected coordinates worldwide', async t => {
   for (const [label, coordinates, timeZone, expected] of [
     ['Sydney', { latitude: -33.8688, longitude: 151.2093 }, null, 'Australia/Sydney'],
@@ -784,7 +821,7 @@ test('cached weather coordinates avoid upstream requests even when the rate limi
     default: {
       match: async request => {
         assert.equal(new URL(request.url).hostname, 'weather-cache.hundesalon-nika.internal');
-        assert.match(new URL(request.url).pathname, /^\/v7\//);
+         assert.match(new URL(request.url).pathname, /^\/v8\//);
         return Response.json(cachedWeatherFixture());
       },
       put: async () => assert.fail('Cache hits must not consume a rate-limit allowance'),
@@ -888,7 +925,7 @@ test('weather forecast returns four successive real days and preserves partial p
         default: {
           match: async request => {
             if (new URL(request.url).hostname === 'weather-cache.hundesalon-nika.internal') {
-              assert.match(new URL(request.url).pathname, /^\/v7\//);
+               assert.match(new URL(request.url).pathname, /^\/v8\//);
             }
             return null;
           },
@@ -940,6 +977,12 @@ test('MET failure or an empty successful response uses real Bright Sky forecast 
       assert.equal(payload.forecast.forecastday[0].day.maxwind_kph, 18);
       assert.equal(payload.forecast.forecastday[0].day.totalprecip_mm, 1);
       assert.equal(payload.forecast.forecastday[0].day.avghumidity, 70);
+      const { day, night } = payload.forecast.forecastday[0].day.periods;
+      assert.deepEqual([day.temp_c, day.avgcloud, day.maxwind_kph], [10, 25, 12]);
+      assert.deepEqual([night.temp_c, night.avgcloud, night.maxwind_kph], [14, 90, 18]);
+      assert.match(day.condition.icon, /\/day\//);
+      assert.match(night.condition.icon, /\/night\//);
+      assert.equal(night.totalprecip_mm, undefined);
       const backup = harness.requests.filter(url => url.pathname === '/weather');
       assert.equal(backup.length, 1);
       assert.equal(backup[0].searchParams.get('date'), '2026-11-03');
@@ -1118,7 +1161,7 @@ test('an empty MET 200 stores only cooldown metadata and recovers after its adve
   assert.equal(harness.calls.filter(host => host === 'api.met.no').length, 2);
   const healthyCache = [...records.entries()].find(([key]) => new URL(key).hostname === 'weather-cache.hundesalon-nika.internal');
   assert.ok(healthyCache);
-  assert.match(new URL(healthyCache[0]).pathname, /^\/v7\//);
+  assert.match(new URL(healthyCache[0]).pathname, /^\/v8\//);
   assert.equal(healthyCache[1].headers.get('Cache-Control'), 'max-age=300');
 
   const hit = await harness.request();

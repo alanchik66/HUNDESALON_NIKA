@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { parse } from 'espree';
 import postcss from 'postcss';
-import { calculateSolarDay, solarPhase, solarPosition, solarPresentation } from '../assets/js/weather-solar-time.js';
+import { applyHeaderWeatherOrbAtmosphere, applyHeaderWeatherStars, calculateSolarDay, resolveHeaderWeatherStarLayers, solarPhase, solarPosition, solarPresentation } from '../assets/js/weather-solar-time.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -256,15 +256,15 @@ test('current satellite clouds use the projected lunar direction and clear for f
   const overlay = { isConnected: true };
   const location = { latitude: 51.32, longitude: 12.42, appearanceTimeMs: null };
   const moon = { active: true, sky: { azimuthDeg: 193, elevationDeg: 40 } };
-  sync({}, overlay, location, moon, true);
+  sync({}, overlay, location, moon, true, false);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(imports[0]?.pathname, '/assets/js/header-weather-satellite-clouds.js');
   assert.equal(imports[0].searchParams.get('v'), 'preview');
-  assert.deepEqual(frames[0], [overlay, location, moon.sky, true]);
+  assert.deepEqual(frames[0], [overlay, location, moon.sky, true, { daylight: false }]);
   const forecast = { ...location, appearanceTimeMs: Date.parse('2026-11-22T20:00:00Z') };
   sync({}, overlay, forecast, moon, true);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(frames[1], [overlay, forecast, moon.sky, false]);
+  assert.deepEqual(frames[1], [overlay, forecast, moon.sky, false, { daylight: true }]);
   assert.equal(imports.length, 1);
 });
 
@@ -306,9 +306,7 @@ test('the header retains sunset light and the end-of-day surface timeline until 
   assert.equal(api.stars(unavailable), 0, 'an unavailable model must not invent night stars');
 });
 
-test('foreground clouds occlude the discs without making the whole Sun or Moon transparent in cloud gaps', async () => {
-  const declarations = await solarShellDeclarations(['applyHeaderWeatherOrbAtmosphere', 'clampHeaderWeatherValue']);
-  const apply = new Function('HEADER_WEATHER_CLOUDS_ENABLED', `${declarations}; return applyHeaderWeatherOrbAtmosphere;`)(true);
+test('foreground clouds occlude the discs without making the whole Sun or Moon transparent in cloud gaps', () => {
   for (const kind of ['sun', 'moon']) {
     for (const preview of [true, false]) {
       const properties = new Map();
@@ -321,16 +319,16 @@ test('foreground clouds occlude the discs without making the whole Sun or Moon t
         },
       };
       for (const sunTransmission of [1, 0.26125, 0.015, NaN]) {
-        apply(overlay, { mode: 'overcast', alpha: 0.3, sunTransmission });
+        applyHeaderWeatherOrbAtmosphere(overlay, { mode: 'overcast', alpha: 0.3, sunTransmission });
         assert.equal(Number(properties.get(`--orb-${kind}-transmission`)), 1,
           `${kind} ${preview ? 'preview' : 'popup'} must retain its silhouette behind local cloud pixels`);
         assert.equal(properties.has(`--orb-${kind === 'sun' ? 'moon' : 'sun'}-transmission`), false);
       }
       if (kind === 'sun') {
         properties.set('--orb-sun-transmission', '0.05');
-        apply(overlay, { mode: 'fog', alpha: .3 });
+        applyHeaderWeatherOrbAtmosphere(overlay, { mode: 'fog', alpha: .3 });
         assert.equal(properties.get('--orb-sun-transmission'), '0.05', 'an atmosphere-only refresh must not flash the fog-attenuated source back to full brightness');
-        apply(overlay, { mode: 'cloudy', alpha: .3 });
+        applyHeaderWeatherOrbAtmosphere(overlay, { mode: 'cloudy', alpha: .3 });
         assert.equal(properties.get('--orb-sun-transmission'), '1', 'ordinary cloud gaps regain the full source when fog clears');
       }
     }
@@ -403,24 +401,25 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
     }).join('\n');
   const declarations = await solarShellDeclarations([
     'renderHeaderWeatherOrbOverlay', 'resolveHeaderWeatherStarOpacity', 'resolveHeaderWeatherOrbAtmosphere',
-    'resolveHeaderWeatherStarLayers', 'applyHeaderWeatherStars',
-    'resolveHeaderWeatherDropdownAtmosphere', 'resolveHeaderWeatherSelectedForecast', 'getHeaderWeatherConditionCode',
+    'resolveHeaderWeatherDropdownAtmosphere', 'resolveHeaderWeatherSelectedForecast',
+    'syncHeaderWeatherPrecipitation', 'getHeaderWeatherConditionCode',
     'getHeaderWeatherCloudCover', 'getHeaderWeatherFiniteNumber', 'clampHeaderWeatherValue',
   ]);
   const initialize = new Function('deps', `
     const { resolveHeaderWeatherOrbPresentation, getHeaderWeatherConditionText, applyHeaderWeatherTextReadability,
       getHeaderWeatherWidgetBasePath, getHeaderWeatherAssetsBasePath, getHeaderWeatherNowMs,
       resolveHeaderWeatherOrbFixedLayout, applyHeaderWeatherOrbCrossfade, applyHeaderWeatherOrbLayout,
-      setHeaderWeatherOrbSource, applyHeaderWeatherOrbAtmosphere, ensureHeaderWeatherStarsBackLayer,
+      setHeaderWeatherOrbSource, ensureHeaderWeatherStarsBackLayer,
+      applyHeaderWeatherSkyBackdrop,
       ensureHeaderWeatherOrbStack, syncHeaderWeatherPreviewLayerOrder, resolveHeaderWeatherDropdownSceneContext,
       ensureHeaderWeatherDropdownStarsBackLayer, enforceHeaderWeatherToggleArrow, scheduleHeaderWeatherMenuPlacement,
       syncHeaderWeatherShootingStars, syncHeaderWeatherUnifiedReadings, scheduleHeaderWeatherReadingsSync,
       syncHeaderWeatherLiveClock, syncHeaderWeatherCloudBandLayout, syncHeaderWeatherRainLayer, syncHeaderWeatherSatelliteClouds, document, window } = deps;
-    ${constants}\n${declarations}; return renderHeaderWeatherOrbOverlay;
+    ${constants}\n${declarations}; return { renderHeaderWeatherOrbOverlay, syncHeaderWeatherPrecipitation };
   `);
   const noop = () => {};
   const createHarness = ({ cloud = 0, code = 1000, starOpacity = 1, selectedForecast = null,
-    forecastKind = 'moon', visibilityKm, sky } = {}) => {
+    forecastKind = 'moon', visibilityKm, sky, panelReady = true, viewportWidth = 390 } = {}) => {
     const element = () => {
       const properties = new Map(), classes = new Set();
       return {
@@ -433,50 +432,70 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
       };
     };
     const container = () => ({ ...element(), stars: element(), stack: { moon: {} } });
-    const preview = container(), hero = container(), scene = element();
+    const preview = container(), hero = container(), scene = element(), header = element(), mobileNav = element();
+    const samples = [], rain = [], weather = { current: { vis_km: visibilityKm } };
     hero.querySelector = () => scene;
-    const dropdown = { ...element(), stars: element(), querySelector: () => hero };
+    const dropdown = { ...element(), stars: element(), querySelector: () => hero,
+      hasAttribute: name => name === 'data-weather-panel-scene' && panelReady };
     const timeline = { nightProgress: 0.4, videoDurationSec: 458.233333 };
     const presentation = { starOpacity, dominantKind: 'moon', moon: { active: true, timeline, dropdownLayout: { variant: 'dropdown' } } };
     const host = {
-      dataset: { weatherCloud: String(cloud), weatherCode: String(code) }, presentation, selectedForecast,
+      isConnected: true,
+      dataset: { weatherMounted: 'true', weatherExpanded: 'true', weatherCloud: String(cloud), weatherCode: String(code) },
+      presentation, selectedForecast,
+      hasAttribute: () => false,
+      closest: selector => ['.header', 'header.header'].includes(selector) ? header : null,
       shadowRoot: { querySelector: selector => ({
         '.weather-header-preview': preview, '.weather-header-dropdown': dropdown,
+        '.weather-header-dropdown[data-weather-panel-scene]': panelReady ? dropdown : null,
         '.weather-header-trigger': { getAttribute: () => 'true' },
         '.weather-header-dropdown__forecast-pill.is-active': host.selectedForecast
           ? { dataset: { forecastDate: host.selectedForecast.date } } : null,
       })[selector] || null },
       __weatherWidgetInstance: {
-        getState: () => ({ weather: { current: { vis_km: visibilityKm } } }),
+        getState: () => ({ weather }),
         getForecastSlots: () => host.selectedForecast ? [host.selectedForecast] : [],
         getForecastCloudCover: day => day.cloudCover,
+        syncClock: timeMs => samples.push(timeMs),
       },
     };
-    if (sky) host.__weatherSolarClock = { withSkyPresentation: () => ({ ...presentation, ...sky }) };
-    const render = initialize({
-      resolveHeaderWeatherOrbPresentation: () => presentation, getHeaderWeatherConditionText: () => '',
-      applyHeaderWeatherTextReadability: noop, getHeaderWeatherWidgetBasePath: () => '/3d-weather-codrops-main',
+    host.__weatherSolarClock = {
+      resolveHeaderWeatherStarLayers, applyHeaderWeatherStars,
+      applyHeaderWeatherOrbAtmosphere: (orb, atmosphere) => { orb.atmosphere = atmosphere; },
+      withSkyPresentation: sky ? () => ({ ...presentation, ...sky }) : undefined,
+    };
+    const { renderHeaderWeatherOrbOverlay, syncHeaderWeatherPrecipitation } = initialize({
+      resolveHeaderWeatherOrbPresentation: (_host, _astro, timeMs) => { samples.push(timeMs); return presentation; },
+      getHeaderWeatherConditionText: () => '', applyHeaderWeatherTextReadability: noop,
+      getHeaderWeatherWidgetBasePath: () => '/3d-weather-codrops-main',
       getHeaderWeatherAssetsBasePath: () => '/assets/js', getHeaderWeatherNowMs: () => 1000,
       resolveHeaderWeatherOrbFixedLayout: (kind, variant) => ({ kind, variant }),
       applyHeaderWeatherOrbCrossfade: (orb, part) => { orb.part = part; },
       applyHeaderWeatherOrbLayout: (orb, layout) => { orb.layout = layout; },
       setHeaderWeatherOrbSource: (orb, kind, config) => { orb.kind = kind; orb.config = config; },
-      applyHeaderWeatherOrbAtmosphere: (orb, atmosphere) => { orb.atmosphere = atmosphere; },
+      applyHeaderWeatherSkyBackdrop: (container, palette) => { container.backdrop = palette; },
       ensureHeaderWeatherStarsBackLayer: box => box.stars, ensureHeaderWeatherOrbStack: box => box.stack,
       syncHeaderWeatherPreviewLayerOrder: noop,
-      resolveHeaderWeatherDropdownSceneContext: () => ({
+      resolveHeaderWeatherDropdownSceneContext: (_host, _presentation, geoState, data) => ({
         forecast: !!host.selectedForecast,
         presentation: host.selectedForecast ? { ...presentation, dominantKind: forecastKind } : presentation,
-        geoState: { latitude: 51.2, longitude: 6.8, timeMs: 1000, appearanceTimeMs: host.selectedForecast ? 2000 : null },
+        geoState: { ...geoState, appearanceTimeMs: host.selectedForecast ? 2000 : null },
+        selected: data === weather ? host.selectedForecast : null,
       }),
       ensureHeaderWeatherDropdownStarsBackLayer: box => box.stars, enforceHeaderWeatherToggleArrow: noop,
       scheduleHeaderWeatherMenuPlacement: noop, syncHeaderWeatherShootingStars: noop, syncHeaderWeatherUnifiedReadings: noop,
-      scheduleHeaderWeatherReadingsSync: noop, syncHeaderWeatherLiveClock: noop, syncHeaderWeatherCloudBandLayout: noop,
-      syncHeaderWeatherRainLayer: noop,
+      scheduleHeaderWeatherReadingsSync: noop, syncHeaderWeatherCloudBandLayout: noop,
+      syncHeaderWeatherLiveClock: (_host, timeMs) => samples.push(timeMs),
+      syncHeaderWeatherRainLayer: (region, options) => { rain.push([region, options]); },
       syncHeaderWeatherSatelliteClouds: (_, orb, geoState) => { orb.satelliteAppearanceTimeMs = geoState.appearanceTimeMs; },
-      document: { querySelector: () => null }, window: { addEventListener: noop },
+      document: { querySelector: () => null, getElementById: id => id === 'mobile-nav' ? mobileNav : null },
+      window: { addEventListener: noop, innerWidth: viewportWidth },
     });
-    return { host, preview, dropdown, hero, timeline, render: () => render(host, null, { latitude: 51.2, longitude: 6.8 }) };
+    return { host, preview, dropdown, hero, header, mobileNav, timeline, samples, rain, weather,
+      render: () => {
+        syncHeaderWeatherPrecipitation(host);
+        renderHeaderWeatherOrbOverlay(host, null, { latitude: 51.2, longitude: 6.8 });
+      } };
   };
   const assertLayer = (layer, variant, opacity, visible) => {
     assert.equal(layer.properties.get(`--${variant}-stars-opacity`), opacity);
@@ -511,11 +530,33 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
       assert.equal(bindings.length, 1, `${selector} must bind its native star scene to the renderer opacity`);
     }
   });
+  await t.test('the entering desktop panel gets its sky color before heavy weather layers start', () => {
+    const palette = { phase: 'night', opacity: .3 };
+    const ui = createHarness({ panelReady: false, viewportWidth: 1440, sky: { backdrop: palette } });
+    ui.render();
+    assert.equal(ui.dropdown.backdrop, palette);
+    assert.equal(ui.hero.stack.moon.kind, undefined);
+    assert.equal(ui.rain.some(([region]) => region === ui.hero), false);
+    assert.equal(ui.preview.stack.moon.kind, 'moon');
+  });
+
+  await t.test('mobile keeps the current weather scene untouched until the expanded panel is ready', () => {
+    const ui = createHarness({ panelReady: false });
+    ui.render();
+    assert.equal(ui.preview.stack.moon.kind, undefined);
+    assert.equal(ui.hero.stack.moon.kind, undefined);
+    assert.deepEqual(ui.rain, []);
+    assert.deepEqual(ui.samples, []);
+  });
+
   await t.test('a clear night keeps both star layers fully visible and passes the live Moon renderer its shared UTC geometry', () => {
     const ui = createHarness();
     ui.render();
     assertLayer(ui.preview.stars, 'preview', '1.000', true);
     assertDropdown(ui, '1.000', true);
+    assert.deepEqual(ui.samples, [1000, 1000, 1000]);
+    assert.deepEqual(ui.rain.map(([region]) => region), [ui.header, ui.mobileNav, ui.preview, ui.dropdown, ui.hero]);
+    assert.ok(ui.rain.every(([, options]) => options.weather === ui.weather));
     assert.deepEqual(ui.preview.stack.moon.config.geoState, ui.hero.stack.moon.config.geoState, 'current preview and dropdown sample the same UTC and coordinates');
     for (const moon of [ui.preview.stack.moon, ui.hero.stack.moon]) {
       assert.equal(moon.kind, 'moon');
@@ -584,6 +625,8 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
     ui.render();
     assertLayer(ui.preview.stars, 'preview', '1.000', true);
     assertDropdown(ui, '0.000', false);
+    assert.equal(ui.rain.find(([region]) => region === ui.preview)[1].forecast, undefined);
+    assert.equal(ui.rain.find(([region]) => region === ui.hero)[1].forecast, selectedForecast);
     assert.equal(ui.preview.stack.moon.satelliteAppearanceTimeMs, null);
     assert.equal(ui.hero.stack.moon.satelliteAppearanceTimeMs, 2000, 'satellite overlay receives forecast identity and skips current data');
     ui.host.selectedForecast = { ...selectedForecast, cloudCover: 0, day: { condition: { code: 1000 } } };
@@ -593,6 +636,26 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
     day.render();
     assertLayer(day.preview.stars, 'preview', '1.000', true);
     assertDropdown(day, '0.000', false);
+  });
+  await t.test('site navigation stays on the current palette while the open weather menu can show a forecast', () => {
+    const ui = createHarness();
+    const current = { phase: 'noon' }, forecast = { phase: 'evening' };
+    Object.assign(ui.host.__weatherSolarClock, {
+      withSkyPresentation(presentation, geoState) {
+        return { ...presentation, backdrop: geoState.appearanceTimeMs ? forecast : current };
+      },
+    });
+    ui.render();
+    assert.equal(ui.header.backdrop, current);
+    assert.equal(ui.mobileNav.backdrop, current);
+    assert.equal(ui.dropdown.backdrop, current);
+    assert.equal(ui.preview.backdrop, undefined, 'the old compact panel no longer paints a second color layer');
+
+    ui.host.selectedForecast = { date: '2026-11-06', available: true, cloudCover: 0, day: { condition: { code: 1000 } } };
+    ui.render();
+    assert.equal(ui.header.backdrop, current);
+    assert.equal(ui.mobileNav.backdrop, current);
+    assert.equal(ui.dropdown.backdrop, forecast);
   });
 });
 
@@ -658,7 +721,7 @@ test('cached solar phases advance through failed or pending network refreshes wi
     const { isHeaderWeatherCoordinateSelectionApplied, parseHeaderWeatherCoordinates,
       syncHeaderWeatherClockWithServers, resolveHeaderWeatherAstro, resolveHeaderWeatherCurrent,
       resolveHeaderWeatherTimeZone, renderHeaderWeatherOrbOverlay, scheduleHeaderWeatherOrbSync,
-      getHeaderWeatherNowMs, resolveHeaderWeatherOrbFixedLayout, clampHeaderWeatherValue } = deps;
+      getHeaderWeatherNowMs, resolveHeaderWeatherOrbFixedLayout, clampHeaderWeatherValue, syncHeaderWeatherPrecipitation } = deps;
     const HEADER_WEATHER_MOON_VIDEO_DURATION_SEC = 100, HEADER_WEATHER_SUN_VIDEO_DURATION_SEC = 10;
     ${declarations};
     return { full: syncHeaderWeatherOrbOverlay, cached: syncHeaderWeatherCachedOrbPhase,
@@ -670,6 +733,7 @@ test('cached solar phases advance through failed or pending network refreshes wi
     resolveHeaderWeatherAstro: async () => { calls.astro++; throw new Error('astronomy unavailable'); },
     resolveHeaderWeatherCurrent: async () => { calls.current++; throw new Error('weather unavailable'); },
     resolveHeaderWeatherTimeZone: () => 'Europe/Berlin',
+    syncHeaderWeatherPrecipitation: () => {},
     renderHeaderWeatherOrbOverlay: (host, events, geo) => {
       rendered.push({ presentation: api.presentation(host, events), events, geo });
     },
@@ -739,10 +803,10 @@ test('the one-second phase timer pauses when hidden and is cleaned up independen
   const host = {}, document = { hidden: true }, cleared = [];
   const window = { setInterval: (callback, interval) => { tick = callback; cadence = interval; return 42; },
     clearInterval: id => cleared.push(id) };
-  new Function('window', 'document', 'host', 'syncHeaderWeatherCachedOrbPhase', `
+  new Function('window', 'host', 'syncVisibleFrame', `
     const HEADER_WEATHER_SOLAR_PHASE_REFRESH_INTERVAL = 1000;
     ${source.slice(begin, end + endToken.length)};
-  `)(window, document, host, () => { rendered++; });
+  `)(window, host, () => { if (!document.hidden) rendered++; });
   assert.equal(cadence, 1000);
   tick();
   assert.equal(rendered, 0);
@@ -2303,15 +2367,15 @@ test('header current metadata reuses the accepted fresh widget snapshot before i
   assert.equal(fetches, 1);
 });
 
-test('submitting new search text cannot select a stale suggestion from the previous query', async () => {
-  const declaration = await solarShellDeclarations(['findHeaderWeatherSubmittedSuggestion']);
-  const find = new Function(`${declaration}; return findHeaderWeatherSubmittedSuggestion;`)();
-  const berlin = { querySelector: selector => ({ textContent: selector === 'strong' ? 'Berlin' : 'Germany' }) };
-  let query = 'Sydney';
-  const form = { querySelector: () => ({ value: query }), closest: () => ({ querySelectorAll: () => [berlin] }) };
-  assert.equal(find(form), null);
-  query = 'Berlin';
-  assert.equal(find(form), berlin);
+test('submitting a place requires a current unique search result', async () => {
+  const { resolveWeatherSearchSelection: find } = await import('../3d-weather-codrops-main/src/weather-lifecycle.mjs');
+  const first = { name: 'Sakhara', label: 'Sakhara, Woblast Brest, Belarus' };
+  const second = { name: 'Sakhara', label: 'Sakhara, Russia' };
+  assert.equal(find('Sakhara', [first, second], 'Sakhara'), null);
+  assert.equal(find('Sakhara, Russia', [first, second], 'Sakhara, Russia'), second);
+  assert.equal(find('Sydney', [first], 'Sakhara'), null);
+  assert.equal(find('Sakhara', [first], 'Sakhara'), first);
+  assert.equal(find('52.005633, 23.742367', [], ''), '52.005633, 23.742367');
 });
 
 test('a point change clears astronomy, readings and region from the previous city before fetching', async () => {
@@ -2379,9 +2443,11 @@ test('a city without region metadata clears both rendered copies of the old regi
   const nodes = [{ textContent: 'Sydney · New South Wales' }, { textContent: 'Sydney · New South Wales' }];
   const sync = new Function('deps', `const { isHeaderWeatherTextManualLocation, isHeaderWeatherCoordinateSelectionApplied,
     getHeaderWeatherLocationLabel, resolveHeaderWeatherLocationMeta, restoreHeaderWeatherAreaLocationLabel,
-    syncHeaderWeatherPublicLocationLabel, resolveHeaderWeatherTimeZone, buildHeaderWeatherMetaText, syncHeaderWeatherAttribution } = deps;
+    syncHeaderWeatherPublicLocationLabel, resolveHeaderWeatherTimeZone, buildHeaderWeatherMetaText, syncHeaderWeatherAttribution,
+    isHeaderWeatherManualCoordinateLocation, getHeaderWeatherSelectedRegion } = deps;
     ${declaration}; return syncHeaderWeatherPreciseLocationMeta;`)({
     isHeaderWeatherTextManualLocation: () => false, isHeaderWeatherCoordinateSelectionApplied: () => true,
+    isHeaderWeatherManualCoordinateLocation: () => false,
     getHeaderWeatherLocationLabel: () => '35.6895,139.69171',
     resolveHeaderWeatherLocationMeta: async () => ({ label: 'Tokyo', regionLabel: null }),
     restoreHeaderWeatherAreaLocationLabel() {}, syncHeaderWeatherPublicLocationLabel() {},
@@ -2685,6 +2751,45 @@ test('cookie choices remain usable when browser storage rejects writes', async (
   }
 });
 
+test('opening up the weather scene leaves the private lunar buffer untouched', async () => {
+  const declarations = await solarShellDeclarations(['releaseHeaderWeatherSceneClip']);
+  const release = new Function(`${declarations}; return releaseHeaderWeatherSceneClip;`)();
+  const element = (properties, hierarchy = []) => {
+    const styles = new Map(Object.entries(properties));
+    return {
+      styles,
+      closest: selector => selector.split(', ').some(part => hierarchy.includes(part)) ? {} : null,
+      style: {
+        setProperty: (name, value) => styles.set(name, value),
+        removeProperty: name => styles.delete(name),
+      },
+    };
+  };
+  const scene = element({ 'clip-path': 'inset(10%)' });
+  const weatherCanvas = element({ 'clip-path': 'inset(10%)' });
+  const moons = ['preview', 'dropdown'].map(() => {
+    const hierarchy = ['.weather-orb-overlay.is-moon'];
+    return {
+      overlay: element({ overflow: 'hidden' }, hierarchy),
+      canvas: element({ transform: 'none' }, hierarchy),
+    };
+  });
+  const host = {
+    shadowRoot: {
+      querySelectorAll: selector => selector.includes('canvas')
+        ? [weatherCanvas, ...moons.map(moon => moon.canvas)]
+        : [scene, ...moons.map(moon => moon.overlay)],
+    },
+  };
+  release(host);
+  assert.equal(scene.styles.get('clip-path'), 'none');
+  assert.equal(weatherCanvas.styles.get('clip-path'), 'none');
+  for (const { overlay, canvas } of moons) {
+    assert.equal(overlay.styles.get('overflow'), 'hidden');
+    assert.equal(canvas.styles.get('transform'), 'none');
+  }
+});
+
 test('header Sun and Moon retain their base scales and anchors through the sky positioning module', async () => {
   const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
   const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'script' });
@@ -2718,9 +2823,10 @@ test('header Sun and Moon retain their base scales and anchors through the sky p
     return source.slice(node.start, node.end);
   };
   const constants = [
-    'HEADER_WEATHER_MOON_DISPLAY_SCALE',
-    'HEADER_WEATHER_MOON_SIZE_REDUCTION',
-    'HEADER_WEATHER_MOON_SIZE_BOOST',
+    'HEADER_WEATHER_SUN_DISC_FRACTION',
+    'HEADER_WEATHER_MOON_DISC_FRACTION',
+    'HEADER_WEATHER_MOON_DIAMETER_RATIO',
+    'HEADER_WEATHER_MOON_SIZE_FACTOR',
     'HEADER_WEATHER_ORB_PREVIEW_ANCHOR',
     'HEADER_WEATHER_MOON_PREVIEW_ANCHOR',
     'HEADER_WEATHER_SUN_PREVIEW_ANCHOR',
@@ -2737,6 +2843,9 @@ test('header Sun and Moon retain their base scales and anchors through the sky p
     return `const ${source.slice(node.start, node.end)};`;
   }).join('\n');
   const fixed = new Function(`${constants}\n${declaration('resolveHeaderWeatherOrbFixedLayout')}\nreturn resolveHeaderWeatherOrbFixedLayout;`)();
+  const diameterRatio = new Function(`${constants}
+    return HEADER_WEATHER_MOON_SIZE_FACTOR * HEADER_WEATHER_MOON_DISC_FRACTION / HEADER_WEATHER_SUN_DISC_FRACTION;`)();
+  assert.ok(Math.abs(diameterRatio - .8) < 1e-12, 'visible lunar diameter is 80% of the photosphere');
   const { applySkyPosition: apply } = await import('../assets/js/header-weather-sky-motion.js');
   const positions = ['--orb-left', '--orb-top', '--orb-offset-x', '--orb-offset-y'];
   const createOrb = (variant, kind) => {
@@ -2800,15 +2909,28 @@ test('header Sun and Moon retain their base scales and anchors through the sky p
   }
 });
 
-test('both header moon views use one halo without a canvas blur', async () => {
+test('both header Moon views paint a compact halo only after the lunar disk is ready', async () => {
   const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
   const moonRules = [...source.matchAll(/^[^\n{}]*\.weather-orb-overlay[^\n{}]*\.is-moon\b[^{]*\{([^}]+)\}/gm)];
   assert.ok(moonRules.length > 0);
   for (const [, declarations] of moonRules) {
     assert.doesNotMatch(declarations, /\bfilter:[^;]*\b(?:drop-shadow|blur)\(/);
   }
-  assert.match(source, /\.weather-orb-overlay\.is-moon\s*\{[^}]*filter: brightness\(1\.18\) saturate\(1\.08\) !important;/);
-  assert.match(source, /\.weather-orb-overlay\.is-moon\.is-visible\s*\{\s*background-image: radial-gradient\(circle closest-side,[^;]+transparent [\d.]+%\) !important;/);
+  const overlayRule = source.match(/\.weather-orb-overlay\.is-header-moon\s*\{([\s\S]*?)\n\}/)?.[1];
+  assert.match(overlayRule, /filter: none !important;/);
+  assert.doesNotMatch(overlayRule, /background-image|clip-path/);
+  const canvasRule = source.match(/\.weather-orb-overlay\.is-moon\.is-header-moon \.weather-orb-overlay__canvas\s*\{([\s\S]*?)\n\}/)?.[1];
+  assert.match(canvasRule, /display: none !important;/);
+  const imageRule = source.match(/\.weather-orb-overlay\.is-moon\.is-header-moon \.weather-orb-overlay__image:not\(\[hidden\]\)\s*\{([\s\S]*?)\n\}/)?.[1];
+  for (const property of ['-webkit-clip-path', 'clip-path']) {
+    assert.ok(imageRule.split('\n').some(line => line.trim() === property + ': circle(50%) !important;'));
+  }
+  const halos = [...source.matchAll(/([^\n{}]*\.weather-orb-overlay\.is-header-moon[^\n{}]*::before)\s*\{([^}]+)\}/g)];
+  assert.equal(halos.length, 1);
+  assert.match(halos[0][1], /\[data-moon-scene='ready'\]/);
+  assert.match(halos[0][2], /inset: 14% !important;/);
+  assert.match(halos[0][2], /radial-gradient\(circle closest-side,[^;]+transparent 100%\)/);
+  assert.doesNotMatch(source, /\.weather-orb-overlay\.is-moon\.is-visible::before\s*\{/);
   const declaration = source.match(/  function lockHeaderWeatherMainTemperatureTypography\([^)]*\) \{[\s\S]*?\n  \}/)[0];
   class Element {
     constructor(classes) {
@@ -2835,12 +2957,162 @@ test('both header moon views use one halo without a canvas blur', async () => {
   apply({ shadowRoot, dataset: { weatherVariant: 'header' } });
   for (const moon of [previewMoon, dropdownMoon]) {
     assert.equal(moon.values.has('opacity'), false, 'Moon opacity belongs to the live sky/crossfade instead of a fixed inline value');
-    assert.equal(moon.values.has('filter'), false, 'Moon color and halo belong to the shared CSS rules');
+    assert.equal(moon.values.has('filter'), false, 'Moon color correction belongs to the raster');
     assert.equal(moon.priorities.has('opacity'), false);
     assert.equal(moon.priorities.has('filter'), false);
   }
   assert.equal(sun.values.get('opacity'), '0.91');
   assert.equal(sun.values.get('filter'), 'contrast(2)');
+});
+
+test('weather menu publishes a transition even when the widget updated its dataset first', async () => {
+  const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
+  const declaration = source.match(/  function syncHeaderWeatherExpandedState\([^)]*\) \{[\s\S]*?\n  \}/)[0];
+  const active = new Set(), events = [], focused = [], frames = new Map(), startingStates = [];
+  let nextFrame = 0;
+  const viewport = { innerWidth: 390,
+    requestAnimationFrame: callback => { frames.set(++nextFrame, callback); return nextFrame; },
+    cancelAnimationFrame: id => frames.delete(id),
+    getComputedStyle: () => ({ get transform() { startingStates.push(header.hasAttribute('data-weather-curtain-open')); return 'none'; } }),
+  };
+  const paintFrame = () => {
+    const queued = [...frames.values()];
+    frames.clear();
+    queued.forEach(callback => callback());
+  };
+  const body = { classList: {
+    contains: value => active.has(value),
+    toggle: (value, force) => force ? active.add(value) : active.delete(value),
+  } };
+  const sync = new Function(
+    'document', 'window', 'emitHeaderWeatherEvent', 'syncHeaderWeatherDropdownPlacement',
+    'applyHeaderWeatherSkyBackdrop',
+    'syncHeaderWeatherShootingStars', 'syncHeaderWeatherToggleArrow',
+    `${declaration}\nreturn syncHeaderWeatherExpandedState;`,
+  )({ body, activeElement: body }, viewport,
+    (type, expanded) => events.push([type, expanded]), () => {}, () => {}, () => {}, () => {});
+  const attributes = new Map();
+  const element = selector => ({
+    isConnected: true,
+    getAttribute: () => host.dataset.weatherExpanded,
+    focus: options => focused.push([selector, options.preventScroll]),
+    contains: () => false,
+    hasAttribute: attribute => attributes.get(selector)?.has(attribute) || false,
+    setAttribute: attribute => element(selector).toggleAttribute(attribute, true),
+    toggleAttribute: (attribute, enabled) => {
+      if (!attributes.has(selector)) attributes.set(selector, new Set());
+      const current = attributes.get(selector);
+      if (enabled) current.add(attribute); else current.delete(attribute);
+    },
+  });
+  const header = element('header');
+  const host = { ...element('host'), dataset: { weatherExpanded: 'true' },
+    closest: () => header, shadowRoot: { querySelector: element },
+  };
+  sync(host);
+  sync(host);
+  assert.equal(frames.size, 1, 'repeated updates schedule one opening');
+  assert.equal(header.hasAttribute('data-weather-curtain-open'), false);
+  paintFrame();
+  assert.deepEqual(startingStates, [false], 'the browser resolves the starting style before either target changes');
+  assert.equal(host.hasAttribute('data-weather-curtain-open'), true);
+  assert.equal(header.hasAttribute('data-weather-curtain-open'), true);
+  assert.equal(attributes.get('.weather-header-preview').has('inert'), true);
+  host.dataset.weatherExpanded = 'false';
+  sync(host);
+  assert.equal(host.hasAttribute('data-weather-curtain-open'), false);
+  assert.equal(header.hasAttribute('data-weather-curtain-open'), false);
+  assert.equal(attributes.get('.weather-header-preview').has('inert'), false);
+  assert.deepEqual(events, [['site-shell:weather-toggle', true], ['site-shell:weather-toggle', false]]);
+  assert.deepEqual(focused, [['.weather-header-trigger', true]], 'opening focus waits until the render settles');
+
+  host.dataset.weatherExpanded = 'true';
+  sync(host);
+  host.dataset.weatherExpanded = 'false';
+  sync(host);
+  paintFrame();
+  assert.equal(header.hasAttribute('data-weather-curtain-open'), false, 'a pending opening cannot resurrect the curtain');
+});
+
+test('a late curtain timer keeps the exiting panel while its opacity is still changing', async () => {
+  const { useHeaderWeatherPanelPresence } = await import('../3d-weather-codrops-main/src/weather-lifecycle.mjs');
+  const hostAttributes = new Set(['data-weather-curtain-open', 'data-weather-curtain-armed']);
+  const timers = new Map(), writes = [], delays = [];
+  let handle = 0, onAttribute, cleanup, opacity = '0.2', stateIndex = 0;
+  const host = {
+    matches: selector => selector === '.header-weather-widget',
+    hasAttribute: attribute => hostAttributes.has(attribute),
+    setAttribute: attribute => hostAttributes.add(attribute),
+    removeAttribute: attribute => hostAttributes.delete(attribute),
+  };
+  const view = {
+    matchMedia: () => ({ matches: true }),
+    getComputedStyle: () => ({
+      opacity,
+      getPropertyValue: name => name === '--weather-curtain-duration' ? '1150ms' : '',
+    }),
+    setTimeout: (callback, delay) => { timers.set(++handle, callback); delays.push(delay); return handle; },
+    clearTimeout: id => timers.delete(id),
+    MutationObserver: class {
+      constructor(callback) { onAttribute = callback; }
+      observe() {}
+      disconnect() {}
+    },
+  };
+  const panel = { ownerDocument: { defaultView: view }, getRootNode: () => ({ host }),
+    addEventListener() {}, removeEventListener() {},
+  };
+  const React = {
+    useState() {
+      const state = stateIndex++;
+      return [true, value => writes.push([state, value])];
+    },
+    useLayoutEffect: run => { cleanup = run(); },
+  };
+  const state = useHeaderWeatherPanelPresence(React, false, { current: panel });
+  assert.equal(state.panelPresent, true);
+  host.removeAttribute('data-weather-curtain-open');
+  onAttribute();
+  timers.get(1)();
+  assert.deepEqual(delays, [1300, 150]);
+  assert.deepEqual(writes, []);
+  assert.equal(host.hasAttribute('data-weather-curtain-armed'), true);
+  opacity = '0';
+  timers.get(2)();
+  assert.deepEqual(writes, [[1, false], [0, false]]);
+  assert.equal(host.hasAttribute('data-weather-curtain-armed'), false);
+  cleanup();
+});
+
+test('mobile weather menu uses the visual viewport with the header collapsed', async () => {
+  const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
+  const declaration = source.match(/  function syncHeaderWeatherDropdownPlacement\([^)]*\) \{[\s\S]*?\n  \}/)[0];
+  const position = new Map();
+  const parent = { offsetHeight: 80, getBoundingClientRect: () => ({ top: 65, height: 80 }) };
+  const dropdown = { offsetParent: parent, style: {
+    getPropertyValue: name => position.get(name),
+    setProperty: (name, value) => position.set(name, value),
+  } };
+  const row = { getBoundingClientRect: () => ({ width: 390, height: 40, bottom: 194 }) };
+  const headerProperties = new Map(), headerAttributes = new Set();
+  const header = { ...row, offsetHeight: 184, querySelectorAll: () => [row],
+    hasAttribute: name => headerAttributes.has(name), setAttribute: name => headerAttributes.add(name),
+    style: { getPropertyValue: name => headerProperties.get(name),
+      setProperty: (name, value) => headerProperties.set(name, value) },
+  };
+  const host = { closest: () => header, shadowRoot: { querySelector: () => dropdown } };
+  const window = {
+    innerWidth: 390, visualViewport: { offsetTop: 24, height: 500 },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+  };
+  const sync = new Function('window', `${declaration}\nreturn syncHeaderWeatherDropdownPlacement;`)(window);
+  sync(host);
+  assert.deepEqual(Object.fromEntries(position), { top: '-31.00px', 'max-height': '480.00px' });
+  assert.equal(headerProperties.get('--weather-curtain-distance'), '184px');
+
+  window.innerWidth = 1440;
+  sync(host);
+  assert.deepEqual(Object.fromEntries(position), { top: '139.00px', 'max-height': 'min(78dvh, 310.00px)' });
 });
 
 test('weather menu arrow stays inside its pill and animates only actual expanded-state changes', async t => {
@@ -3279,7 +3551,7 @@ test('the actual visibility handler forces server synchronization after a suspen
   const end = source.indexOf('\n    };', begin);
   assert.ok(begin >= 0 && end > begin); const calls = [], host = {}, document = { hidden: true };
   new Function('host', 'document', 'stopHeaderWeatherToggleArrowAnimation', 'syncHeaderWeatherClockWithServers',
-    'syncHeaderWeatherLiveClock', 'scheduleHeaderWeatherOrbSync', 'refreshHeaderWeatherLifecycle', source.slice(begin, end + 7))(
+    'syncVisibleFrame', 'scheduleHeaderWeatherOrbSync', 'refreshHeaderWeatherLifecycle', source.slice(begin, end + 7))(
     host, document, () => {}, async force => { calls.push(force); }, () => {}, () => {}, async () => {});
   host.__weatherAstroVisibilityHandler(); assert.deepEqual(calls, []);
   document.hidden = false; host.__weatherAstroVisibilityHandler(); assert.deepEqual(calls, [true]);

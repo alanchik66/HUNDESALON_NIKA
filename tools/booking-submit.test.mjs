@@ -28,7 +28,7 @@ const deferred = () => {
 const createHarness = ({ upload = async () => true, send = async () => false, checkout = async () => {}, paymentChoice = 'salon_cash' } = {}) => {
   const button = { disabled: false, textContent: 'Confirm booking', dataset: { originalText: 'Book now' } };
   const fields = { name: { value: 'Test' }, email: { value: 'qa@example.test' }, phone: { value: '+490000000' } };
-  const calls = { upload: 0, send: 0, checkout: 0, summary: 0 };
+  const calls = { upload: 0, send: 0, checkout: 0, summary: 0, finishDraft: 0 };
   const validation = { message: '', hidden: true, step: null, focusTarget: null };
   const bookingFileInput = {};
   const state = {
@@ -55,6 +55,10 @@ const createHarness = ({ upload = async () => true, send = async () => false, ch
   const context = vm.createContext({
     form,
     state,
+    bookingDraft: null,
+    draftAvailability: null,
+    draftPhotoRestorePending: false,
+    previewBooking: false,
     clearValidationMessage,
     syncHiddenFields: noop,
     isFutureDate: () => true,
@@ -100,7 +104,8 @@ const createHarness = ({ upload = async () => true, send = async () => false, ch
       button.textContent = button.dataset.originalText;
     },
     renderFilePreview: noop,
-    createUploadSessionId: () => 'test-upload-session-id',
+    finishBookingDraft: () => { calls.finishDraft += 1; },
+    resetBookingUpload: noop,
   });
   vm.runInContext(handlerSource, context, { filename: 'page-modules.js:booking-submit' });
   return { button, calls, state, validation, bookingFileInput, submit: () => handler({ preventDefault: noop }) };
@@ -246,6 +251,7 @@ test('a successful send releases the lock without overwriting the reset button l
   assert.equal(harness.button.textContent, 'Book now');
   assert.equal(harness.state.summaryConfirmed, false);
   assert.equal(harness.state.selectedService, '');
+  assert.equal(harness.calls.finishDraft, 1);
 });
 
 test('the summary confirmation step does not acquire the submission lock', async () => {

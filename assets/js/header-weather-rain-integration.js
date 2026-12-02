@@ -29,10 +29,10 @@ function precipitationIntensity(code, text, rate) {
   return 'light';
 }
 
-export function headerWeatherRainOptions(host, forecast) {
-  const weather = host?.__weatherWidgetInstance?.getState?.()?.weather || host?.__weatherWidgetData;
+export function headerWeatherRainOptions(host, forecast,
+  weather = host?.__weatherWidgetInstance?.getState?.()?.weather || host?.__weatherWidgetData) {
   const day = forecast?.day, current = day || weather?.current || {};
-  const meta = day ? {} : host?.__weatherCurrentMeta || weather?.weatherMeta || {};
+  const meta = day ? {} : weather?.weatherMeta || host?.__weatherCurrentMeta || {};
   const code = Number(finite(day?.weatherCode, meta.weatherCode, current.condition?.code));
   const text = String(current.condition?.text || '').toLowerCase();
   const amount = nonnegative(Object.hasOwn(meta, 'precipitation') ? meta.precipitation : finite(current.precip_mm, current.totalprecip_mm));
@@ -76,8 +76,8 @@ function reflectNativeMix(region, kind) {
 
 function release(region, record) {
   record.cancelled = true;
-  reflectNativeMix(region, 'none');
-  region.removeAttribute('data-weather-native-rain');
+  if (!record.glassOnly) reflectNativeMix(region, 'none');
+  region.removeAttribute(record.attribute);
   try { record.controller?.dispose(); } catch { /* Legacy weather remains available. */ }
   records.delete(region);
 }
@@ -89,32 +89,36 @@ export function disposeHeaderWeatherRain(root) {
   }
 }
 
-export function syncHeaderWeatherRain(region, { host, forecast, active = true } = {}) {
+export function syncHeaderWeatherRain(region, { host, forecast, weather, active = true, surface, glassRegion } = {}) {
   disposeHeaderWeatherRain();
   if (!region?.isConnected || !active) { disposeHeaderWeatherRain(region); return; }
   let record = records.get(region);
-  const options = headerWeatherRainOptions(host, forecast);
+  const options = headerWeatherRainOptions(host, forecast, weather);
+  const glassOnly = surface === 'header' || surface === 'drawer' || surface === 'menu';
+  if (glassOnly) options.surface = surface;
+  if (glassRegion) options.glassRegion = glassRegion;
   if (record?.controller) {
     try {
       record.controller.update(options);
-      reflectNativeMix(region, options.kind);
+      if (!glassOnly) reflectNativeMix(region, options.kind);
       return;
     }
     catch { release(region, record); retryAt = now() + 15000; return; }
   }
   if (record) { record.options = options; return; }
   if (now() < retryAt) return;
-  record = { options, controller: null, canvas: null, cancelled: false };
-  records.set(region, record); region.setAttribute('data-weather-native-rain', 'loading');
+  const attribute = glassOnly ? 'data-weather-native-glass' : 'data-weather-native-rain';
+  record = { options, controller: null, canvas: null, cancelled: false, attribute, glassOnly };
+  records.set(region, record); region.setAttribute(attribute, 'loading');
   loadRainModule().then(module => {
     if (record.cancelled || !region.isConnected || records.get(region) !== record) return;
-    installStyle(region);
+    if (!glassOnly) installStyle(region);
     record.controller = module.createHeaderWeatherRainLayer(region, record.options);
-    record.canvas = region.querySelector('canvas[data-weather-layer="rain"]');
+    record.canvas = region.querySelector(glassOnly ? 'canvas[data-weather-layer="rain-glass"]' : 'canvas[data-weather-layer="rain"]');
     if (!record.canvas || !record.controller?.update || !record.controller?.dispose) throw new Error('Native rain unavailable.');
     if (record.cancelled || !region.isConnected || records.get(region) !== record) { record.controller.dispose(); return; }
-    reflectNativeMix(region, record.options.kind);
-    region.setAttribute('data-weather-native-rain', 'ready');
+    if (!glassOnly) reflectNativeMix(region, record.options.kind);
+    region.setAttribute(attribute, 'ready');
   }).catch(() => {
     if (records.get(region) === record) release(region, record);
     retryAt = now() + 15000;

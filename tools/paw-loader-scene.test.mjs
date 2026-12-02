@@ -96,6 +96,14 @@ function harness({ width = 1440, height = 900, reduced = false, animationsSuppor
   };
 }
 
+async function readyScene(options) {
+  const ui = harness(options);
+  ui.loadImage();
+  ui.decode();
+  assert.equal(await ui.handle.ready, true);
+  return ui;
+}
+
 const species = {
   dog: { cycle: 1400, wheelbase: 3.4, stride: .55, track: 1.15, mobile: 62 },
   cat: { cycle: 1280, wheelbase: 3.5, stride: .60, track: 1.05, mobile: 49 },
@@ -114,6 +122,11 @@ function center(paw, frame = { transform: paw.style.transform }) {
   const [x, y, angle] = coordinates(frame);
   return [x + parseFloat(paw.style.width) / 2, y + parseFloat(paw.style.height) / 2, angle];
 }
+function projectedScale(frame) {
+  const scale = frame.transform.match(/scale\(([-\d.]+),\s*([-\d.]+)\)/);
+  assert.ok(scale, 'the paw exposes both projected dimensions');
+  return scale.slice(1).map(Number);
+}
 function runUntil(ui, predicate, limit = 4000) {
   for (let index = 0; !predicate(); index++) {
     assert.ok(index < limit && ui.timers.size, 'expected lifecycle state needs bounded work');
@@ -129,9 +142,7 @@ function contactBoundsAt(ui, paw, time) {
     const frame = progress === 0 ? animation.frames[0] : progress < .285
       ? animation.frames.find(item => item.offset === .25) : animation.frames.at(-1);
     point = center(paw, frame);
-    const scale = frame.transform.match(/scale\(([-\d.]+)(?:,\s*([-\d.]+))?\)/);
-    assert.ok(scale, 'contact bounds use the rendered keyframe scale');
-    scaleX = Number(scale[1]); scaleY = Number(scale[2] ?? scale[1]);
+    [scaleX, scaleY] = projectedScale(frame);
   }
   const radians = point[2] * Math.PI / 180;
   const width = parseFloat(paw.style.width), height = parseFloat(paw.style.height);
@@ -143,8 +154,8 @@ function contactBoundsAt(ui, paw, time) {
 const intersects = (bounds, width, height) => bounds.right >= 0 && bounds.left <= width && bounds.bottom >= 0 && bounds.top <= height;
 const visibleAt = (ui, paw, time) => intersects(contactBoundsAt(ui, paw, time), 1440, 900);
 
-test('twelve persistent atlas feet belong to three groups, with exactly one visible animal', () => {
-  const ui = harness();
+test('twelve persistent atlas feet belong to three groups, with exactly one visible animal', async () => {
+  const ui = await readyScene();
   assert.equal(ui.groups().length, 3);
   assert.equal(ui.paws().length, 12);
   assert.equal(ui.groups().filter(group => !group.hidden).length, 1);
@@ -157,11 +168,7 @@ test('twelve persistent atlas feet belong to three groups, with exactly one visi
       assert.equal(paw.dataset.animal, group.dataset.animal);
       assert.equal(paw.properties.get('--paw-column'), column * 100 / 3 + '%');
       assert.equal(paw.properties.get('--paw-row'), row * 50 + '%');
-      const svg = decodeURIComponent(paw.properties.get('--paw-print').slice('url("data:image/svg+xml,'.length, -2));
-      const digits = (svg.match(/data-digit=/g) || []).length;
-      assert.equal(digits, row === 2 && column >= 2 ? 3 : 4);
-      assert.equal((svg.match(/data-claw=/g) || []).length, row === 1 ? 0 : digits);
-      assert.match(svg, /data-main-pad/);
+      assert.equal(paw.properties.has('--paw-print'), false);
     });
     assert.equal(group.style.transform, undefined, 'the unseen body cannot drag planted feet');
   }
@@ -172,8 +179,8 @@ test('twelve persistent atlas feet belong to three groups, with exactly one visi
 });
 
 for (const [animal, spec] of Object.entries(species)) {
-  test(animal + ' walks four beats with a short shared stride and a stationary 75% contact', () => {
-    const ui = harness();
+  test(animal + ' walks four beats with a short shared stride and a stationary 75% contact', async () => {
+    const ui = await readyScene();
     runUntil(ui, () => ui.stage.dataset.activeAnimal === animal);
     const group = activeGroup(ui), originalFeet = [...group.children];
     const initial = group.children.map(paw => center(paw)), previous = swings(ui).length;
@@ -192,17 +199,37 @@ for (const [animal, spec] of Object.entries(species)) {
     for (const animation of steps) {
       assert.equal(animation.options.duration, spec.cycle);
       assert.equal(animation.options.easing, 'linear');
-      assert.deepEqual(Array.from(animation.frames, frame => frame.offset), [0, .035, .14, .225, .25, .285, 1]);
-      assert.ok(animation.frames.every(frame => frame.opacity === 1), 'paws never dissolve during the step');
+      assert.deepEqual(Array.from(animation.frames, frame => frame.offset), [0, .045, .08, .14, .195, .225, .25, .285, 1]);
+      assert.ok(animation.frames.every(frame => frame.opacity >= .88), 'paws stay visible in the air');
       const from = center(animation.node, animation.frames[0]), to = center(animation.node, animation.frames.at(-1));
       const vector = [to[0] - from[0], to[1] - from[1]], length = Math.hypot(...vector);
       assert.ok(Math.abs(length - stride) < .06, 'one cycle advances only the short species stride');
       if (!direction) direction = vector.map(value => value / length);
       assert.ok(Math.abs(vector[0] - direction[0] * stride) < .06);
       assert.ok(Math.abs(vector[1] - direction[1] * stride) < .06);
-      assert.match(animation.frames.find(frame => frame.offset === .14).transform, /scale\(\.965\)$/);
-      assert.match(animation.frames[1].transform, /rotateX\(-10deg\)/);
-      assert.match(animation.frames.find(frame => frame.offset === .25).transform, /scale\(1\.012, \.995\)$/);
+      const peel = animation.frames[1], lifted = animation.frames[2];
+      assert.deepEqual(center(animation.node, peel), from, 'the paw pivots before travelling forward');
+      assert.deepEqual(center(animation.node, lifted), from, 'the paw lifts away before the transfer starts');
+      assert.match(peel.transform, /translateY\(-([\d.]+)px\) scale\([\d.]+, [\d.]+\) translateY\(\1px\)$/);
+      const [peelWidth, peelHeight] = projectedScale(peel);
+      assert.equal(peelWidth, 1);
+      assert.ok(peelHeight < .85, 'the heel lifts around the toe pivot');
+      const airborne = animation.frames.find(frame => frame.offset === .14);
+      const [airWidth, airHeight] = projectedScale(airborne);
+      assert.ok(airWidth < .95 && airHeight < .8, 'the elevated paw visibly recedes from the glass');
+      assert.ok(airborne.opacity < 1, 'light contact falls off while the paw lifts');
+      let previousAdvance = 0;
+      for (const frame of animation.frames) {
+        const [x, y] = center(animation.node, frame), dx = x - from[0], dy = y - from[1];
+        const advance = dx * direction[0] + dy * direction[1];
+        assert.ok(advance >= previousAdvance - .03, 'forward motion never reverses');
+        assert.ok(Math.abs(dx * direction[1] - dy * direction[0]) < .06, 'flight does not drag the paw sideways');
+        previousAdvance = advance;
+      }
+      const approach = center(animation.node, animation.frames.find(frame => frame.offset === .225));
+      const remainingAdvance = (to[0] - approach[0]) * direction[0] + (to[1] - approach[1]) * direction[1];
+      assert.ok(Math.abs(remainingAdvance) < .03, 'forward motion ends before the paw comes down');
+      assert.deepEqual(projectedScale(animation.frames.find(frame => frame.offset === .25)), [1.012, .995]);
       for (const frame of animation.frames.filter(frame => frame.offset >= .25)) {
         assert.deepEqual(coordinates(frame), coordinates(animation.frames.at(-1)), 'translation ends at touchdown');
       }
@@ -222,13 +249,22 @@ for (const [animal, spec] of Object.entries(species)) {
         'left and right feet occupy consistent parallel tracks');
     });
     assert.deepEqual(group.children, originalFeet);
+    for (const print of prints(ui)) {
+      const paw = group.children.find(node => node.dataset.foot === print.dataset.foot);
+      assert.equal(print.properties.get('--paw-column'), paw.properties.get('--paw-column'));
+      assert.equal(print.properties.get('--paw-row'), paw.properties.get('--paw-row'));
+      const residue = ui.animations.find(item => item.node === print);
+      assert.equal(residue.frames[0].opacity, .13);
+      assert.equal(residue.frames[1].opacity, .13);
+      assert.ok(Math.abs(residue.frames[1].offset * residue.options.duration - spec.cycle * .75) < .001);
+    }
     assert.equal(ui.geometryReads(), 1, 'steps never measure DOM geometry');
     ui.handle.dispose();
   });
 }
 
-test('two minutes of routes never mix species or hand off while any paw remains visible', () => {
-  const ui = harness(), paws = [...ui.paws()], groups = [...ui.groups()];
+test('two minutes of routes never mix species or hand off while any paw remains visible', async () => {
+  const ui = await readyScene(), paws = [...ui.paws()], groups = [...ui.groups()];
   const routes = [ui.stage.dataset.activeAnimal];
   let handoffs = 0;
   for (let index = 0; ui.time() < 120000; index++) {
@@ -261,10 +297,10 @@ test('two minutes of routes never mix species or hand off while any paw remains 
   ui.handle.dispose();
 });
 
-test('mobile edge handoff uses real planted rectangles rather than waiting for an invisible circle', t => {
+test('mobile edge handoff uses real planted rectangles rather than waiting for an invisible circle', async t => {
   let edgeCases = 0;
   for (const randomSeed of [39, 11, 53, 97]) {
-    const ui = harness({ width: 390, height: 844, randomSeed });
+    const ui = await readyScene({ width: 390, height: 844, randomSeed });
     for (let iteration = 0; ui.time() < 60000; iteration++) {
       assert.ok(iteration < 2000, 'mobile route search remains bounded');
       const previous = activeGroup(ui), checkAt = ui.nextDue();
@@ -302,24 +338,26 @@ test('the atlas is decoded once and readiness cannot precede decoding', async ()
   const ui = harness(), secondStage = ui.newStage(), second = ui.view.NikaPawScene.mount(secondStage);
   assert.equal(ui.images.length, 1);
   assert.equal(ui.stage.attributes.has('data-paw-image-ready'), false);
+  assert.equal(ui.groups().every(group => group.hidden), true);
+  assert.equal(ui.timers.size, 0, 'there is no invisible walk before the atlas is ready');
   assert.match(ui.images[0].src, /\/assets\/images\/preloader\/paws-atlas-v1\.webp\?v=current-build$/);
   ui.loadImage();
   await settle();
   assert.equal(ui.images[0].decodeCalls, 1);
   assert.equal(ui.stage.attributes.has('data-paw-image-ready'), false);
+  assert.equal(ui.timers.size, 0);
   ui.decode();
   assert.equal(await ui.handle.ready, true);
   assert.equal(await second.ready, true);
   assert.equal(ui.stage.attributes.has('data-paw-image-ready'), true);
   assert.equal(secondStage.attributes.has('data-paw-image-ready'), true);
   assert.match(ui.stage.properties.get('--paw-atlas-image'), /paws-atlas-v1\.webp/);
+  assert.equal(ui.groups().filter(group => !group.hidden).length, 1);
   ui.handle.dispose(); second.dispose();
 });
 
-test('stop removes all work and feet and blocks late image, timer and animation revival', async () => {
+test('stop before decode blocks the late atlas from showing any group or scheduling work', async () => {
   const ui = harness();
-  ui.runNext();
-  const lateCallbacks = [...ui.timers.values()].map(task => task.callback);
   ui.handle.stop(); ui.handle.stop();
   assert.equal(await ui.handle.ready, false);
   assert.equal(ui.timers.size, 0);
@@ -328,8 +366,6 @@ test('stop removes all work and feet and blocks late image, timer and animation 
   assert.ok(ui.animations.every(animation => animation.state === 'cancelled'));
   assert.equal(ui.documentListeners.size + ui.windowListeners.size, 0);
   ui.loadImage(); ui.decode();
-  lateCallbacks.forEach(callback => callback());
-  ui.animations.forEach(animation => animation.finish());
   await settle();
   assert.equal(ui.stage.attributes.has('data-paw-image-ready'), false);
   assert.equal(ui.stage.children.length, 0);
@@ -337,8 +373,22 @@ test('stop removes all work and feet and blocks late image, timer and animation 
   ui.handle.dispose(); ui.handle.dispose();
 });
 
-test('hidden tabs resume one animal and one next step while preserving contact and flight time', () => {
-  const ui = harness(), paws = [...ui.paws()], animal = ui.stage.dataset.activeAnimal;
+test('stop during a step cancels the flight and blocks late landing callbacks', async () => {
+  const ui = await readyScene();
+  ui.runNext();
+  const callbacks = [...ui.timers.values()].map(task => task.callback);
+  assert.equal(swings(ui).length, 1);
+  ui.handle.stop();
+  callbacks.forEach(callback => callback());
+  ui.animations.forEach(animation => animation.finish());
+  await settle();
+  assert.equal(ui.timers.size, 0);
+  assert.equal(ui.stage.children.length, 0);
+  ui.handle.dispose();
+});
+
+test('hidden tabs resume one animal and one next step while preserving contact and flight time', async () => {
+  const ui = await readyScene(), paws = [...ui.paws()], animal = ui.stage.dataset.activeAnimal;
   const initial = activeGroup(ui).children.map(paw => paw.style.transform);
   ui.ownerDocument.hidden = true;
   ui.documentListeners.get('visibilitychange')();
@@ -361,9 +411,9 @@ test('hidden tabs resume one animal and one next step while preserving contact a
   assert.equal(swings(ui)[0].currentTime, elapsed);
   ui.ownerDocument.hidden = false;
   ui.documentListeners.get('visibilitychange')();
-  assert.equal(ui.timers.size, 2, 'only the current landing and next beat resume');
+  assert.equal(ui.timers.size, 1, 'only the current landing resumes');
   assert.equal(swings(ui)[0].currentTime, elapsed);
-  ui.runNext(); ui.runNext();
+  ui.runNext();
   assert.equal(swings(ui).length, 2);
   assert.ok(swings(ui).every(animation => animation.node.dataset.animal === animal));
   assert.deepEqual(ui.paws(), paws);
@@ -373,8 +423,8 @@ test('hidden tabs resume one animal and one next step while preserving contact a
   ui.handle.dispose();
 });
 
-test('an unchanged startup resize preserves planted feet and the original landing and next beat', () => {
-  const ui = harness(), group = activeGroup(ui), animal = ui.stage.dataset.activeAnimal;
+test('an unchanged startup resize preserves planted feet and the original landing', async () => {
+  const ui = await readyScene(), group = activeGroup(ui), animal = ui.stage.dataset.activeAnimal;
   ui.runNext();
   const first = swings(ui)[0], positions = ui.paws().map(paw => paw.style.transform);
   const pending = [...ui.timers.keys()], lastFoot = group.dataset.lastFoot;
@@ -388,7 +438,7 @@ test('an unchanged startup resize preserves planted feet and the original landin
   assert.deepEqual(ui.paws().map(paw => paw.style.transform), positions, 'the same-size event cannot replant stance feet');
   assert.equal(swings(ui).length, 1, 'the existing swing continues rather than restarting');
   assert.equal(first.state, 'running');
-  assert.deepEqual([...ui.timers.keys()], pending, 'the actual old landing and next-step tasks survive');
+  assert.deepEqual([...ui.timers.keys()], pending, 'the original landing task survives');
   assert.equal(ui.geometryReads(), 2, 'resize may measure the stage once');
   ui.runNext();
   assert.equal(ui.time(), species[animal].cycle / 4, 'touchdown retains its original deadline');
@@ -396,7 +446,6 @@ test('an unchanged startup resize preserves planted feet and the original landin
   assert.equal(prints(ui).length, 1);
   assert.equal(prints(ui)[0].dataset.foot, 'hind-left');
   for (const index of [0, 1, 3]) assert.equal(group.children[index].style.transform, positions[ui.paws().indexOf(group.children[index])]);
-  ui.runNext();
   assert.equal(swings(ui).length, 2);
   assert.equal(swings(ui)[1].node.dataset.foot, 'front-left');
   assert.equal(swings(ui)[1].createdAt, first.createdAt + species[animal].cycle / 4);
@@ -405,8 +454,8 @@ test('an unchanged startup resize preserves planted feet and the original landin
   ui.handle.dispose();
 });
 
-test('resize coalesces layout while preserving twelve nodes and the active species at mobile scale', () => {
-  const ui = harness(), paws = [...ui.paws()], animal = ui.stage.dataset.activeAnimal;
+test('resize coalesces layout while preserving twelve nodes and the active species at mobile scale', async () => {
+  const ui = await readyScene(), paws = [...ui.paws()], animal = ui.stage.dataset.activeAnimal;
   ui.runNext();
   const previousCount = ui.timers.size;
   ui.resize(390, 844); ui.resize(390, 844);
@@ -424,12 +473,12 @@ test('resize coalesces layout while preserving twelve nodes and the active speci
   assert.equal(ui.timers.size, 0);
 });
 
-test('stale landing and next-step callbacks after resize cannot move hidden feet or revive the old route', () => {
-  const ui = harness();
+test('a stale landing callback after resize cannot move hidden feet or revive the old route', async () => {
+  const ui = await readyScene();
   runUntil(ui, () => ui.stage.dataset.activeAnimal !== ui.groups()[0].dataset.animal);
   ui.runNext();
   const stale = [...ui.timers.values()].map(task => task.callback);
-  assert.equal(stale.length, 2, 'capture actual old landing and next-beat callbacks');
+  assert.equal(stale.length, 1, 'capture the original landing callback');
   ui.resize(390, 844); ui.runNext();
   const animal = ui.stage.dataset.activeAnimal, positions = ui.paws().map(paw => paw.style.transform), pending = [...ui.timers.keys()];
   stale.forEach(callback => callback());
@@ -446,33 +495,55 @@ test('stale landing and next-step callbacks after resize cannot move hidden feet
   ui.handle.dispose();
 });
 
-test('image failure keeps vector paws while reduced motion retains a gentler four-beat gait', async () => {
-  const ui = harness({ reduced: true }), spec = species[ui.stage.dataset.activeAnimal];
+test('a failed atlas does not show silhouettes or schedule invisible footfalls', async () => {
+  const ui = harness();
   ui.images[0].onerror();
   assert.equal(await ui.handle.ready, false);
   assert.equal(ui.stage.attributes.has('data-paw-image-ready'), false);
+  assert.equal(ui.groups().every(group => group.hidden), true);
+  assert.equal(ui.timers.size, 0);
+  assert.equal(prints(ui).length, 0);
+  ui.handle.dispose();
+});
+
+test('reduced motion retains a shallow, gentler four-beat gait', async () => {
+  const ui = await readyScene({ reduced: true }), spec = species[ui.stage.dataset.activeAnimal];
   ui.runNext();
   const animation = swings(ui)[0];
   assert.equal(animation.options.duration, spec.cycle * 1.35);
-  assert.match(animation.frames.find(frame => frame.offset === .14).transform, /scale\(\.985\)$/);
-  assert.match(animation.frames[1].transform, /rotateX\(-5deg\)/);
-  assert.ok(animation.frames.every(frame => frame.opacity === 1));
+  const apex = animation.frames.find(frame => frame.offset === .14);
+  const [airWidth, airHeight] = projectedScale(apex);
+  assert.ok(airWidth > .9 && airHeight > .9);
+  assert.ok(projectedScale(animation.frames[1])[1] > .96);
+  assert.ok(animation.frames.every(frame => frame.opacity >= .96));
   assert.equal(ui.paws().length, 12);
   assert.equal(ui.groups().filter(group => !group.hidden).length, 1);
   ui.handle.dispose();
 });
 
-test('without Web Animations the finite landing fallback still moves only the active animal', async () => {
-  const ui = harness({ animationsSupported: false }), group = activeGroup(ui), before = group.children.map(paw => paw.style.transform);
-  ui.images[0].onerror();
-  assert.equal(await ui.handle.ready, false);
-  ui.runNext(); ui.runNext();
-  assert.equal(ui.animations.length, 0);
-  assert.equal(prints(ui).length, 1);
-  assert.equal(prints(ui)[0].dataset.animal, group.dataset.animal);
+test('a delayed animation cannot leave a print or lift the next paw before contact', async () => {
+  const ui = await readyScene();
+  ui.runNext();
+  const first = swings(ui)[0], beat = first.options.duration / 4;
+  Object.defineProperty(first, 'currentTime', { get: () => Math.max(0, ui.time() - 50) });
+  ui.runNext();
+  assert.equal(ui.time(), beat);
+  assert.equal(prints(ui).length, 0);
+  assert.equal(swings(ui).length, 1);
+  ui.runNext();
+  assert.equal(ui.time(), beat + 50);
   assert.equal(prints(ui)[0].dataset.foot, 'hind-left');
-  assert.notEqual(group.children[2].style.transform, before[2]);
-  for (const index of [0, 1, 3]) assert.equal(group.children[index].style.transform, before[index]);
+  assert.equal(swings(ui)[1].node.dataset.foot, 'front-left');
+  ui.handle.dispose();
+});
+
+test('without Web Animations photographic paws stay planted and do not leave artificial traces', async () => {
+  const ui = await readyScene({ animationsSupported: false });
+  const group = activeGroup(ui), before = group.children.map(paw => paw.style.transform);
+  ui.runNext();
+  assert.equal(ui.animations.length, 0);
+  assert.equal(prints(ui).length, 0);
+  assert.deepEqual(group.children.map(paw => paw.style.transform), before);
   assert.equal(ui.paws().length, 12);
   ui.handle.dispose();
   assert.equal(ui.timers.size, 0);

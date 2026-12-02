@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'espree';
 import * as cloud from '../assets/js/weather-cloud-motion.js';
-import { resolveForecastCloudCover, resolveForecastNoonMs, resolveWeatherSceneFallback } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
+import { resolveForecastSceneMeta, resolveWeatherSceneFallback } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
 
 const cloudy = (cover, layers) => ({ current: { cloud: cover, condition: { code: 1009, text: 'Overcast' } },
   weatherMeta: { cloudLayers: layers } });
@@ -102,6 +102,14 @@ test('separate complete model layers change silhouette without replacing primary
   assert.equal(cloud.resolveCloudAppearance(cloudy(0, layers(100, 0, 0))).opacity, 0, 'separate model cannot invent clouds over a measured zero');
 });
 
+test('a nearly clear model does not erase the observed cloud field at the Hamm sunset', () => {
+  const measured = { current: { cloud: 50, condition: { code: 1003, text: 'Partly cloudy' } } };
+  const model = { ...layers(3.9, 0, 0), total: 3.9 };
+  const appearance = cloud.resolveCloudAppearance({ ...measured, weatherMeta: { cloudLayers: model } });
+  assert.deepEqual(appearance, cloud.resolveCloudAppearance(measured));
+  assert.ok(cloud.resolveCloudBandAppearance(appearance, 0).opacity > .4);
+});
+
 test('a measured overcast sky keeps the middle deck, lower patches and high veils distinct', () => {
   const model = cloud.resolveCloudAppearance(cloudy(100, layers(21.9, 99.2, 1.6)));
   const [low, mid, high] = [0, 1, 2].map(index => cloud.resolveCloudBandAppearance(model, index));
@@ -141,6 +149,26 @@ test('fog, snow, rain, overcast and storm use different cloud silhouettes', () =
   assert.ok(density(1153) < density(1183) && density(1183) < density(1189) && density(1189) < density(1195));
 });
 
+test('layered skies use deck textures while broken low clouds and storms retain volume', () => {
+  const family = (code, cloudLayers) => cloud.resolveCloudSpriteFamily(cloud.resolveCloudAppearance({
+    current: { cloud: 75, condition: { code } }, weatherMeta: { cloudLayers },
+  }));
+  for (const code of [1009, 1183, 1210, 1030]) assert.equal(family(code), 'deck');
+  assert.equal(family(1003, layers(65, 12, 8)), 'cumulus');
+  assert.equal(family(1003, layers(12, 22, 65)), 'deck');
+  assert.equal(family(1273, layers(12, 22, 65)), 'cumulus');
+  const moduleUrl = 'https://weather.test/assets/js/weather-cloud-motion.js?v=example';
+  assert.equal(cloud.cloudSpriteUrl('deck', moduleUrl), 'https://weather.test/assets/images/weather/cloud-deck-hd.webp?v=example');
+  assert.equal(cloud.cloudSpriteUrl('cumulus', moduleUrl), 'https://weather.test/assets/images/weather/cloud-cumulus-hd.webp?v=example');
+});
+
+test('distant decks drift more slowly through the same continuous wind field', () => {
+  const seed = cloud.cloudSeed([-2, 1, -3]);
+  const initial = cloud.sampleCloudLayer({ elapsed: 0, travel: 0 }, seed).phase;
+  const travel = band => (1 + cloud.sampleCloudLayer({ elapsed: 12, travel: .01 }, seed, .35, {}, band).phase - initial) % 1;
+  assert.ok(travel(0) > travel(1) && travel(1) > travel(2) && travel(2) > 0);
+});
+
 test('lightning is elapsed-time based with two short strokes and a long quiet interval', () => {
   const random = () => 0;
   const state = { elapsed: 0 };
@@ -178,7 +206,7 @@ test('all forecast entry projections discard current layer evidence and retain t
     const text = await readFile(new URL(`../3d-weather-codrops-main/src/${entry}.mjs`, import.meta.url), 'utf8');
     const ast = parse(text, { sourceType: 'module', ecmaVersion: 'latest', range: true });
     const node = ast.body.flatMap(item => item.declarations || []).find(item => item.id?.name === 'weatherForForecastDay');
-    const project = new Function('resolveForecastCloudCover', 'resolveForecastNoonMs', `return ${text.slice(...node.init.range)}`)(resolveForecastCloudCover, resolveForecastNoonMs);
+    const project = new Function('resolveForecastSceneMeta', `return ${text.slice(...node.init.range)}`)(resolveForecastSceneMeta);
     const weather = { ...cloudy(90, layers(0, 0, 100)), location: { tz_id: 'Asia/Tokyo' } };
     const projected = project(weather, { date: '2026-11-08', day: { cloud: 25, condition: { code: 1003, text: 'Partly cloudy' } } });
     assert.equal(projected.current.cloud, 25, entry); assert.equal(projected.weatherMeta.cloudLayers, null, entry);

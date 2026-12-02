@@ -744,7 +744,7 @@
     for (let step = 0; step <= 32; step += 1) {
       const progress = step / 32;
       const angle = (12 + 78 * progress) * Math.PI / 180;
-      const width = step === 0 || step === 32 ? 0 : 0.48 * Math.sin(progress * Math.PI) ** 1.5;
+      const width = step === 0 || step === 32 ? 0 : 0.32 * Math.sin(progress * Math.PI) ** 1.5;
       [1, -1].forEach((direction, edge) => {
         const radius = 49.5 + direction * width;
         const x = (50 + Math.cos(angle) * radius).toFixed(4);

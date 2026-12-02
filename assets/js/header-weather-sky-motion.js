@@ -8,23 +8,34 @@ const updates = new WeakMap();
 const opticalTargets = new WeakMap();
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
-export function withSkyPresentation(presentation, geoState, clock) {
-  const timeMs = Number.isFinite(geoState?.appearanceTimeMs) ? geoState.appearanceTimeMs : geoState?.timeMs;
+export function withSkyPresentation(presentation, geoState, clock, atmosphere) {
+  const forecast = Number.isFinite(geoState?.appearanceTimeMs);
+  const timeMs = forecast ? geoState.appearanceTimeMs : geoState?.timeMs;
   const { latitude, longitude } = geoState || {};
   const solar = clock.solarPosition(timeMs, latitude, longitude);
   const sun = clock.projectSkyPosition(solar);
   const moon = clock.projectSkyPosition(clock.moonPosition(timeMs, latitude, longitude));
-  const sunOpacity = (presentation?.sun?.opacity || 0) * sun.horizonOpacity;
+  // A condition label is a fallback. Broken cloud can still cross the rendered disc.
+  const cloudCover = astronomy.solarSkyCloudCover(atmosphere);
+  const overcast = cloudCover >= .95;
+  const sunOpacity = sun.valid && !overcast && (forecast || presentation?.phase === 'day')
+    ? (presentation?.sun?.opacity || 0) * astronomy.solarDiscOpacity(solar.elevationDeg) : 0;
   // Preserve the physical horizon and lunar portrait at the chart rim.
   // Blend continuously into the boundary indicator through moonset.
   const daylight = Number.isFinite(solar?.elevationDeg) ? clamp((solar.elevationDeg + 6) / 18, 0, 1) : 1;
+  const sunlight = Number.isFinite(solar?.elevationDeg) ? clamp((solar.elevationDeg + 6) / 7, 0, 1) : 1;
+  const lunarDaylight = sunlight * sunlight * (3 - 2 * sunlight);
+  const lunarClouds = atmosphere?.mode === 'fog' ? 1 : cloudCover;
+  const cloudVeil = clamp((lunarClouds - .68) / .28, 0, 1);
+  const daylightTransmission = 1 - .82 * lunarDaylight * cloudVeil * cloudVeil * (3 - 2 * cloudVeil);
   // Daylight lowers contrast across the whole portrait, including the chart rim.
   // The .06 display floor is an exposure choice, not measured lunar radiance.
   const moonContrast = 1 - .94 * daylight * daylight * (3 - 2 * daylight);
   const moonOpacity = moon.valid ? (moon.horizonOpacity + (1 - moon.horizonOpacity) * .72) * moonContrast : 0;
   const part = (kind, sky, opacity) => ({ ...presentation?.[kind], sky, opacity, active: opacity > .02 });
-  return { ...presentation, sun: part('sun', sun, sunOpacity),
-    moon: { ...part('moon', moon, moonOpacity), belowHorizon: moon.belowHorizon === true, isBoundaryIndicator: moon.belowHorizon === true },
+  return { ...presentation, backdrop: astronomy.solarSkyBackdrop(solar, atmosphere), sun: part('sun', sun, sunOpacity),
+    moon: { ...part('moon', moon, moonOpacity), daylight: lunarDaylight, daylightTransmission,
+      belowHorizon: moon.belowHorizon === true, isBoundaryIndicator: moon.belowHorizon === true },
     dominantKind: sunOpacity >= moonOpacity ? 'sun' : 'moon' };
 }
 
@@ -99,12 +110,12 @@ function installStyle(overlay) {
   const parent = root.nodeType === 9 ? root.head : root;
   if (styledRoots.get(root)?.parentNode === parent) return;
   const style = overlay.ownerDocument.createElement('style');
-  style.textContent = `.weather-orb-overlay[data-orb-sky]{translate:var(--orb-sky-x,0px) var(--orb-sky-y,0px)!important;transition:translate var(--orb-sky-duration,1s) linear,opacity 1.35s ease-in-out!important}.weather-orb-overlay.is-moon.is-visible[data-orb-sky],:host([data-weather-variant='header']) .weather-header-preview .weather-orb-stack--preview-back .weather-orb-overlay.is-moon.is-visible[data-orb-sky],:host([data-weather-variant='header']) .weather-header-dropdown__hero .weather-orb-overlay.is-moon.is-visible[data-orb-sky]{opacity:calc(var(--orb-crossfade-opacity,1)*var(--orb-moon-transmission,1)*var(--orb-moon-sun-contrast,1))!important}
+  style.textContent = `.weather-orb-overlay[data-orb-sky]{translate:var(--orb-sky-x,0px) var(--orb-sky-y,0px)!important;transition:translate var(--orb-sky-duration,1s) linear,opacity 1.35s ease-in-out!important}.weather-orb-overlay.is-moon.is-visible[data-orb-sky],:host([data-weather-variant='header']) .weather-header-preview .weather-orb-stack--preview-back .weather-orb-overlay.is-moon.is-visible[data-orb-sky],:host([data-weather-variant='header']) .weather-header-dropdown__hero .weather-orb-overlay.is-moon.is-visible[data-orb-sky]{opacity:calc(var(--orb-crossfade-opacity,1)*min(var(--orb-moon-transmission,1),var(--orb-moon-satellite-transmission,1))*var(--orb-moon-sun-contrast,1))!important}
 @media(prefers-reduced-motion:reduce){.weather-orb-overlay[data-orb-sky]{--orb-sky-duration:0s!important}}`;
   parent.append(style); styledRoots.set(root, style);
 }
 
-export function applySkyPosition(overlay, part, fixedLayout, lang = 'en') {
+function prepareSkyPosition(overlay, part, fixedLayout, lang) {
   if (overlay) syncHorizonAccessibility(overlay, part, lang);
   if (overlay && fixedLayout) {
     const kind = overlay.dataset.orbKind || overlay.dataset.orbRole;
@@ -141,6 +152,10 @@ export function applySkyPosition(overlay, part, fixedLayout, lang = 'en') {
   const baseY = orb.top + orb.height / 2 - (translate[1] || 0) * scale;
   const target = { x: lane.left + (lane.right - lane.left) * clamp(sky.x, 0, 1),
     y: lane.top + (lane.bottom - lane.top) * clamp(sky.y, 0, 1) };
+  return { overlay, part, moon, target, lane, radius, baseX, baseY, scale, window };
+}
+
+function commitSkyPosition({ overlay, target, baseX, baseY, scale, window }) {
   // DOM bounds include an ancestor's scale; CSS translate remains in local pixels.
   const x = (target.x - baseX) / scale, y = (target.y - baseY) / scale;
   const now = window.performance.now(), previous = updates.get(overlay);
@@ -151,168 +166,59 @@ export function applySkyPosition(overlay, part, fixedLayout, lang = 'en') {
     overlay.style.setProperty('--orb-sky-x', `${x.toFixed(3)}px`);
     overlay.style.setProperty('--orb-sky-y', `${y.toFixed(3)}px`);
   }
-  if (moon && part.active) {
-    const moonBox = moon.getBoundingClientRect();
-    const actual = window.getComputedStyle(moon).translate.split(/\s+/).map(parseFloat);
-    const targetX = moonBox.left + moonBox.width / 2 - (actual[0] || 0) * scale + (parseFloat(moon.style.getPropertyValue('--orb-sky-x')) || 0) * scale;
-    const targetY = moonBox.top + moonBox.height / 2 - (actual[1] || 0) * scale + (parseFloat(moon.style.getPropertyValue('--orb-sky-y')) || 0) * scale;
-    // Compressing a whole sky into a tiny weather lane can superpose discs that
-    // are far apart in the real sky. Fade the faint daytime Moon under glare;
-    // retain its true projected coordinates rather than inventing an eclipse.
-    const contrast = solarMoonContrast(Math.hypot(target.x - targetX, target.y - targetY), radius, moonBox.width * .255, part.opacity);
-    moon.style.setProperty('--orb-moon-sun-contrast', contrast.toFixed(4));
-  }
   updates.set(overlay, { key, time: now });
 }
 
-export function syncHeaderWeatherShootingStars(host, randomBetween) {
-  if (!host?.shadowRoot) return;
-  if (host.dataset.weatherMounted !== 'true') {
-    host.__weatherShootingStars?.dispose();
-    host.__weatherShootingStars = null;
-    return;
+function applySolarGlare({ moon, part, target, radius, scale, window }, moonPosition) {
+  if (!moon || !part.active) return;
+  let moonTarget = moonPosition?.target, moonRadius = moonPosition?.radius;
+  if (!moonTarget) {
+    const box = moon.getBoundingClientRect();
+    const translate = window.getComputedStyle(moon).translate.split(/\s+/).map(parseFloat);
+    moonTarget = {
+      x: box.left + box.width / 2 - (translate[0] || 0) * scale + (parseFloat(moon.style.getPropertyValue('--orb-sky-x')) || 0) * scale,
+      y: box.top + box.height / 2 - (translate[1] || 0) * scale + (parseFloat(moon.style.getPropertyValue('--orb-sky-y')) || 0) * scale,
+    };
+    moonRadius = box.width * .255;
   }
-  if (!host.__weatherShootingStars) {
-    let timer = null;
-    let active = null;
-    let disposed = false;
-    let firstPass = true;
-    let generation = 0;
-    const eligibleLayers = () => {
-      if (disposed || !host.isConnected || host.dataset.weatherMounted !== 'true' ||
-        document.hidden) return [];
-      return [
-        host.shadowRoot.querySelector('.weather-header-preview__stars-back'),
-        host.dataset.weatherExpanded === 'true'
-          ? host.shadowRoot.querySelector('.weather-header-dropdown__stars-back') : null,
-      ].filter(layer => layer?.isConnected && layer.classList.contains('is-night-sky') && layer.style.display !== 'none');
-    };
-    const stop = () => {
-      generation += 1;
-      if (timer !== null) window.clearTimeout(timer);
-      timer = null;
-      const previous = active;
-      active = null;
-      previous?.animation.cancel();
-      previous?.element.remove();
-    };
-    const schedule = () => {
-      if (timer !== null || active || !eligibleLayers().length) return;
-      timer = window.setTimeout(spawn, randomBetween(firstPass ? 4500 : 28000, firstPass ? 9500 : 68000));
-    };
-    const spawn = () => {
-      timer = null;
-      const layers = eligibleLayers();
-      if (!layers.length) return;
-      firstPass = false;
-      const nightLayer = layers[Math.min(layers.length - 1, Math.floor(randomBetween(0, layers.length)))];
-      const dropdown = nightLayer.closest('.weather-header-dropdown');
-      const stage = nightLayer.closest('.weather-header-preview') || dropdown?.querySelector('.weather-header-dropdown__hero');
-      if (!stage?.isConnected) {
-        schedule();
-        return;
-      }
-      const rect = stage.getBoundingClientRect();
-      const container = dropdown || document.querySelector('.header');
-      const bounds = container?.getBoundingClientRect();
-      if (!bounds) return;
-      const viewport = window.visualViewport;
-      const left = Math.max(rect.left, bounds.left, viewport?.offsetLeft || 0);
-      const top = Math.max(rect.top, bounds.top, viewport?.offsetTop || 0);
-      const right = Math.min(rect.right, bounds.right, (viewport?.offsetLeft || 0) + (viewport?.width || window.innerWidth));
-      const bottom = Math.min(rect.bottom, bounds.bottom, (viewport?.offsetTop || 0) + (viewport?.height || window.innerHeight));
-      const angle = randomBetween(0, 360);
-      const radians = angle * Math.PI / 180;
-      const cosine = Math.cos(radians);
-      const sine = Math.sin(radians);
-      // The projection varies independently of brightness. Steep tracks have less space in the narrow header.
-      const trailLimit = Math.min(84, (right - left) * 0.25,
-        (bottom - top) * 0.28 / Math.max(Math.abs(sine), 0.001));
-      const length = trailLimit * (0.54 + 0.46 * randomBetween(0, 1) ** 1.4);
-      const corners = [Math.min(-0.9 * length, -11), Math.max(0.1 * length, 11)].flatMap(x =>
-        [-11, 11].map(y => ({ x: x * cosine - y * sine, y: x * sine + y * cosine }))
-      );
-      const minX = left - Math.min(...corners.map(point => point.x)) + 6;
-      const maxX = right - Math.max(...corners.map(point => point.x)) - 6;
-      const minY = top - Math.min(...corners.map(point => point.y)) + 6;
-      const maxY = bottom - Math.max(...corners.map(point => point.y)) - 6;
-      const distance = Math.min(
-        (maxX - minX) / Math.max(Math.abs(cosine), 0.001),
-        (maxY - minY) / Math.max(Math.abs(sine), 0.001)
-      ) * randomBetween(0.45, 0.9);
-      if (length <= 0 || maxX <= minX || maxY <= minY || distance < 12) {
-        schedule();
-        return;
-      }
-      const dx = cosine * distance;
-      const dy = sine * distance;
-      const x = randomBetween(minX - Math.min(dx, 0), maxX - Math.max(dx, 0));
-      const y = randomBetween(minY - Math.min(dy, 0), maxY - Math.max(dy, 0));
-      const element = document.createElement('span');
-      element.className = 'weather-header-shooting-star weather-header-shooting-star--foreground';
-      element.setAttribute('aria-hidden', 'true');
-      element.setAttribute('data-weather-meteor-depth', 'front');
-      // Apparent speed is scaled to the available scene width, not a physical distance.
-      const screenSpeed = (right - left) * randomBetween(0.55, 1.55);
-      const duration = Math.max(260, Math.min(780, 1000 * distance / screenSpeed));
-      // The visible glow is an apparent size in the scene. Ordinary faint tracks outnumber strong bursts.
-      const brightnessRank = randomBetween(0, 1);
-      const luminance = brightnessRank ** 2.6;
-      const strength = 0.43 + 0.57 * luminance;
-      const flash = brightnessRank >= 0.985 ? 0.83 : 0.05 + 0.34 * luminance;
-      const color = randomBetween(0, 1) < 0.18 ? '255, 232, 194' : '232, 241, 255';
-      element.style.setProperty('--shooting-star-color', color);
-      element.style.setProperty('--shooting-star-head-long', `${(1.05 + 2.1 * luminance).toFixed(2)}px`);
-      element.style.setProperty('--shooting-star-head-short', `${(0.55 + 1.25 * luminance).toFixed(2)}px`);
-      element.style.setProperty('--shooting-star-trail-width', `${(0.75 + 2.25 * luminance).toFixed(2)}px`);
-      element.style.setProperty('--shooting-star-flare-size', `${(4.6 + 10.6 * luminance).toFixed(2)}px`);
-      element.style.setProperty('--shooting-star-flash', flash.toFixed(3));
-      element.style.setProperty('--shooting-star-length', `${length.toFixed(2)}px`);
-      element.style.setProperty('--shooting-star-duration', `${duration.toFixed(2)}ms`);
-      element.style.left = `${(x - rect.left - length * 0.9).toFixed(2)}px`;
-      element.style.top = `${(y - rect.top - 11).toFixed(2)}px`;
-      stage.appendChild(element);
-      const transform = progress => `translate3d(${(dx * progress).toFixed(2)}px, ${(dy * progress).toFixed(2)}px, 0) rotate(${angle.toFixed(2)}deg) scale(1)`;
-      let animation;
-      try {
-        animation = element.animate([
-          // Opacity eases independently; transform endpoints preserve constant travel speed.
-          { transform: transform(0), offset: 0, easing: 'linear' },
-          { opacity: 0, offset: 0, easing: 'ease-in-out' },
-          { opacity: 0.34 * strength, offset: 0.12, easing: 'ease-in-out' },
-          { opacity: strength, offset: 0.38, easing: 'ease-in-out' },
-          { opacity: 0.42 * strength, offset: 0.58, easing: 'ease-in-out' },
-          { opacity: 0.1 * strength, offset: 0.84, easing: 'ease-in-out' },
-          { transform: transform(1), opacity: 0, offset: 1 },
-        ], { duration, easing: 'linear', fill: 'forwards' });
-      } catch {
-        element.remove();
-        return;
-      }
-      const token = ++generation;
-      active = { layer: nightLayer, element, animation };
-      const finish = () => {
-        element.remove();
-        if (token !== generation || disposed) return;
-        active = null;
-        schedule();
-      };
-      animation.finished.then(finish, finish);
-    };
-    const sync = (restart = false) => {
-      const layers = eligibleLayers();
-      if (restart || !layers.length || (active && (!layers.includes(active.layer) || active.element.isConnected === false))) stop();
-      if (layers.length) schedule();
-    };
-    host.__weatherShootingStars = {
-      sync,
-      dispose() {
-        disposed = true;
-        stop();
-      },
-    };
-  }
-  host.__weatherShootingStars.sync();
+  // Fade glare only when the screen still has too little space for both discs.
+  const contrast = solarMoonContrast(Math.hypot(target.x - moonTarget.x, target.y - moonTarget.y), radius, moonRadius, part.opacity);
+  moon.style.setProperty('--orb-moon-sun-contrast', contrast.toFixed(4));
 }
 
-export const skyClock = { ...astronomy, withSkyPresentation, applySkyPosition, applySkyFog, syncHeaderWeatherShootingStars };
+function separateSkyPair(sun, moon) {
+  const left = sun.part.sky.x <= moon.part.sky.x ? sun : moon;
+  const right = left === sun ? moon : sun;
+  const radii = sun.radius + moon.radius;
+  const distance = radii + Math.max(14 * sun.scale, .85 * radii);
+  const verticalGap = sun.target.y - moon.target.y;
+  const horizontalGap = Math.sqrt(Math.max(0, distance ** 2 - verticalGap ** 2));
+  const shortfall = horizontalGap - (right.target.x - left.target.x);
+  if (shortfall <= 0) return;
+  const leftRoom = left.target.x - left.lane.left;
+  const rightRoom = right.lane.right - right.target.x;
+  const moveLeft = Math.min(leftRoom, Math.max(shortfall / 2, shortfall - rightRoom));
+  left.target.x -= moveLeft;
+  right.target.x += Math.min(rightRoom, shortfall - moveLeft);
+}
+
+export function applySkyPosition(overlay, part, fixedLayout, lang = 'en') {
+  const position = prepareSkyPosition(overlay, part, fixedLayout, lang);
+  if (!position) return;
+  commitSkyPosition(position);
+  applySolarGlare(position);
+}
+
+export function applySkyPositions(stack, moonPart, sunPart, fixedLayout, lang = 'en') {
+  const moon = prepareSkyPosition(stack.moon, moonPart, fixedLayout, lang);
+  const sun = prepareSkyPosition(stack.sun, sunPart, fixedLayout, lang);
+  if (moon && sun && moonPart.active && sunPart.active) separateSkyPair(sun, moon);
+  if (moon) commitSkyPosition(moon);
+  if (sun) {
+    commitSkyPosition(sun);
+    applySolarGlare(sun, moon);
+  }
+  return sun?.target;
+}
+
+export const skyClock = { ...astronomy, withSkyPresentation, applySkyPosition, applySkyPositions, applySkyFog };

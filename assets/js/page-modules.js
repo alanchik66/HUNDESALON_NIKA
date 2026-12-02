@@ -30,7 +30,7 @@ document.addEventListener('DOMContentLoaded', () => {
       chooseService: 'Выберите услугу',
       chooseBreed: 'Выберите породу или категорию питомца',
       serviceStep: '1. Порода и услуга',
-      datetimeStep: '2. Дата и время привода',
+      datetimeStep: '2. Дата и время',
       datetimeTitle: 'Выберите дату и время привода',
       breedLabel: 'Порода или категория',
       serviceLabel: 'Основная услуга',
@@ -135,7 +135,7 @@ document.addEventListener('DOMContentLoaded', () => {
       chooseService: 'Оберіть послугу',
       chooseBreed: 'Оберіть породу або категорію улюбленця',
       serviceStep: '1. Порода та послуга',
-      datetimeStep: '2. Дата й час привезення',
+      datetimeStep: '2. Дата й час',
       datetimeTitle: 'Оберіть дату й час привезення',
       breedLabel: 'Порода або категорія',
       serviceLabel: 'Основна послуга',
@@ -240,7 +240,7 @@ document.addEventListener('DOMContentLoaded', () => {
       chooseService: 'Please select a service',
       chooseBreed: 'Choose your pet’s breed or category',
       serviceStep: '1. Breed and service',
-      datetimeStep: '2. Date and arrival time',
+      datetimeStep: '2. Date and time',
       datetimeTitle: 'Choose a date and arrival time',
       breedLabel: 'Breed or category',
       serviceLabel: 'Main service',
@@ -346,7 +346,7 @@ document.addEventListener('DOMContentLoaded', () => {
       chooseService: 'Bitte wählen Sie eine Leistung',
       chooseBreed: 'Wählen Sie Rasse oder Tierkategorie',
       serviceStep: '1. Rasse und Leistung',
-      datetimeStep: '2. Datum und Ankunftszeit',
+      datetimeStep: '2. Datum und Zeit',
       datetimeTitle: 'Datum und Ankunftszeit auswählen',
       breedLabel: 'Rasse oder Kategorie',
       serviceLabel: 'Hauptleistung',
@@ -1433,7 +1433,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
   };
 
-  const initBookingPayments = (form, { modal, showValidationMessage, resetSummaryConfirmation, returnMount }) => {
+  const initBookingPayments = (form, { modal, showValidationMessage, resetSummaryConfirmation, returnMount, onCheckout, onPaid }) => {
     const copy = bookingCopy;
     const verification = form && initBookingTurnstile(form, { copy, showValidationMessage });
     const storageKey = 'hundesalon_nika_checkout_v1';
@@ -1505,6 +1505,7 @@ document.addEventListener('DOMContentLoaded', () => {
         throw new Error(copy.paymentFailed);
       }
       saveCredentials(result);
+      if (!payload.resume) onCheckout?.(result.orderId);
       window.location.assign(checkoutUrl);
     };
     const newAttempt = () => {
@@ -1672,6 +1673,7 @@ document.addEventListener('DOMContentLoaded', () => {
         statusPanel.dataset.paymentState = result.paymentStatus;
         statusPanel.dataset.bookingState = result.bookingStatus;
         if (result.paymentStatus === 'paid') {
+          onPaid?.(resumeCredentials.orderId);
           statusMessage.textContent =
             result.bookingStatus === 'confirmed'
               ? copy.paymentConfirmed
@@ -1729,6 +1731,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     return {
+      ready: configuration,
       label: () => depositLabel,
       submit: async submitBtn => {
         await configuration;
@@ -1782,9 +1785,22 @@ document.addEventListener('DOMContentLoaded', () => {
       document.body.appendChild(modal);
     }
 
-    const closeControl = modal.querySelector('.modal-close');
+    let closeControl = modal.querySelector('.modal-close');
     const closeTriggers = modal.querySelectorAll('[data-booking-close]');
     const form = modal.querySelector('#booking-form');
+    const bookingDraft = !isPriceFlow && form && !form.hidden && !form.inert ? window.HundesalonBookingDraft : null;
+    if (bookingDraft && closeControl) {
+      const minimize = document.createElement('button');
+      minimize.type = 'button';
+      minimize.className = closeControl.className;
+      minimize.dataset.bookingMinimize = '';
+      const arrow = document.createElement('span');
+      arrow.className = 'site-icon-arrow';
+      arrow.setAttribute('aria-hidden', 'true');
+      minimize.append(arrow);
+      closeControl.replaceWith(minimize);
+      closeControl = minimize;
+    }
     const serviceList = modal.querySelector('#service-list');
     const calendarContainer = modal.querySelector('#calendar-container');
     const timeSlotsContainer = modal.querySelector('#time-slots-container');
@@ -1814,6 +1830,8 @@ document.addEventListener('DOMContentLoaded', () => {
       2: modal.querySelector('#step-2'),
       3: modal.querySelector('#step-3'),
     };
+    const breedStepHeading = panels[1]?.querySelector('h3');
+    if (breedStepHeading) breedStepHeading.tabIndex = -1;
     const nextStep1 = modal.querySelector('#next-step-1');
     const nextStep2 = modal.querySelector('#next-step-2');
     const prevStep2 = modal.querySelector('#prev-step-2');
@@ -1844,6 +1862,17 @@ document.addEventListener('DOMContentLoaded', () => {
       steps.forEach((step, index) => step.replaceChildren(`${index + 1}. ${flowCopy.steps[index] || ''}`));
       panels[1]?.querySelector('h3')?.replaceChildren(flowCopy.steps[1]);
     }
+    steps.forEach(step => {
+      const parts = /^(\d+\.)\s+(.+)$/.exec(step.textContent.trim());
+      if (!parts) return;
+      const number = document.createElement('span');
+      number.className = 'booking-step-number';
+      number.textContent = parts[1];
+      const label = document.createElement('span');
+      label.className = 'booking-step-label';
+      label.textContent = parts[2];
+      step.replaceChildren(number, ' ', label);
+    });
 
     const step2Panel = panels[2];
     const nativeFieldsGrid = modal.querySelector('[data-booking-native-fields]');
@@ -2135,6 +2164,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const getBookingFocusTargets = container => [...new Set(Array.from(container?.querySelectorAll(
       'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex="0"]'
     ) || []).map(resolveBookingFocusTarget).filter(element => element && element.tabIndex >= 0))];
+    const getBookingStepEntryFocus = (panel, savedFocus) => {
+      const previousFocus = panel?.contains(savedFocus) ? resolveBookingFocusTarget(savedFocus) : null;
+      const target = previousFocus || panel?.querySelector('[data-booking-search]') || getBookingFocusTargets(panel)[0];
+      return (target?.matches('[data-booking-search]') ? breedStepHeading : target) || closeControl;
+    };
     let flowBackButton = null;
     if (isPriceFlow && modalContent) {
       flowBackButton = document.createElement('button');
@@ -2484,7 +2518,9 @@ document.addEventListener('DOMContentLoaded', () => {
     modal.setAttribute('aria-hidden', 'true');
 
     if (closeControl) {
-      closeControl.setAttribute('aria-label', bookingCopy.closeModal);
+      const minimizeLabel = ({ ru: 'Свернуть запись', uk: 'Згорнути запис', de: 'Terminanfrage minimieren', en: 'Minimize booking' })[pageLang];
+      closeControl.setAttribute('aria-label', bookingDraft ? minimizeLabel : bookingCopy.closeModal);
+      if (bookingDraft) closeControl.title = minimizeLabel;
 
       if (closeControl.tagName !== 'BUTTON') {
         closeControl.setAttribute('role', 'button');
@@ -2533,6 +2569,17 @@ document.addEventListener('DOMContentLoaded', () => {
       uploadSessionId: createUploadSessionId(),
     };
     let lastFocusedElement = null;
+    let draftActive = false;
+    let minimized = false;
+    let minimizedScrollTop = 0;
+    let draftFieldFocus = null;
+    let draftPhotoKey = '';
+    let draftCheckoutId = '';
+    let draftPaymentChoice = '';
+    let draftAvailability = null;
+    let draftPhotoRestorePending = false;
+    let draftPhotoWrite = null;
+    let lastSavedDraft = '';
     const formatDuration = minutes => {
       const safeMinutes = Math.max(0, Number(minutes) || 0);
       const hours = Math.floor(safeMinutes / 60);
@@ -2936,7 +2983,7 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     };
 
-    const setStep = step => {
+    const setStep = (step, { checkAvailability = true } = {}) => {
       const prevStep = state.step;
       const previousPanel = panels[prevStep];
       if (isPriceFlow && previousPanel) {
@@ -3010,7 +3057,7 @@ document.addEventListener('DOMContentLoaded', () => {
         renderCalendar();
         renderTimeSlots();
         updateDatetimeStepState();
-        if (state.selectedDate) {
+        if (state.selectedDate && checkAvailability && draftAvailability?.date !== state.selectedDate) {
           loadDateAvailability(state.selectedDate);
         }
       }
@@ -3018,17 +3065,17 @@ document.addEventListener('DOMContentLoaded', () => {
       window.requestAnimationFrame(() => {
         if (isPriceFlow) {
           if (state.step !== step || modal.inert) return;
-          const focusable = getBookingFocusTargets(panels[step]);
           const currentFocus = resolveBookingFocusTarget(document.activeElement);
           if (currentFocus !== document.activeElement || !panels[step]?.contains(currentFocus)) {
             if (modalContent) modalContent.scrollTop = flowScrollPositions.get(step) || 0;
-            const previousFocus = resolveBookingFocusTarget(flowFocusTargets.get(step));
-            const focusTarget = previousFocus?.isConnected && panels[step]?.contains(previousFocus) ? previousFocus : focusable[0];
-            (focusTarget || closeControl)?.focus({ preventScroll: true });
+            getBookingStepEntryFocus(panels[step], flowFocusTargets.get(step))?.focus({ preventScroll: true });
           }
         } else {
           resetStepScroll(step);
           keepBookingModalViewportAtTop();
+          if (step === 1 && prevStep !== step && state.step === step && modal.classList.contains('active') && !modal.inert) {
+            breedStepHeading?.focus({ preventScroll: true });
+          }
         }
         refreshDatetimeScrollState();
         ensureBookingScrollbars();
@@ -3041,7 +3088,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (state.step > 0) setStep(state.step - 1);
     });
 
-    const renderServiceList = () => {
+    const renderServiceList = (restoredCoat = '') => {
       serviceList.innerHTML = '';
 
       if (!bookingCatalog) {
@@ -3085,18 +3132,26 @@ document.addEventListener('DOMContentLoaded', () => {
       const selection = document.createElement('div');
       selection.className = 'booking-selection';
       const filterCopy = ({
-        ru: { search: 'Поиск породы', coat: 'Тип шерсти', all: 'Все типы шерсти', empty: 'Породы не найдены' },
-        uk: { search: 'Пошук породи', coat: 'Тип шерсті', all: 'Усі типи шерсті', empty: 'Породи не знайдено' },
-        de: { search: 'Rasse suchen', coat: 'Felltyp', all: 'Alle Felltypen', empty: 'Keine Rassen gefunden' },
-        en: { search: 'Search breeds', coat: 'Coat type', all: 'All coat types', empty: 'No breeds found' },
+        ru: { search: 'Поиск породы', browse: 'Список пород и категорий', coat: 'Тип шерсти', all: 'Все типы шерсти', empty: 'Породы не найдены' },
+        uk: { search: 'Пошук породи', browse: 'Список порід і категорій', coat: 'Тип шерсті', all: 'Усі типи шерсті', empty: 'Породи не знайдено' },
+        de: { search: 'Rasse suchen', browse: 'Liste der Rassen und Kategorien', coat: 'Felltyp', all: 'Alle Felltypen', empty: 'Keine Rassen gefunden' },
+        en: { search: 'Search breeds', browse: 'List of breeds and categories', coat: 'Coat type', all: 'All coat types', empty: 'No breeds found' },
       })[pageLang];
       selection.innerHTML = `
-        <label class="booking-selection__field"><span>${filterCopy.search}</span><input type="search" data-booking-search autocomplete="off" /></label>
+        <div class="booking-selection__breed" data-booking-breed-picker>
+          <div class="booking-selection__field">
+            <label for="booking-breed-search">${filterCopy.search}</label>
+            <div class="booking-selection__breed-row">
+              <input id="booking-breed-search" type="text" inputmode="search" data-booking-search autocomplete="off" />
+              <span class="booking-selection__breed-rim" aria-hidden="true"></span>
+            </div>
+          </div>
+          <label class="booking-selection__field">
+            <span>${bookingCopy.breedLabel}</span>
+            <select data-booking-breed data-site-select-trigger-label="${filterCopy.browse}" data-site-select-search-empty="${filterCopy.empty}" required></select>
+          </label>
+        </div>
         <label class="booking-selection__field"><span>${filterCopy.coat}</span><select data-booking-coat-filter><option value="">${filterCopy.all}</option></select></label>
-        <label class="booking-selection__field">
-          <span>${bookingCopy.breedLabel}</span>
-          <select data-booking-breed required></select>
-        </label>
         <fieldset class="booking-selection__services"><legend>${bookingCopy.serviceLabel}</legend>
           <select data-booking-service hidden disabled aria-label="${bookingCopy.serviceLabel}"></select>
           <div data-booking-service-buttons></div>
@@ -3378,9 +3433,11 @@ document.addEventListener('DOMContentLoaded', () => {
         ? state.selectedBreedId
         : allBreeds[0]?.id || '';
       breedSelect.value = initialBreed;
+      let breedQuery = '';
       const filterBreeds = () => {
         const previous = breedSelect.value;
-        const query = breedSearch.value.trim().toLocaleLowerCase(pageLang).replaceAll('ё', 'е');
+        const selectedOption = breedSelect.selectedOptions[0];
+        const query = breedQuery;
         breedSelect.replaceChildren();
         bookingCatalog.categories.forEach(category => {
           if (coatFilter.value && category.source.coatType !== coatFilter.value) return;
@@ -3400,16 +3457,31 @@ document.addEventListener('DOMContentLoaded', () => {
           });
           breedSelect.appendChild(group);
         });
-        if ([...breedSelect.options].some(option => option.value === previous)) breedSelect.value = previous;
-        if (!breedSelect.options.length) {
+        const keepsSelection = [...breedSelect.options].some(option => option.value === previous);
+        if (query && !keepsSelection && selectedOption?.value) {
+          // Keep the confirmed breed while the visitor looks for a replacement.
+          selectedOption.hidden = true;
+          breedSelect.prepend(selectedOption);
+        }
+        if (keepsSelection || (query && selectedOption?.value)) breedSelect.value = previous;
+        if (![...breedSelect.options].some(option => !option.hidden)) {
           const option = document.createElement('option');
           option.value = '';
           option.textContent = filterCopy.empty;
+          option.disabled = true;
           breedSelect.appendChild(option);
         }
         if (breedSelect.value !== previous) breedSelect.dispatchEvent(new Event('change', { bubbles: true }));
       };
-      breedSearch.addEventListener('input', filterBreeds);
+      breedSearch.addEventListener('input', () => {
+        breedQuery = breedSearch.value.trim().toLocaleLowerCase(pageLang).replaceAll('ё', 'е');
+        filterBreeds();
+      });
+      breedSearch.addEventListener('site-select:clear-search', () => {
+        if (!breedQuery) return;
+        breedQuery = '';
+        filterBreeds();
+      });
       coatFilter.addEventListener('change', filterBreeds);
       clientTypeSelect.value = state.clientType;
       coatConditionSelect.value = state.coatCondition;
@@ -3438,6 +3510,10 @@ document.addEventListener('DOMContentLoaded', () => {
       });
 
       serviceList.appendChild(selection);
+      if (coatTypes.has(restoredCoat)) {
+        coatFilter.value = restoredCoat;
+        filterBreeds();
+      }
       selection.querySelectorAll('select:not([hidden])').forEach(select => window.refreshSiteSelect?.(select));
       updateSelection();
     };
@@ -3741,8 +3817,155 @@ document.addEventListener('DOMContentLoaded', () => {
     const BOOKING_MODAL_DISMISS_MS = 440;
     let openingTimer = null;
     let closingTimer = null;
+    const draftFieldNames = [
+      'name', 'email', 'phone', 'message', 'pet_name', 'pet_age', 'pet_sex',
+      'pet_tag_number', 'pet_species', 'pet_breed', 'agb_consent', 'privacy_consent',
+    ];
+    const editableDraftFields = () => draftFieldNames.map(name => form.elements.namedItem(name)).filter(
+      field => field instanceof HTMLElement && !field.disabled && !field.readOnly && field.type !== 'hidden'
+    );
+    const photoModuleUrl = new URL(
+      document.querySelector('script[src*="/page-modules.js"]')?.src || '/assets/js/page-modules.js',
+      window.location.href
+    );
+    photoModuleUrl.pathname = photoModuleUrl.pathname.replace(/page-modules\.js$/, 'booking-draft-photo.js');
+    const loadDraftPhotoModule = () => import(photoModuleUrl.href);
 
-    const openModal = (preset = {}) => {
+    const saveBookingDraft = () => {
+      if (!draftActive) return;
+      const data = {
+        step: state.step,
+        breedId: state.selectedBreedId,
+        serviceId: state.selectedServiceId,
+        serviceName: bookingCatalog ? '' : state.selectedService,
+        extras: state.selectedExtras.map(extra => extra.id),
+        coatFilter: modal.querySelector('[data-booking-coat-filter]')?.value || '',
+        date: state.selectedDate,
+        time: state.selectedTime,
+        clientType: state.clientType,
+        coatCondition: state.coatCondition,
+        behavior: state.behavior,
+        fields: Object.fromEntries(editableDraftFields().map(
+          field => [field.name, field.type === 'checkbox' ? field.checked : field.value]
+        )),
+        paymentChoice: draftPaymentChoice || getPaymentChoice(),
+        photoKey: draftPhotoKey,
+        checkoutId: draftCheckoutId,
+      };
+      lastSavedDraft = JSON.stringify(data);
+      bookingDraft.save(data);
+    };
+
+    const clearDraftPhoto = key => {
+      if (!key) return;
+      void Promise.resolve(draftPhotoWrite)
+        .then(loadDraftPhotoModule)
+        .then(store => store.removeDraftPhoto(key))
+        .catch(() => {});
+    };
+
+    const resetBookingUpload = () => {
+      state.uploadedFileUrl = '';
+      state.uploadedFileId = '';
+      state.uploadedFileProof = '';
+      state.uploadSessionId = createUploadSessionId();
+    };
+
+    const finishBookingDraft = () => {
+      if (!bookingDraft) return;
+      const saved = bookingDraft.read();
+      draftActive = false;
+      minimized = false;
+      draftAvailability = null;
+      draftPaymentChoice = '';
+      draftPhotoRestorePending = false;
+      lastSavedDraft = '';
+      clearDraftPhoto(draftPhotoKey || (bookingDraft.isCurrent(saved) ? saved.data.photoKey : ''));
+      draftPhotoKey = '';
+      draftPhotoWrite = null;
+      draftCheckoutId = '';
+      resetBookingUpload();
+      if (bookingDraft.isCurrent(saved)) bookingDraft.clear();
+    };
+
+    const saveBookingDraftPhoto = () => {
+      if (!draftActive) return;
+      clearDraftPhoto(draftPhotoKey);
+      const file = bookingFileInput.files?.[0];
+      draftPhotoKey = file ? createUploadSessionId() : '';
+      draftPhotoRestorePending = false;
+      if (file) {
+        const key = draftPhotoKey;
+        const write = loadDraftPhotoModule().then(store => store.saveDraftPhoto(key, file)).catch(() => false);
+        draftPhotoWrite = write;
+        void write.then(() => {
+          if (draftPhotoWrite === write) draftPhotoWrite = null;
+        });
+      } else {
+        draftPhotoWrite = null;
+      }
+      saveBookingDraft();
+    };
+
+    const restoreBookingDraftPhoto = async key => {
+      if (!key || !bookingFileInput) return;
+      draftPhotoRestorePending = true;
+      try {
+        const photo = await (await loadDraftPhotoModule()).readDraftPhoto(key);
+        if (!draftActive || draftPhotoKey !== key) return;
+        if (!photo) throw new Error('Booking draft photo unavailable');
+        const transfer = new window.DataTransfer();
+        transfer.items.add(photo);
+        bookingFileInput.files = transfer.files;
+        renderFilePreview();
+      } catch {
+        if (!draftActive || draftPhotoKey !== key || !bookingFilePreview) return;
+        bookingFilePreview.hidden = false;
+        bookingFilePreview.textContent = ({
+          ru: 'Прикрепите фото повторно.',
+          uk: 'Додайте фото повторно.',
+          de: 'Bitte fügen Sie das Foto erneut hinzu.',
+          en: 'Please attach the photo again.',
+        })[pageLang];
+      } finally {
+        if (draftPhotoKey === key) draftPhotoRestorePending = false;
+      }
+    };
+
+    const refreshDraftAvailability = async () => {
+      const check = { date: state.selectedDate, time: state.selectedTime };
+      draftAvailability = check;
+      await loadDateAvailability(check.date);
+      if (draftAvailability !== check) return;
+      draftAvailability = null;
+      if (!draftActive || state.selectedDate !== check.date || state.selectedTime !== check.time || !check.time) return;
+      if ([...timeSlotsContainer.querySelectorAll('.time-slot')].some(slot => slot.textContent === check.time)) return;
+      state.selectedTime = '';
+      syncHiddenFields();
+      resetSummaryConfirmation();
+      if (state.step === 3) setStep(2, { checkAvailability: false });
+      renderTimeSlots();
+      if (!minimized) showValidationMessage(bookingCopy.chooseTime, timeSlotsContainer.querySelector('.time-slot'));
+      saveBookingDraft();
+    };
+
+    const restoreDraftPayment = async choice => {
+      const option = [...form.querySelectorAll('input[name="payment_choice"]')].find(input => input.value === choice);
+      if (!option) return;
+      if (option.disabled && choice === 'online') {
+        draftPaymentChoice = choice;
+        await bookingPayments?.ready;
+        if (!draftActive || draftPaymentChoice !== choice) return;
+        draftPaymentChoice = '';
+      }
+      if (!option.disabled) {
+        option.checked = true;
+        option.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      saveBookingDraft();
+    };
+
+    const showBookingModal = (resume = false) => {
       if (closingTimer) {
         window.clearTimeout(closingTimer);
         closingTimer = null;
@@ -3750,6 +3973,49 @@ document.addEventListener('DOMContentLoaded', () => {
 
       savedSiteScrollTop = siteScrollRoot?.scrollTop || 0;
       lastFocusedElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (bookingDraft) bookingDraft.setExpanded(true);
+      minimized = false;
+      modal.classList.remove('booking-modal-sent', 'is-closing', 'is-alive', 'is-tilting');
+      resetBookingTilt();
+      lockSiteScroll();
+      modal.classList.add('active', 'is-opening');
+      modal.setAttribute('aria-hidden', 'false');
+      if (isPriceFlow || bookingDraft) modal.inert = false;
+
+      const focusBookingField = () => {
+        const panel = panels[state.step];
+        getBookingStepEntryFocus(panel, resume ? draftFieldFocus : null)?.focus({ preventScroll: true });
+        if (resume && panel) panel.scrollTop = minimizedScrollTop;
+      };
+
+      if (openingTimer) window.clearTimeout(openingTimer);
+      openingTimer = window.setTimeout(() => {
+        modal.classList.remove('is-opening');
+        modal.classList.add('is-alive');
+        openingTimer = null;
+        window.requestAnimationFrame(() => {
+          if (modal.classList.contains('is-alive') && !modal.contains(document.activeElement)) focusBookingField();
+        });
+      }, BOOKING_MODAL_OPEN_MS);
+
+      window.requestAnimationFrame(() => {
+        if (!modal.classList.contains('active') || modal.classList.contains('is-closing')) return;
+        ensureBookingScrollbars();
+        refreshDatetimeScrollState();
+        refreshBookingScrollbars();
+        sanitizeModalActionButtons();
+        scanBookingNavPills(modal);
+        focusBookingField();
+        keepBookingModalViewportAtTop();
+      });
+    };
+
+    const openModal = (preset = {}, draft = null) => {
+      if (bookingDraft) {
+        form.reset();
+        resetBookingUpload();
+        renderFilePreview();
+      }
       state.step = 1;
       state.selectedCategoryId = preset.categoryId || '';
       state.selectedBreedId = preset.breedId || '';
@@ -3768,41 +4034,70 @@ document.addEventListener('DOMContentLoaded', () => {
       state.promotionPrice = '';
       state.selectedService = bookingCatalog ? '' : preset.serviceName || state.selectedService;
       state.summaryConfirmed = false;
+      if (bookingDraft) {
+        draftActive = true;
+        draftFieldFocus = null;
+        draftPaymentChoice = '';
+        draftPhotoKey = typeof draft?.photoKey === 'string' ? draft.photoKey : '';
+        draftCheckoutId = typeof draft?.checkoutId === 'string' ? draft.checkoutId : '';
+        state.availabilityRequestId++;
+        state.busyIntervals = [];
+        state.availabilityConfigured = false;
+        state.selectedDate = isFutureDate(draft?.date) ? draft.date : '';
+        state.selectedTime = state.selectedDate && /^\d{2}:\d{2}$/.test(draft?.time) ? draft.time : '';
+        state.clientType = ['new', 'returning'].includes(draft?.clientType) ? draft.clientType : '';
+        state.coatCondition = ['good', 'slight_mats', 'many_mats', 'severe_matting'].includes(draft?.coatCondition) ? draft.coatCondition : '';
+        state.behavior = ['calm', 'restless', 'very_restless', 'aggressive'].includes(draft?.behavior) ? draft.behavior : '';
+        const wantedExtras = new Set(Array.isArray(draft?.extras) ? draft.extras : []);
+        const extras = bookingCatalog?.categories.find(category => category.id.endsWith('additional-services'));
+        state.selectedExtras = extras?.services.filter(extra => wantedExtras.has(extra.id)) || [];
+      }
       clearValidationMessage();
       resetSummaryConfirmation();
-      modal.classList.remove('booking-modal-sent', 'is-closing', 'is-alive', 'is-tilting');
-      resetBookingTilt();
       syncHiddenFields();
       setStep(1);
-      renderServiceList();
-      lockSiteScroll();
-      modal.classList.add('active', 'is-opening');
-      modal.setAttribute('aria-hidden', 'false');
-      if (isPriceFlow) modal.inert = false;
-
-      if (openingTimer) {
-        window.clearTimeout(openingTimer);
+      renderServiceList(draft?.coatFilter);
+      if (draft) {
+        const canPickDate = state.selectedService && (!bookingCatalog || (state.clientType && state.coatCondition && state.behavior));
+        const step = canPickDate && draft.step >= 2 ? (draft.step === 3 && state.selectedTime ? 3 : 2) : 1;
+        setStep(step, { checkAvailability: false });
+        editableDraftFields().forEach(field => {
+          const value = draft.fields?.[field.name];
+          if (field.type === 'checkbox') field.checked = value === true;
+          else if (typeof value === 'string') {
+            field.value = value;
+            if (field.tagName === 'SELECT') window.refreshSiteSelect?.(field);
+          }
+        });
+        if (state.selectedDate) void refreshDraftAvailability();
+        void restoreBookingDraftPhoto(draftPhotoKey);
+        void restoreDraftPayment(draft.paymentChoice);
       }
-
-      openingTimer = window.setTimeout(() => {
-        modal.classList.remove('is-opening');
-        modal.classList.add('is-alive');
-        openingTimer = null;
-      }, BOOKING_MODAL_OPEN_MS);
-
-      window.requestAnimationFrame(() => {
-        ensureBookingScrollbars();
-        refreshDatetimeScrollState();
-        refreshBookingScrollbars();
-        sanitizeModalActionButtons();
-        scanBookingNavPills(modal);
-        modal.querySelector('[data-booking-breed], [data-booking-service], .service-option, input, button')?.focus();
-        keepBookingModalViewportAtTop();
-      });
+      showBookingModal();
+      saveBookingDraft();
     };
 
-    const closeModal = () => {
-      if (!modal.classList.contains('active') || modal.classList.contains('is-closing')) {
+    const resumeBookingDraft = () => {
+      if (!bookingDraft || form.hidden || form.inert) return false;
+      if (draftActive && modal.classList.contains('active') && !minimized) return true;
+      if (minimized) {
+        showBookingModal(true);
+        return true;
+      }
+      const saved = bookingDraft.read();
+      if (!saved) return false;
+      if (!bookingDraft.isCurrent(saved)) {
+        window.location.assign(saved.path + '#booking-draft');
+        return true;
+      }
+      const draft = saved.data;
+      openModal({ breedId: draft.breedId, serviceId: draft.serviceId, serviceName: draft.serviceName }, draft);
+      return true;
+    };
+
+    const closeModal = ({ minimize = false } = {}) => {
+      if (!modal.classList.contains('active') || modal.classList.contains('is-closing') ||
+          (bookingDraft && bookingSubmissionPending)) {
         return;
       }
 
@@ -3811,8 +4106,19 @@ document.addEventListener('DOMContentLoaded', () => {
         openingTimer = null;
       }
 
-      clearValidationMessage();
-      resetSummaryConfirmation();
+      minimized = Boolean(minimize && draftActive);
+      if (minimized) {
+        minimizedScrollTop = panels[state.step]?.scrollTop || 0;
+        saveBookingDraft();
+      } else {
+        if (draftActive) {
+          finishBookingDraft();
+          form.reset();
+          renderFilePreview();
+        }
+        clearValidationMessage();
+        resetSummaryConfirmation();
+      }
       modal.classList.remove(
         'booking-modal-sent',
         'is-opening',
@@ -3824,6 +4130,7 @@ document.addEventListener('DOMContentLoaded', () => {
       resetBookingTilt();
       modal.classList.add('is-closing');
       modal.setAttribute('aria-hidden', 'true');
+      if (bookingDraft) modal.inert = true;
       if (isPriceFlow) {
         modal.inert = true;
         if (stepMotionTimer) window.clearTimeout(stepMotionTimer);
@@ -3836,7 +4143,9 @@ document.addEventListener('DOMContentLoaded', () => {
         modal.classList.remove('active', 'is-closing');
         closingTimer = null;
         unlockSiteScroll();
-        lastFocusedElement?.focus();
+        bookingDraft?.setExpanded(false);
+        const resumeControl = minimized ? document.querySelector('[data-booking-draft-resume]:not([hidden])') : null;
+        (resumeControl || lastFocusedElement)?.focus({ preventScroll: true });
       }, BOOKING_MODAL_DISMISS_MS);
     };
 
@@ -3955,6 +4264,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const moveToContactStep = () => {
+      if (draftAvailability?.date === state.selectedDate) return;
       if (!state.selectedDate) {
         showValidationMessage(
           bookingCopy.chooseDate,
@@ -3987,7 +4297,7 @@ document.addEventListener('DOMContentLoaded', () => {
           return;
         }
         event.preventDefault();
-        openModal(resolveBookingPreset(trigger));
+        if (!resumeBookingDraft()) openModal(resolveBookingPreset(trigger));
       });
     });
 
@@ -4004,32 +4314,62 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       });
     });
-    closeControl?.addEventListener('click', closeModal);
+    const dismissBookingWindow = () => {
+      if (draftPhotoWrite && draftActive) {
+        const key = draftPhotoKey;
+        void draftPhotoWrite.then(() => {
+          if (draftActive && draftPhotoKey === key) closeModal({ minimize: true });
+        });
+      } else {
+        closeModal({ minimize: Boolean(bookingDraft) });
+      }
+    };
+    closeControl?.addEventListener('click', dismissBookingWindow);
     closeControl?.addEventListener('keydown', event => {
-      if (event.key === 'Enter' || event.key === ' ') {
+      if (closeControl.tagName !== 'BUTTON' && (event.key === 'Enter' || event.key === ' ')) {
         event.preventDefault();
-        closeModal();
+        dismissBookingWindow();
       }
     });
 
     modal.addEventListener('click', event => {
       if (event.target === modal) {
-        closeModal();
+        dismissBookingWindow();
       }
     });
 
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && modal.classList.contains('active')) {
-        closeModal();
+      if (event.key === 'Escape' && !event.defaultPrevented && modal.classList.contains('active')) {
+        dismissBookingWindow();
       }
     });
 
-    const bookingPayments = initBookingPayments(form, { modal, showValidationMessage, resetSummaryConfirmation });
+    const previewBooking = form.hasAttribute('data-preview-booking');
+    const bookingPayments = previewBooking ? null : initBookingPayments(form, {
+      modal, showValidationMessage, resetSummaryConfirmation,
+      onCheckout: orderId => {
+        if (!draftActive) return;
+        draftCheckoutId = orderId;
+        saveBookingDraft();
+      },
+      onPaid: orderId => {
+        if (draftActive && draftCheckoutId !== orderId) return;
+        const saved = bookingDraft?.read();
+        if (!saved || saved.data.checkoutId !== orderId || !bookingDraft.isCurrent(saved)) return;
+        finishBookingDraft();
+        closeModal();
+      },
+    });
     let bookingSubmissionPending = false;
 
     form.addEventListener('submit', async event => {
       event.preventDefault();
-      if (bookingSubmissionPending) return;
+      if (previewBooking || bookingSubmissionPending) return;
+      if (draftAvailability?.date === state.selectedDate) {
+        showValidationMessage(bookingRiskCopy.availabilityLoading);
+        return;
+      }
+      if (draftPhotoRestorePending) return;
       clearValidationMessage();
       syncHiddenFields();
 
@@ -4133,6 +4473,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const sent = await submitSendmailForm(form, submitBtn);
         if (sent) {
+          finishBookingDraft();
           modal.classList.add('booking-modal-sent');
           try {
             window.hundesalonTrackConversion?.({ currency: 'EUR' });
@@ -4148,10 +4489,7 @@ document.addEventListener('DOMContentLoaded', () => {
           state.busyIntervals = [];
           state.availabilityConfigured = false;
           state.summaryConfirmed = false;
-          state.uploadedFileUrl = '';
-          state.uploadedFileId = '';
-          state.uploadedFileProof = '';
-          state.uploadSessionId = createUploadSessionId();
+          if (!bookingDraft) resetBookingUpload();
           syncHiddenFields();
           resetSummaryConfirmation();
           renderFilePreview();
@@ -4163,9 +4501,85 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     bindNativeBookingFields();
+    if (bookingDraft) {
+      bookingFileInput?.addEventListener('change', saveBookingDraftPhoto);
+      const detachCheckoutFromDraft = () => {
+        if (!draftActive || !draftCheckoutId) return;
+        draftCheckoutId = '';
+        saveBookingDraft();
+      };
+      form.addEventListener('change', event => {
+        if (event.target.name === 'payment_choice') draftPaymentChoice = '';
+      });
+      form.addEventListener('input', detachCheckoutFromDraft);
+      modal.addEventListener('change', event => {
+        if (event.target.name !== 'payment_choice' || event.isTrusted) detachCheckoutFromDraft();
+      });
+      modal.addEventListener('click', event => {
+        if (event.target.closest('[data-booking-extra], .calendar-day, .time-slot')) detachCheckoutFromDraft();
+      });
+      modal.addEventListener('focusin', event => {
+        if (panels[state.step]?.contains(event.target)) draftFieldFocus = event.target;
+      });
+      document.addEventListener('booking-draft:resume', event => {
+        if (resumeBookingDraft()) event.preventDefault();
+      });
+      window.addEventListener('pagehide', saveBookingDraft);
+      window.addEventListener('pageshow', event => {
+        if (!event.persisted || !draftActive) return;
+        const saved = bookingDraft.read();
+        if (bookingDraft.isCurrent(saved) && JSON.stringify(saved.data) === lastSavedDraft) return;
+        // Back/forward can bring back the old DOM after the draft was edited on another history entry.
+        draftActive = false;
+        minimized = false;
+        draftAvailability = null;
+        draftPhotoRestorePending = false;
+        state.availabilityRequestId++;
+        if (modal.classList.contains('active')) {
+          window.clearTimeout(openingTimer);
+          window.clearTimeout(closingTimer);
+          openingTimer = null;
+          closingTimer = null;
+          modal.classList.remove('active', 'is-alive', 'is-opening', 'is-closing');
+          modal.setAttribute('aria-hidden', 'true');
+          modal.inert = true;
+          unlockSiteScroll();
+        }
+        bookingDraft.setExpanded(false);
+      });
+    }
     updateDatetimeStepState();
     scanBookingNavPills(modal);
     scanBookingNavPills(document);
+
+    if (!isPriceFlow && ['#open-booking-btn', '#booking-draft'].includes(window.location.hash)) {
+      const openDirectBooking = () => {
+        if (form.hidden || form.inert) return;
+        if (window.location.hash === '#booking-draft') {
+          resumeBookingDraft();
+          return;
+        }
+        const bookingButton = document.querySelector(
+          'button#open-booking-btn:not(:disabled, [aria-disabled="true"], [hidden], [inert])'
+        );
+        if (!bookingButton) return;
+        bookingButton.click();
+        lastFocusedElement = bookingButton;
+      };
+      const openAfterEntrance = () => {
+        if (window.NikaSiteLoader?.active) {
+          void window.NikaSiteLoader.ready.then(openDirectBooking);
+        } else {
+          openDirectBooking();
+        }
+      };
+      if (!window.NikaSiteLoader && document.querySelector('script[src*="/site-loader.js"]') &&
+          document.readyState !== 'complete') {
+        window.addEventListener('load', openAfterEntrance, { once: true });
+      } else {
+        openAfterEntrance();
+      }
+    }
 
   };
 
@@ -4321,8 +4735,12 @@ document.addEventListener('DOMContentLoaded', () => {
   initSendmailForms();
   initMessageDraftTools();
   initSmoothHashLinks();
-  initPriceConfigurator();
-  const paymentReturnMount = document.querySelector('[data-booking-payment-return]');
-  if (paymentReturnMount) initBookingPayments(null, { returnMount: paymentReturnMount });
-  else initBookingModal();
+  const initPageSelectors = () => {
+    initPriceConfigurator();
+    const paymentReturnMount = document.querySelector('[data-booking-payment-return]');
+    if (paymentReturnMount) initBookingPayments(null, { returnMount: paymentReturnMount });
+    else initBookingModal();
+  };
+  if (window.HundesalonSiteSelectReady) void window.HundesalonSiteSelectReady.then(initPageSelectors);
+  else initPageSelectors();
 });

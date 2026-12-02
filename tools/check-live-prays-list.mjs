@@ -21,7 +21,10 @@ async function fetchText(url) {
 for (const locale of LOCALES) {
   const pageUrl = `${ORIGIN}/${locale}/prays-list`;
   const { response, text } = await fetchText(pageUrl);
-  const mainVersion = text.match(/main\.js\?v=([^"']+)/)?.[1] || '';
+  const pageOrigin = new URL(pageUrl).origin;
+  const mainUrl = Array.from(text.matchAll(/<script\b[^>]*\ssrc\s*=\s*["']([^"']+)["']/gi), ([, source]) =>
+    URL.canParse(source, pageUrl) ? new URL(source, pageUrl) : null
+  ).find(url => url?.origin === pageOrigin && url.pathname === '/assets/js/main.js' && url.searchParams.get('v'));
   const catalogVersion = text.match(/price-catalog\.js\?v=([^"']+)/)?.[1] || '';
   const pricePageVersion = text.match(/price-page\.js\?v=([^"']+)/)?.[1] || '';
   const usesConfigurator = text.includes('data-price-configurator');
@@ -39,15 +42,21 @@ for (const locale of LOCALES) {
   row('price page bundle', usesCategoryCards ? Boolean(pricePageVersion) : Boolean(catalogVersion));
   row('page-modules.js', /page-modules\.js\?v=/.test(text));
 
-  if (mainVersion) {
-    const mainUrl = `${ORIGIN}/assets/js/main.js?v=${mainVersion}`;
-    const { response: mainRes, text: mainJs } = await fetchText(mainUrl);
-    row('main.js reachable', mainRes.ok, mainUrl);
+  if (mainUrl) {
+    const selectUrl = new URL('./site-select.js', mainUrl);
+    selectUrl.search = mainUrl.search;
+    const [{ response: mainRes, text: mainJs }, { response: selectRes, text: selectJs }] = await Promise.all([
+      fetchText(mainUrl), fetchText(selectUrl),
+    ]);
+    row('main.js reachable', mainRes.ok, mainUrl.href);
+    row('versioned site-select module reachable', selectRes.ok && selectRes.url === selectUrl.href &&
+      /\b(?:application|text)\/(?:java|ecma)script\b/i.test(selectRes.headers.get('content-type') || ''), selectUrl.href);
     row(
       'site-select optgroup handling',
-      mainJs.includes('OPTGROUP') && /querySelectorAll\(["']option["']\)/.test(mainJs)
+      selectJs.includes('OPTGROUP') && /querySelectorAll\(["']option["']\)/.test(selectJs)
     );
-    row('initSiteSelects', mainJs.includes('initSiteSelects'));
+    row('initSiteSelects', mainJs.includes('initSiteSelects') && mainJs.includes('site-select.js') &&
+      selectJs.includes('initSiteSelects'));
   } else {
     row('main.js version in HTML', false);
   }

@@ -37,9 +37,9 @@ export function cloudWind(weather) {
 }
 
 const CLOUD_BANDS = [
-  { density: .94, height: .78, width: 1.12, lift: -.043 },
-  { density: .59, height: .49, width: 1.25, lift: .018 },
-  { density: .31, height: .24, width: 1.39, lift: .068 },
+  { density: .94, height: .78, width: 1.12, lift: -.043, parallax: 1 },
+  { density: .59, height: .49, width: 1.28, lift: .018, parallax: .72 },
+  { density: .31, height: .22, width: 1.46, lift: .08, parallax: .45 },
 ];
 
 /** Coverage is weather data; these bounded shape/alpha coefficients are visual choices. */
@@ -60,8 +60,12 @@ export function resolveCloudAppearance(weather) {
   const layers = Number.isFinite(meta.appearanceTimeMs) ? null : meta.cloudLayers;
   const low = percent(layers?.low), mid = percent(layers?.mid), high = percent(layers?.high);
   const bandCoverage = [low, mid, high];
+  const modelTotal = percent(layers?.total);
+  // A nearly clear forecast cannot describe the layers of substantially
+  // heavier measured cloud. Keep the existing neutral deck proportions.
+  const modelNearlyClear = measured >= 25 && modelTotal !== null && modelTotal < measured * .4;
   const validBands = layers?.source === 'met-norway-locationforecast' && Number.isFinite(Date.parse(layers.validTime)) &&
-    bandCoverage.some(amount => amount > 0);
+    !modelNearlyClear && bandCoverage.some(amount => amount > 0);
   const layerEvidence = validBands && bandCoverage.every(amount => amount !== null);
   const weight = layerEvidence ? low + mid + high : 1;
   // A high/mid layer is flatter and lighter than the old cumulus sprite field, not a measured optical depth.
@@ -80,9 +84,10 @@ export function resolveCloudBandAppearance(appearance, index) {
   const band = CLOUD_BANDS[index];
   if (!band) return appearance;
   const skyCover = appearance.coverage / 100;
-  const cover = appearance.bandCoverage?.[index];
-  const amount = Math.sqrt((cover ?? appearance.coverage) / 100);
-  const base = { ...appearance, opacity: Math.sqrt(skyCover) * amount * band.density,
+  const cover = (appearance.bandCoverage?.[index] ?? appearance.coverage) / 100;
+  // Broken clouds leave open sky between the banks, so the individual clouds keep stronger local contrast.
+  const opacity = (skyCover * cover) ** (appearance.condition === 'broken' ? .34 : .5) * band.density;
+  const base = { ...appearance, opacity,
     flattenY: band.height, spreadX: band.width, lift: band.lift };
 
   // Fog is drawn separately at the horizon. Cloud decks above it retain gaps.
@@ -93,6 +98,21 @@ export function resolveCloudBandAppearance(appearance, index) {
   if (appearance.condition === 'snow') return { ...base, opacity: Math.max(base.opacity, [.51, .45, .20][index]), flattenY: band.height * .8, spreadX: band.width * 1.12 };
   if (appearance.condition === 'overcast') return { ...base, flattenY: band.height * .8, spreadX: band.width * 1.12 };
   return base;
+}
+
+export function resolveCloudSpriteFamily(appearance) {
+  if (appearance.condition === 'storm') return 'cumulus';
+  if (appearance.condition !== 'broken') return 'deck';
+  const [low, mid, high] = appearance.bandCoverage || [];
+  const higherDeckDominates = Number.isFinite(low) && Math.max(mid ?? 0, high ?? 0) > Math.max(12, low * 1.7);
+  return higherDeckDominates ? 'deck' : 'cumulus';
+}
+
+export function cloudSpriteUrl(family, moduleUrl = import.meta.url) {
+  const filename = family === 'deck' ? 'cloud-deck-hd.webp' : 'cloud-cumulus-hd.webp';
+  const url = new URL(`/assets/images/weather/${filename}`, moduleUrl);
+  url.search = new URL(moduleUrl).search;
+  return url.href;
 }
 
 /** Particle counts are a visual density for the condition, not a rain-rate conversion. */
@@ -159,16 +179,17 @@ export function advanceCloudFlow(flow, now, speed = 0, degree = 0) {
   return flow;
 }
 
-export function sampleCloudLayer(flow, seed, _margin = .35, output = {}) {
+export function sampleCloudLayer(flow, seed, _margin = .35, output = {}, band = 0) {
   const time = flow.elapsed, depth = .55 + random(seed, 8) * .45;
+  const parallax = CLOUD_BANDS[band]?.parallax ?? 1;
   // Closed paths replace edge relocation. Each layer has its own slow visual cycle;
   // surface wind gently changes its phase speed, not a measured cloud-altitude orbit.
-  const phase = wrap(time / (100 + random(seed, 9) * 80) + flow.travel * depth + random(seed, 3));
+  const phase = wrap((time / (100 + random(seed, 9) * 80) + flow.travel * depth) * parallax + random(seed, 3));
   const angle = phase * Math.PI * 2;
   output.phase = phase;
   output.x = Math.sin(angle) * (.09 + depth * .055);
-  output.y = Math.cos(angle) * (.012 + depth * .008);
-  output.z = cloudNoise(time / 83, seed + 3) * .1;
+  output.y = Math.cos(angle) * (.012 + depth * .008) * parallax;
+  output.z = cloudNoise(time / 83, seed + 3) * .1 * parallax;
   output.scaleX = 1 + cloudNoise(time / 53, seed + 4) * .055;
   output.scaleY = 1 + cloudNoise(time / 71, seed + 5) * .04;
   output.opacity = .96 + cloudNoise(time / 97, seed + 6) * .04;
@@ -193,6 +214,7 @@ export function sampleCloudPuff(flow, seed, index, output = {}) {
   output.z = cloudNoise(time / 59, key + 2) * .06;
   output.volume = 1 + cloudNoise(time / 67, key + 3) * .065;
   output.rotation = cloudNoise(time / 79, key + 4) * .055;
+  output.density = .79 + random(key, 5) * .21;
   return output;
 }
 
@@ -203,10 +225,17 @@ export function createFallbackCloudMotion(container, weather) {
   const flow = sharedCloudFlow(scope, cloudMotionNow(view)), wind = cloudWind(weather), poses = nodes.map(() => ({}));
   const appearance = resolveCloudAppearance(weather);
   const targets = nodes.map((_, index) => resolveCloudBandAppearance(appearance, index));
+  const overcastDeck = container.classList?.contains('weather-scene-recovery__clouds--overcast');
+  const screenClouds = container.parentElement?.hasAttribute('data-weather-cloud-field');
+  const broken = appearance.condition === 'broken';
+  const offsets = screenClouds
+    ? broken ? [[-.12, .13], [.28, -.13], [.68, .10]] : [[-.19, .035], [.22, -.075], [.56, -.03]]
+    : overcastDeck ? [[-.06, .15], [.28, .075], [.59, .015]] : [[-.16, 0], [.24, .08], [.62, -.08]];
+  const opacity = screenClouds ? [.72, .80, .66] : overcastDeck ? [.60, .72, .40] : [.5, .45, .4];
   const bandStates = flow.bands ||= [];
   const motion = view.matchMedia?.('(prefers-reduced-motion: reduce)');
   let disposed = false, raf = 0, last = null, width = 0, height = 0, visible = true;
-  let resizeObserver, intersectionObserver;
+  let resizeObserver, intersectionObserver, texture;
   const hidden = () => document.hidden || container.isConnected === false;
   const stop = () => { if (raf) view.cancelAnimationFrame(raf); raf = 0; last = null; };
   function paint() {
@@ -215,11 +244,16 @@ export function createFallbackCloudMotion(container, weather) {
     if (!motion?.matches && visible) advanceCloudFlow(flow, now, wind.speed, wind.degree);
     nodes.forEach((node, index) => {
       const appearance = smoothCloudAppearance(bandStates[index] ||= {}, targets[index], now, motion?.matches);
-      const pose = sampleCloudLayer(flow, cloudSeed([index * 3.7, 0, -index]), .38, poses[index]);
+      const pose = sampleCloudLayer(flow, cloudSeed([index * 3.7, 0, -index]), .38, poses[index], index);
       node.style.setProperty('left', '0', 'important');
       node.style.setProperty('top', '0', 'important');
-      node.style.setProperty('transform', `translate3d(${(([-.16, .24, .62][index] + pose.x) * width).toFixed(2)}px,${((pose.y + [0, .08, -.08][index] - appearance.lift) * height).toFixed(2)}px,0) scale(${(pose.scaleX * appearance.spreadX).toFixed(4)},${(pose.scaleY * appearance.flattenY).toFixed(4)})`, 'important');
-      node.style.setProperty('opacity', (pose.opacity * [.5, .45, .4][index] * appearance.opacity).toFixed(4), 'important');
+      const [x, y] = offsets[index];
+      const lift = y + pose.y - appearance.lift;
+      const flatten = screenClouds ? Math.max(.58, appearance.flattenY * 1.26)
+        : overcastDeck ? Math.max(.32, appearance.flattenY * 1.26) : appearance.flattenY;
+      const density = screenClouds && broken ? Math.sqrt(appearance.opacity) : appearance.opacity;
+      node.style.setProperty('transform', `translate3d(${((x + pose.x) * width).toFixed(2)}px,${(lift * height).toFixed(2)}px,0) scale(${(pose.scaleX * appearance.spreadX).toFixed(4)},${(pose.scaleY * flatten).toFixed(4)})`, 'important');
+      node.style.setProperty('opacity', (pose.opacity * opacity[index] * density).toFixed(4), 'important');
     });
   }
   function frame(time) {
@@ -238,10 +272,20 @@ export function createFallbackCloudMotion(container, weather) {
   function dispose() {
     if (disposed) return;
     disposed = true; stop(); resizeObserver?.disconnect(); intersectionObserver?.disconnect();
+    if (texture) texture.onload = null;
     document.removeEventListener('visibilitychange', sync); view.removeEventListener('resize', sync);
     if (motion?.removeEventListener) motion.removeEventListener('change', sync); else motion?.removeListener?.(sync);
   }
   try {
+    if (appearance.opacity > 0 && typeof view.Image === 'function') {
+      // Keep the existing CSS sprite until the transparent HD replacement is decoded.
+      texture = new view.Image();
+      texture.onload = () => {
+        if (disposed || container.isConnected === false) return;
+        for (const node of nodes) node.style.setProperty('background-image', `url("${texture.src}")`);
+      };
+      texture.src = cloudSpriteUrl(resolveCloudSpriteFamily(appearance));
+    }
     if (view.ResizeObserver) { resizeObserver = new view.ResizeObserver(sync); resizeObserver.observe(container); }
     if (view.IntersectionObserver) {
       intersectionObserver = new view.IntersectionObserver(entries => { const entry = entries.find(item => item.target === container); if (entry) { visible = entry.isIntersecting; sync(); } });

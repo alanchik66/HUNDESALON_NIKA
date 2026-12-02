@@ -210,8 +210,12 @@ test('the fine weather menu rim keeps its 12.8 second glint and animated propert
   const root = await styles;
   const rim = matchingRules(root, selector => selector.endsWith('.weather-header-card__toggle::before'));
   assert.equal(lastDeclaration(rim, 'animation').value, 'weatherHeaderMenuRimFlow 12.8s ease-in-out infinite');
-  assert.equal(lastDeclaration(rim, 'padding').value, '0.5px');
-  assert.ok(lastDeclaration(rim, 'mask') || lastDeclaration(rim, '-webkit-mask'));
+  assert.equal(lastDeclaration(rim, 'padding').value, '0.35px');
+  assert.match(lastDeclaration(rim, 'mask').value, /content-box/);
+  assert.equal(lastDeclaration(rim, 'mask-composite').value, 'exclude');
+  const paint = lastDeclaration(rim, 'background').value;
+  assert.match(paint, /linear-gradient\(/);
+  assert.ok(new Set(paint.match(/rgba\([^)]+\)/g)).size >= 3, 'several colored stops produce the moving glint');
   for (const rule of rim) {
     for (const decl of rule.nodes.filter(node => node.type === 'decl' && ['background-position', 'opacity'].includes(node.prop))) {
       assert.equal(Boolean(decl.important), false, `${decl.prop} must remain controlled by the rim animation`);
@@ -226,31 +230,42 @@ test('the fine weather menu rim keeps its 12.8 second glint and animated propert
   }
 });
 
-test('weather dropdown clears the complete navigation on mobile and desktop and fits the visual viewport', async () => {
+test('weather dropdown fits the visual viewport with a mobile curtain or desktop navigation clearance', async () => {
   const source = await readFile(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
   const declaration = source.match(/  function syncHeaderWeatherDropdownPlacement\(host\) \{[\s\S]*?\n  \}/)[0];
   for (const sample of [
     { width: 375, bottom: 185, navigationBottom: 185, parentTop: 54 },
     { width: 320, bottom: 220, navigationBottom: 232, parentTop: 60 },
     { width: 1440, bottom: 112, navigationBottom: 100, parentTop: 18 },
-    { width: 1024, bottom: 232, navigationBottom: 232, parentTop: 90 },
+    { width: 1024, bottom: 204, navigationBottom: 232, parentTop: 90 },
     { width: 768, bottom: 210, navigationBottom: 224, parentTop: 52, scale: 1.25, border: 2, scroll: 7 },
     { width: 430, bottom: 190, navigationBottom: 190, parentTop: 54, viewportTop: 70, viewportHeight: 360 },
+    { width: 1024, bottom: 112, navigationBottom: 120, parentTop: 54, viewportTop: 160, viewportHeight: 360 },
   ]) {
     let headerBottom = sample.bottom;
+    let headerHeight = sample.bottom;
+    const mobile = sample.width <= 900;
     const scale = sample.scale || 1;
-    const properties = new Map();
-    let writes = 0;
+    const css = properties => ({
+      getPropertyValue: name => properties.get(name)?.value || '',
+      setProperty: (name, value, priority) => { styleWrites += 1; properties.set(name, { value, priority }); },
+    });
+    const panelProperties = new Map(), headerProperties = new Map(), headerAttributes = new Set();
+    let styleWrites = 0, attributeWrites = 0;
     const node = bottom => ({ getBoundingClientRect: () => ({ bottom, height: 30, width: sample.width }) });
     const navigation = node(sample.navigationBottom);
     const hidden = Object.assign(node(900), { hidden: true });
-    const header = { getBoundingClientRect: () => ({ bottom: headerBottom, height: headerBottom, width: sample.width }), querySelectorAll: () => [navigation, hidden] };
+    const header = {
+      get offsetHeight() { return headerHeight; },
+      getBoundingClientRect: () => ({ bottom: headerBottom, height: headerHeight, width: sample.width }),
+      querySelectorAll: () => [navigation, hidden],
+      style: css(headerProperties),
+      hasAttribute: name => headerAttributes.has(name),
+      setAttribute: name => { attributeWrites += 1; headerAttributes.add(name); },
+    };
     const parent = { offsetHeight: 78, clientTop: sample.border || 0, scrollTop: sample.scroll || 0,
       getBoundingClientRect: () => ({ top: sample.parentTop, height: 78 * scale }) };
-    const dropdown = { offsetParent: parent, style: {
-      getPropertyValue: name => properties.get(name)?.value || '',
-      setProperty: (name, value, priority) => { writes += 1; properties.set(name, { value, priority }); },
-    } };
+    const dropdown = { offsetParent: parent, style: css(panelProperties) };
     const host = { closest: () => header, shadowRoot: { querySelector: () => dropdown } };
     const window = { innerWidth: sample.width, innerHeight: 700,
       visualViewport: { offsetTop: sample.viewportTop || 0, height: sample.viewportHeight || 700 },
@@ -258,21 +273,29 @@ test('weather dropdown clears the complete navigation on mobile and desktop and 
     };
     const place = new Function('window', `${declaration}; return syncHeaderWeatherDropdownPlacement;`)(window);
     const assertPlacement = () => {
-      const localTop = parseFloat(properties.get('top').value);
+      const { offsetTop, height } = window.visualViewport;
+      const expectedTop = (mobile ? offsetTop : Math.max(offsetTop, headerBottom, sample.navigationBottom)) + 10;
+      const localTop = parseFloat(panelProperties.get('top').value);
       const renderedTop = sample.parentTop + (localTop + parent.clientTop - parent.scrollTop) * scale;
-      assert.ok(Math.abs(renderedTop - Math.max(headerBottom, sample.navigationBottom) - 10) < 0.02, JSON.stringify(sample));
-      const available = Number(properties.get('max-height').value.match(/, ([\d.]+)px/)[1]);
-      const viewportBottom = window.visualViewport.offsetTop + window.visualViewport.height;
-      assert.ok(renderedTop + available * scale <= viewportBottom - 9.98);
-      assert.equal(properties.get('top').priority, 'important', 'the measured anchor wins over the old CSS offset');
+      assert.ok(Math.abs(renderedTop - expectedTop) < 0.02, JSON.stringify(sample));
+      const cssHeight = panelProperties.get('max-height').value;
+      assert.match(cssHeight, mobile ? /^\d+\.\d+px$/ : /^min\(78dvh, \d+\.\d+px\)$/);
+      const available = Number(cssHeight.match(/([\d.]+)px/)[1]);
+      assert.ok(Math.abs(renderedTop + available * scale - (offsetTop + height - 10)) < 0.02);
+      assert.equal(panelProperties.get('top').priority, 'important', 'the measured anchor wins over the old CSS offset');
+      assert.equal(headerProperties.get('--weather-curtain-distance')?.value, mobile ? `${headerHeight}px` : undefined);
+      assert.equal(headerAttributes.has('data-weather-curtain-ready'), mobile);
     };
     place(host);
     assertPlacement();
     place(host);
-    assert.equal(writes, 2, 'unchanged geometry causes no repeated style writes');
+    assert.equal(styleWrites, mobile ? 3 : 2, 'unchanged geometry causes no repeated style writes');
+    assert.equal(attributeWrites, mobile ? 1 : 0);
+    headerHeight += 24;
     headerBottom += 24;
     place(host);
     assertPlacement();
+    assert.equal(attributeWrites, mobile ? 1 : 0, 'resizing must keep the existing curtain readiness marker');
   }
 });
 

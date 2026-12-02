@@ -141,6 +141,9 @@ async function priceNative(page, context, errors, scenario) {
     return { after, frames, events: after.events.filter(event => event.phase === phase) };
   };
   const point = kind => page.evaluate(kind => {
+    const interactive = 'a, button, input, select, textarea, [role="button"], .service-list, .table-wrapper';
+    const wheel = kind === 'wheel';
+    const viewportWidth = window.innerWidth;
     const candidates = kind === 'card' ? [...document.querySelectorAll('.price-card')] : [
       ...document.querySelectorAll('.price-page-hero__lead, .price-page-hero__note'),
       ...document.querySelectorAll('[data-price-hero]'), document.querySelector('main[data-price-page]'),
@@ -148,14 +151,31 @@ async function priceNative(page, context, errors, scenario) {
     for (const node of candidates.filter(Boolean)) {
       const rect = node.getBoundingClientRect(), top = Math.max(320, rect.top + 8), bottom = Math.min(innerHeight - 32, rect.bottom - 8);
       if (bottom < top) continue;
-      const y = Math.min(bottom, Math.max(top, 600));
-      for (const x of [rect.left + rect.width / 2, rect.left + 8, rect.right - 8]) {
-        if (x < 4 || x > window.innerWidth - 4) continue;
-        const target = document.elementFromPoint(x, y);
-        if (!target?.closest('main[data-price-page]') || target.closest('a, button, input, select, textarea, [role="button"], .service-list, .table-wrapper')) continue;
-        if (kind === 'card' && target.closest('.price-card') !== node) continue;
-        if (kind !== 'card' && target.closest('.price-card')) continue;
-        return { point: { x, y }, tag: target.tagName, className: String(target.className || ''), kind, cardIndex: kind === 'card' ? [...document.querySelectorAll('.price-card')].indexOf(node) : null };
+      const clearance = kind === 'card' ? 24 : 8;
+      // Chromium can adjust a touch to an interactive element near the nominal point.
+      const controls = kind === 'card' ? [...node.querySelectorAll(interactive)]
+        .map(control => control.getBoundingClientRect())
+        .filter(box => box.width && box.height) : [];
+      const preferredY = Math.min(bottom, Math.max(top, 600));
+      const yPositions = kind === 'card' ? [(top + bottom) / 2, (3 * top + bottom) / 4, (top + 3 * bottom) / 4] : [preferredY];
+      if (wheel) {
+        for (let y = top; y <= bottom; y += 16) yPositions.push(y);
+      }
+      const center = rect.left + rect.width / 2;
+      const xPositions = wheel ? [center, ...[0.5, 0.4, 0.6, 0.35, 0.65].map(fraction => viewportWidth * fraction)]
+        .filter(x => x >= Math.max(viewportWidth * 0.35, rect.left + 24) && x <= Math.min(viewportWidth * 0.65, rect.right - 24))
+        : [center, rect.left + clearance, rect.right - clearance];
+      for (const y of yPositions) {
+        for (const x of xPositions) {
+          if (x < 4 || x > viewportWidth - 4) continue;
+          if (controls.some(box => x >= box.left - clearance && x <= box.right + clearance &&
+            y >= box.top - clearance && y <= box.bottom + clearance)) continue;
+          const target = document.elementFromPoint(x, y);
+          if (!target?.closest('main[data-price-page]') || target.closest(interactive)) continue;
+          if (kind === 'card' && target.closest('.price-card') !== node) continue;
+          if (kind === 'entry' && target.closest('.price-card')) continue;
+          return { point: { x, y }, tag: target.tagName, className: String(target.className || ''), kind, cardIndex: kind === 'card' ? [...document.querySelectorAll('.price-card')].indexOf(node) : null };
+        }
       }
     }
     return null;
@@ -192,22 +212,41 @@ async function priceNative(page, context, errors, scenario) {
         audit.events.push({ phase: audit.phase, type, trusted: event.isTrusted, prevented: event.defaultPrevented, tag: target.tagName, className: String(target.className || ''),
           region: card ? 'card' : target.closest?.('[data-price-hero]') ? 'hero' : target.closest?.('main[data-price-page]') ? 'main' : 'other',
           cardIndex: card ? audit.cards.indexOf(card) : null, interactive: Boolean(target.closest?.('a, button, input, select, textarea, [role="button"], .service-list, .table-wrapper')),
+          wheelPoint: type === 'wheel' ? { x: event.clientX, y: event.clientY, deltaY: event.deltaY } : undefined,
           touches: event.touches ? [...event.touches].map(touch => ({ identifier: touch.identifier, clientX: touch.clientX, clientY: touch.clientY, pageX: touch.pageX, pageY: touch.pageY, radiusX: touch.radiusX, radiusY: touch.radiusY, force: touch.force })) : undefined,
           changedTouches: event.changedTouches ? [...event.changedTouches].map(touch => ({ identifier: touch.identifier, clientX: touch.clientX, clientY: touch.clientY, pageX: touch.pageX, pageY: touch.pageY, radiusX: touch.radiusX, radiusY: touch.radiusY, force: touch.force })) : undefined });
       }), { passive: true });
     });
     result.initial = await state(); assert.ok(Math.abs(result.initial.root) <= 1, 'First touch must precede wheel or test positioning');
     await gesture('firstTouch', 'entry');
-    await begin('wheel'); result.phases.wheel = { before: await state() };
+    const wheelTarget = await point('wheel');
+    assert.ok(wheelTarget, 'Wheel requires a visible noninteractive target in the center of the page');
+    await page.mouse.move(wheelTarget.point.x, wheelTarget.point.y);
+    await begin('wheel');
+    const wheelPhase = result.phases.wheel = { chosen: wheelTarget, before: await state(), samples: [] };
+    let wheelOffset = wheelPhase.before.root;
     for (const deltaY of [...Array(12).fill(180), ...Array(8).fill(-180)]) {
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 8, y: 600, deltaX: 0, deltaY });
-      await page.waitForTimeout(180);
+      await page.mouse.wheel(0, deltaY);
+      // The input acknowledgement can precede native compositor scrolling.
+      const position = await page.waitForFunction(({ offset, direction }) => {
+        const nextOffset = document.querySelector('.site-scroll-root').scrollTop;
+        return (nextOffset - offset) * direction > 0 ? [nextOffset] : null;
+      }, { offset: wheelOffset, direction: Math.sign(deltaY) }, { timeout: 5000, polling: 50 });
+      [wheelOffset] = await position.jsonValue();
+      await position.dispose();
+      wheelPhase.samples.push({ deltaY, offset: wheelOffset });
     }
-    await idle(); Object.assign(result.phases.wheel, await finish('wheel'));
-    const wheel = result.phases.wheel.events.filter(event => event.type === 'wheel');
+    await idle(); Object.assign(wheelPhase, await finish('wheel'));
+    const wheel = wheelPhase.events.filter(event => event.type === 'wheel');
     assert.equal(wheel.length, 20); assert.ok(wheel.every(event => event.trusted && !event.prevented));
-    assert.ok(result.phases.wheel.after.root > result.phases.wheel.before.root + 20);
-    assert.equal(result.phases.wheel.after.domStable, true); assert.equal(result.phases.wheel.after.cards, 25);
+    assert.ok(!wheel[0].interactive && ['hero', 'main', 'card'].includes(wheel[0].region));
+    assert.ok(wheel.every(event => Math.abs(event.wheelPoint.x - wheelTarget.point.x) <= 1 &&
+      Math.abs(event.wheelPoint.y - wheelTarget.point.y) <= 1), 'Wheel events must arrive at the selected coordinates');
+    assert.ok(wheelPhase.samples[11].offset > wheelPhase.before.root + 20, 'Wheel down must advance the native scroller');
+    assert.ok(wheelPhase.after.root < wheelPhase.samples[11].offset - 20, 'Wheel up must reverse the native scroller');
+    assert.ok(wheelPhase.after.root > wheelPhase.before.root + 20);
+    assert.equal(wheelPhase.after.windowY, 0);
+    assert.equal(wheelPhase.after.domStable, true); assert.equal(wheelPhase.after.cards, 25);
     await gesture('cardAfterIdle', 'card');
     result.performanceFlags = performanceFlags();
     assert.deepEqual(errors, []); result.functionalPass = true;

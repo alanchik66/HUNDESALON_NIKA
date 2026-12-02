@@ -26,7 +26,7 @@ const constants = [
   'HEADER_WEATHER_GEO_CACHE_TTL', 'HEADER_WEATHER_GEO_STALE_MAX_AGE',
   'HEADER_WEATHER_GEO_TIMEOUT', 'HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS',
   'HEADER_WEATHER_GEO_MOUNT_WAIT', 'HEADER_WEATHER_SALON_LOCATION',
-  'HEADER_WEATHER_LIVE_CLOCK_INTERVAL', 'HEADER_WEATHER_TIME_SYNC_INTERVAL', 'HEADER_WEATHER_ASTRO_REFRESH_INTERVAL',
+  'HEADER_WEATHER_TIME_SYNC_INTERVAL', 'HEADER_WEATHER_ASTRO_REFRESH_INTERVAL',
   'HEADER_WEATHER_SOLAR_PHASE_REFRESH_INTERVAL',
 ];
 const settle = async () => { for (let i = 0; i < 12; i += 1) await Promise.resolve(); };
@@ -92,7 +92,8 @@ function readingsHarness(locale) {
     normalizeHeaderWeatherCelsiusUnits() {}, applyHeaderWeatherTextReadability() {},
     applyHeaderWeatherFeelsLikePreview() {}, ensureHeaderWeatherCollapsedFeelsFallback() {},
     ensureHeaderWeatherPreviewMetricsVisible() {}, syncHeaderWeatherMetaWidthToEyebrow() {},
-    resolveHeaderWeatherTimeZone: () => 'Europe/Berlin', formatHeaderWeatherLiveTime: () => liveTime,
+    getHeaderWeatherNowMs: () => Date.now(), resolveHeaderWeatherTimeZone: () => 'Europe/Berlin',
+    formatHeaderWeatherLiveTime: () => liveTime,
     formatHeaderWeatherLiveWeekday: () => '', stripHeaderWeatherWeekdayTokens: text => text,
   });
   h.host.__weatherLocale = locale;
@@ -315,7 +316,7 @@ function harness(extraFunctions = [], overrides = {}) {
     },
     Date: class extends Date { static now() { return now; } },
     headerWeatherCurrentCache: new Map(),
-    syncHeaderWeatherPublicLocationLabel() {}, syncHeaderWeatherOrbOverlay: async () => {},
+     syncHeaderWeatherPublicLocationLabel() {}, syncHeaderWeatherOrbOverlay: async () => {}, syncHeaderWeatherPrecipitation() {},
     syncHeaderWeatherPreciseLocationMeta: async () => {}, syncHeaderWeatherUnifiedReadings() {},
     scheduleHeaderWeatherReadingsSync() {}, syncHeaderWeatherAttribution() {}, syncHeaderWeatherLiveClock() {},
     syncHeaderWeatherExpandedState() {}, releaseHeaderWeatherSceneClip() {},
@@ -328,7 +329,7 @@ function harness(extraFunctions = [], overrides = {}) {
     ${[...new Set([...functions, ...extraFunctions])].map(declaration).join('\n')}
     globalThis.setGeoCache = value => { headerWeatherGeoCache = value; };
   `, context);
-  const host = { isConnected: true, dataset: { weatherMounted: 'true', weatherLocation: '51.34, 12.37', weatherGeoAccuracy: '10' }, classList: { remove() {} } };
+  const host = { isConnected: true, dataset: { weatherMounted: 'true', weatherLocation: '51.34, 12.37', weatherGeoAccuracy: '10' }, classList: { remove() {} }, removeAttribute() {} };
   context.getHeaderWeatherHost = () => host;
   return { context, host, clock, window, document, requests, watches };
 }
@@ -703,14 +704,14 @@ test('a late device fix cannot overwrite a manual selection or a disposed lifecy
   }
 });
 
-test('full weather refresh occurs at five minutes, deduplicates overlap, and preserves timestamp after error', async () => {
+test('full header weather refresh occurs at two minutes, deduplicates overlap, and preserves timestamp after error', async () => {
   const pending = deferred();
   const h = harness([], { refreshHeaderWeatherGeoLocation: async () => {} });
   h.host.dataset.weatherGeoCheckedAt = String(h.clock.now());
   h.host.dataset.weatherDataUpdatedAt = String(h.clock.now());
   let requests = 0;
   h.host.__weatherWidgetInstance = { refresh: () => { requests += 1; return pending.promise; } };
-  await h.clock.advance(299999);
+  await h.clock.advance(119999);
   await h.context.refreshHeaderWeatherLifecycle(h.host);
   assert.equal(requests, 0);
   await h.clock.advance(1);
@@ -722,7 +723,7 @@ test('full weather refresh occurs at five minutes, deduplicates overlap, and pre
   assert.equal(await first, true);
   assert.equal(await second, true);
   const successfulAt = h.host.dataset.weatherDataUpdatedAt;
-  await h.clock.advance(300000);
+  await h.clock.advance(120000);
   h.host.__weatherWidgetInstance.refresh = async () => { throw new Error('offline'); };
   assert.equal(await h.context.refreshHeaderWeatherLifecycle(h.host), false);
   assert.equal(h.host.dataset.weatherDataUpdatedAt, successfulAt);
@@ -746,7 +747,7 @@ test('missing refresh API and superseded payloads do not claim fresh weather', a
   assert.equal(h.host.dataset.weatherDataUpdatedAt, undefined);
 });
 
-test('an asynchronous initial load waits five minutes before refresh and another location cannot borrow its timestamp', async () => {
+test('an asynchronous initial header load waits two minutes before refresh and another location cannot borrow its timestamp', async () => {
   const h = harness([], { refreshHeaderWeatherGeoLocation: async () => {} });
   const initialAt = h.clock.now();
   let requests = 0;
@@ -758,7 +759,7 @@ test('an asynchronous initial load waits five minutes before refresh and another
   // mount returned with no payload; React's initial request succeeds afterwards.
   await h.clock.advance(1000);
   state = { weather: { current: {}, forecast: {} }, location: '51.34, 12.37', lastUpdatedAt: h.clock.now() };
-  await h.clock.advance(299999);
+  await h.clock.advance(119999);
   h.host.dataset.weatherGeoCheckedAt = String(h.clock.now());
   await h.context.refreshHeaderWeatherLifecycle(h.host);
   assert.equal(requests, 0);
@@ -887,12 +888,29 @@ test('the existing device action retries from automatic mode and uses exact devi
   assert.equal(h.host.dataset.weatherGeoSource, 'gps');
   assert.equal(h.host.dataset.weatherGeoAccuracy, '6.0');
   assert.equal(h.host.dataset.weatherManualLocation, undefined);
+  const failedWeather = h.context.restoreHeaderWeatherDeviceLocation(h.host);
+  h.host.__weatherWidgetInstance.setLocation = async () => { throw new Error('Weather unavailable'); };
+  h.requests[1].success({ coords: { latitude: 51.507351, longitude: -0.127758, accuracy: 6 }, timestamp: h.clock.now() });
+  assert.equal(await failedWeather, false);
+  assert.equal(h.host.dataset.weatherLocation, '48.853421, 2.349857');
   // A subsequent denied retry preserves the last working position.
   const denied = h.context.restoreHeaderWeatherDeviceLocation(h.host);
-  h.requests[1].error({ code: 1 });
+  h.requests[2].error({ code: 1 });
   await denied;
   assert.equal(h.host.dataset.weatherLocation, '48.853421, 2.349857');
   assert.equal(seen.length, 1);
+});
+
+test('an explicit offline location cannot publish an unconfirmed cached forecast', async () => {
+  const controller = createWeatherController({
+    requireLocation: true,
+    service: { getCurrentWeather: async () => ({ stale: true, current: {}, forecast: { forecastday: [] } }) },
+  });
+  await assert.rejects(controller.setLocation({ latitude: 52.01, longitude: 23.77, manual: true }), /stale weather/);
+  assert.equal(controller.getState().weather, null);
+  assert.equal(controller.getState().location, null);
+  await assert.rejects(controller.refresh(), /Device location is required/);
+  controller.dispose();
 });
 
 test('a failed location change retains old displayed weather and blocks supplemental requests for the pending city', async () => {
@@ -942,6 +960,7 @@ function timerLifecycleHarness(overrides = {}) {
     'applyHeaderWeatherLocationSearchCopy', 'bindHeaderWeatherOutsideDismiss', 'bindHeaderWeatherDropdownScrollState',
     'bindHeaderWeatherScrollContainment', 'syncHeaderWeatherToggleArrow', 'bindHeaderWeatherReadingsObserver',
     'scheduleHeaderWeatherOrbSync', 'syncHeaderWeatherCachedOrbPhase', 'stopHeaderWeatherToggleArrowAnimation', 'resetHeaderWeatherPreviewLayoutState', 'emitHeaderWeatherEvent',
+    'clearHeaderWeatherOrbResources',
   ].map(name => [name, () => {}]));
   const h = harness(['bindHeaderWeatherState', 'unmountHeaderWeatherWidget'], {
     ...noops, MutationObserver: class { observe() {} disconnect() {} },
@@ -952,7 +971,7 @@ function timerLifecycleHarness(overrides = {}) {
   return h;
 }
 
-test('the five-minute heartbeat starts full data before a fourteen-second geolocation preflight and never duplicates it afterwards', async () => {
+test('the two-minute weather heartbeat starts before a due geolocation preflight and never duplicates the request', async () => {
   const metadata = deferred();
   const h = timerLifecycleHarness({ refreshHeaderWeatherGeoLocation: () => metadata.promise });
   const initial = deferred();
@@ -968,7 +987,7 @@ test('the five-minute heartbeat starts full data before a fourteen-second geoloc
     },
   } });
   h.host.__weatherWidgetInstance = controller;
-  h.host.dataset.weatherGeoCheckedAt = String(h.clock.now());
+  h.host.dataset.weatherGeoCheckedAt = String(h.clock.now() - 180000);
   const armedAt = h.clock.now();
   h.context.bindHeaderWeatherState(h.host);
   const first = controller.refresh();
@@ -980,18 +999,18 @@ test('the five-minute heartbeat starts full data before a fourteen-second geoloc
   for (const [target, event] of [[h.document, 'visibilitychange'], [h.window, 'pageshow'], [h.window, 'online']]) target.dispatchEvent(new globalThis.Event(event));
   await settle();
   assert.equal(requestTimes.length, 1, 'resume events retain the freshness guard');
-  await h.clock.advance(287999);
+  await h.clock.advance(107999);
   assert.equal(requestTimes.length, 1);
   await h.clock.advance(1);
-  assert.deepEqual(requestTimes, [armedAt, armedAt + 300000], 'the heartbeat must start before geolocation resolves');
+  assert.deepEqual(requestTimes, [armedAt, armedAt + 120000], 'the heartbeat must start before geolocation resolves');
   periodic.resolve(weather());
   await settle();
-  assert.equal(h.host.dataset.weatherDataUpdatedAt, String(armedAt + 300000), 'current weather can complete while geolocation still waits');
+  assert.equal(h.host.dataset.weatherDataUpdatedAt, String(armedAt + 120000), 'current weather can complete while geolocation still waits');
   await h.clock.advance(14000);
   h.host.dataset.weatherGeoCheckedAt = String(h.clock.now());
   metadata.resolve();
   await settle();
-  assert.deepEqual(requestTimes, [armedAt, armedAt + 300000], 'the same coordinate preflight must not repeat the completed weather request');
+  assert.deepEqual(requestTimes, [armedAt, armedAt + 120000], 'the same coordinate preflight must not repeat the completed weather request');
   controller.dispose();
   h.context.unmountHeaderWeatherWidget();
   assert.equal(h.clock.timers.size, 0);

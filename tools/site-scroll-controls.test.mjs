@@ -218,6 +218,10 @@ test('page scrolling preserves content offsets until an actual layout resize or 
   windowListeners.get('resize')();
   windowListeners.get('load')();
   headerResize();
+  headerResize();
+  assert.equal(offsetSyncs, 2, 'header ResizeObserver does not write layout during delivery');
+  assert.equal(frames.length, 1, 'header size notifications share a single pending frame');
+  frames.shift()();
   assert.equal(offsetSyncs, 3, 'viewport size, load and native header ResizeObserver retain layout synchronization');
   assert.equal(scrollbarUpdates, 5);
 });

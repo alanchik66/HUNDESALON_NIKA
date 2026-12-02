@@ -117,9 +117,9 @@ sp-popups {
   height: calc(100% + var(--hn-ai-rim-gap) * 2);
   overflow: visible;
   fill: none;
-  filter: drop-shadow(0 0 0.7px rgba(213, 255, 235, 0.92))
-    drop-shadow(0 0 2.4px rgba(0, 201, 130, 0.85))
-    drop-shadow(0 0 4px rgba(0, 138, 95, 0.45));
+  filter: drop-shadow(0 0 0.45px rgba(213, 255, 235, 0.73))
+    drop-shadow(0 0 1.15px rgba(0, 201, 130, 0.48))
+    drop-shadow(0 0 2px rgba(0, 138, 95, 0.2));
   pointer-events: none;
 }
 
@@ -138,7 +138,7 @@ sp-popups {
 
 .hn-ai-launcher-rim-trail {
   opacity: 0;
-  filter: blur(1.3px);
+  filter: blur(0.86px);
   animation:
     hn-ai-launcher-rim-flow 6.4s ease-in-out infinite,
     hn-ai-launcher-rim-afterglow 6.4s linear infinite;
@@ -146,8 +146,8 @@ sp-popups {
 
 .hn-ai-launcher-rim-star {
   opacity: 0;
-  filter: drop-shadow(0 0 1.4px rgba(97, 255, 190, 0.85))
-    drop-shadow(0 0 4px rgba(0, 230, 147, 0.55));
+  filter: drop-shadow(0 0 0.72px rgba(97, 255, 190, 0.69))
+    drop-shadow(0 0 1.9px rgba(0, 230, 147, 0.34));
   transform-box: view-box;
   transform-origin: 50px 0.5px;
   animation: hn-ai-launcher-rim-flash 6.4s ease-in-out infinite;

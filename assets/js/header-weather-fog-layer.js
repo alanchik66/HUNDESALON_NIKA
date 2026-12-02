@@ -37,9 +37,25 @@ const styles = `
   mask-image:linear-gradient(90deg,transparent,#000 9%,#000 91%,transparent),linear-gradient(180deg,transparent,#000 12%,#000 88%,transparent)!important;
   -webkit-mask-composite:source-in; mask-composite:intersect; -webkit-mask-repeat:no-repeat; mask-repeat:no-repeat; }
 [data-weather-layer="fog"] > * { position:absolute!important; pointer-events:none!important; transition:opacity 1.2s linear,background-color 1.2s linear,color 1.2s linear,transform 1s linear!important; }
-[data-weather-fog-base] { inset:0!important; }
+[data-weather-fog-base] {
+  inset:0!important;
+  background:
+    radial-gradient(ellipse 75% 42% at 73% 80%,rgb(var(--weather-fog-color) / 58%),transparent 100%),
+    linear-gradient(180deg,transparent 1%,rgb(var(--weather-fog-color) / 28%) 25%,rgb(var(--weather-fog-color) / 66%) 63%,rgb(var(--weather-fog-color) / 93%) 100%);
+}
+[data-weather-fog-base]::after {
+  content:""; position:absolute; inset:24% -12% 0; pointer-events:none;
+  background:
+    radial-gradient(ellipse 46% 28% at 21% 69%,rgb(var(--weather-fog-color) / 74%),transparent 100%),
+    radial-gradient(ellipse 48% 23% at 77% 47%,rgb(var(--weather-fog-color) / 58%),transparent 100%);
+  animation:weatherFogGroundDrift 24s ease-in-out infinite alternate;
+}
 [data-weather-fog-halo] { left:0;top:0; background:radial-gradient(ellipse,currentColor 0%,transparent 72%); transform-origin:center; }
-@media(prefers-reduced-motion:reduce) { [data-weather-layer="fog"], [data-weather-layer="fog"] > * { transition:none!important; } }
+@keyframes weatherFogGroundDrift { from { transform:translateX(-4%); opacity:.49; } to { transform:translateX(6%); opacity:.72; } }
+@media(prefers-reduced-motion:reduce) {
+  [data-weather-layer="fog"], [data-weather-layer="fog"] > * { transition:none!important; }
+  [data-weather-fog-base]::after { animation:none; opacity:.58; }
+}
 `;
 
 function layerIn(region) {
@@ -53,7 +69,7 @@ function removeOwned(region, overlay) {
 }
 
 /** Called by the existing sky clock for its Sun, in both header panel variants. */
-export function applySkyFog(overlay, part, atmosphere) {
+export function applySkyFog(overlay, part, atmosphere, screenPosition) {
   if (!overlay || overlay.dataset?.orbRole === 'moon') return null;
   const previous = owners.get(overlay);
   const region = overlay.isConnected === false ? null : overlay.closest?.('.weather-header-preview,.weather-header-dropdown__hero');
@@ -102,14 +118,19 @@ export function applySkyFog(overlay, part, atmosphere) {
   const width = Math.max(1, region.clientWidth || bounds.width), fullHeight = Math.max(1, region.clientHeight || bounds.height);
   const height = fullHeight + rise;
   const scale = bounds.width > 0 ? bounds.width / width : 1;
-  const lane = measureSkyLane(region, Math.max(0, orb.width * .247), scale);
-  const x = (lane.left - bounds.left + (lane.right - lane.left) * clamp(number(part?.sky?.x) ?? .5, 0, 1)) / scale;
+  const lane = screenPosition ? null : measureSkyLane(region, Math.max(0, orb.width * .247), scale);
+  const position = screenPosition || {
+    x: lane.left + (lane.right - lane.left) * clamp(number(part?.sky?.x) ?? .5, 0, 1),
+    y: lane.top + (lane.bottom - lane.top) * clamp(number(part?.sky?.y) ?? 1, 0, 1),
+  };
+  const x = (position.x - bounds.left) / scale;
   // Keep the veil's taller coverage, but light it from the same framed Sun.
-  const y = rise + (lane.top - bounds.top + (lane.bottom - lane.top) * clamp(number(part?.sky?.y) ?? 1, 0, 1)) / scale;
+  const y = rise + (position.y - bounds.top) / scale;
   layer.style.setProperty('top', `${-rise}px`, 'important');
   layer.style.setProperty('height', `${height}px`, 'important');
   const [base, halo] = layer.children;
-  base.style.backgroundColor = `rgb(${model.color.join(',')})`; base.style.opacity = String(model.baseOpacity);
+  base.style.setProperty('--weather-fog-color', model.color.join(' '));
+  base.style.opacity = String(model.baseOpacity);
   const haloWidth = Math.max(120, width * .9), haloHeight = Math.max(100, height * 1.8);
   halo.style.width = `${haloWidth}px`; halo.style.height = `${haloHeight}px`;
   halo.style.color = `rgb(${model.haloColor.join(',')})`; halo.style.opacity = String(model.solarHalo);

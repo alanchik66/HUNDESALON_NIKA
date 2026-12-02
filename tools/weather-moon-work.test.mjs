@@ -172,7 +172,9 @@ test('the actual worker transfers exactly the same lunar pixels/stats and reject
     globalThis.postMessage = (value, transfer = []) => { outputs.push(globalThis.structuredClone(value, { transfer })); transfers.push(transfer.length); };
     await import(`../assets/js/header-weather-moon-worker.js?v=worker-test-${fixtureId++}`);
     await receive({ data: { type: 'render', id: 1 } }); assert.equal(outputs.pop().type, 'error');
-    const maps = mapsFor(), state = lighting(), options = { size: 33, earthshine: true, terrain: true };
+    const maps = mapsFor(), state = lighting(), options = {
+      size: 33, earthshine: true, terrain: true, screenRoll: Math.PI / 3, displayGrade: true,
+    };
     await receive({ data: { type: 'init', maps } }); assert.equal(outputs.pop().type, 'ready');
     const reference = renderLunarPixels(state, maps, options);
     await receive({ data: { type: 'render', id: 2, lighting: state, options } });
