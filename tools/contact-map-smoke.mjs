@@ -371,7 +371,13 @@ try {
     assert.equal(await unresponsivePage.locator('.contact-map-3d-link').count(), 1);
     console.log(`[contact-map] ${engine} unresponsive preview SDK keeps a working map and 3D link`);
   } finally {
-    await preview.close();
+    try {
+      // close() disposes context.request response bodies before closing pages.
+      // Finish background asset routes while those bodies and pages still exist.
+      await bounded(preview.unrouteAll({ behavior: 'wait' }), 10000, 'preview.unrouteAll');
+    } finally {
+      await bounded(preview.close(), 10000, 'preview.close');
+    }
   }
   for (const locale of locales) {
     for (const [layout, viewport] of layouts) {
