@@ -110,21 +110,38 @@ try {
       ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
     });
     if (route === 'kontakty.html') {
-      // Keep the document flow independent of weather. WebKit can report a
-      // weather fetch canceled by navigation as an access-control error.
+      // This navigation fixture exercises the shipped weather modules with offline
+      // GET responses. It does not test native weather transport or provider CORS.
+      // WebKit can report a departing document's XHR as an access-control pageerror.
       await context.addInitScript(() => {
-        const fetch = window.fetch.bind(window);
+        const fixtureBody = JSON.stringify({ error: 'No weather location in the navigation QA fixture' });
+        const isWeatherRead = (method, input) => {
+          if (String(method).toUpperCase() !== 'GET') return false;
+          try {
+            const url = new URL(input, location.href);
+            const localWeather = url.origin === location.origin &&
+              ['/api/weather', '/reverse-geocode'].includes(url.pathname);
+            const astronomy = url.origin === 'https://api.sunrise-sunset.org' && url.pathname === '/json';
+            return localWeather || astronomy;
+          } catch {
+            return false;
+          }
+        };
+        const nativeFetch = window.fetch;
         window.fetch = (input, options) => {
-          const address = input instanceof Request ? input.url : String(input);
+          const request = input instanceof window.Request ? input : null;
+          const method = options?.method ?? request?.method ?? 'GET';
+          const address = request?.url ?? input;
+          if (String(method).toUpperCase() !== 'GET') return nativeFetch.call(window, input, options);
+          if (isWeatherRead(method, address)) {
+            return Promise.resolve(new window.Response(fixtureBody, {
+              status: 404,
+              headers: { 'content-type': 'application/json' },
+            }));
+          }
           const url = new URL(address, location.href);
           if (url.origin === 'https://geocoding-api.open-meteo.com' && url.pathname === '/v1/search') {
             return Promise.resolve(Response.json({ results: [] }));
-          }
-          if (url.origin === location.origin && url.pathname === '/api/weather') {
-            return Promise.resolve(Response.json({ error: 'Offline navigation fixture' }, { status: 503 }));
-          }
-          if (url.origin === 'https://api.sunrise-sunset.org' && url.pathname === '/json') {
-            return Promise.resolve(Response.json({ error: 'Offline navigation fixture' }, { status: 503 }));
           }
           if (url.origin === location.origin && url.pathname === '/site.webmanifest' && url.searchParams.has('_ts')) {
             return Promise.resolve(new Response(null, { headers: { Date: new Date().toUTCString() } }));
@@ -135,13 +152,42 @@ try {
           if (url.origin === 'https://timeapi.io' && url.pathname === '/api/Time/current/zone') {
             return Promise.resolve(Response.json({ dateTime: new Date().toISOString() }));
           }
-          return fetch(input, options);
+          return nativeFetch.call(window, input, options);
+        };
+
+        // Axios prefers XHR, so a fetch-only fixture leaves real requests alive
+        // during document replacement. Match only these asynchronous GET reads.
+        const fixtureXhrs = new WeakSet();
+        const xhr = window.XMLHttpRequest.prototype;
+        const nativeOpen = xhr.open;
+        const nativeSend = xhr.send;
+        xhr.open = function (method, url, ...options) {
+          const result = nativeOpen.call(this, method, url, ...options);
+          if (isWeatherRead(method, url) && options[0] !== false) fixtureXhrs.add(this);
+          else fixtureXhrs.delete(this);
+          return result;
+        };
+        xhr.send = function (body) {
+          if (!fixtureXhrs.delete(this)) return nativeSend.call(this, body);
+          window.queueMicrotask(() => {
+            const reply = { readyState: 4, status: 404, statusText: 'Not Found', responseText: fixtureBody };
+            for (const [field, value] of Object.entries(reply)) {
+              Object.defineProperty(this, field, { configurable: true, value });
+            }
+            try {
+              this.dispatchEvent(new Event('loadend'));
+            } finally {
+              for (const field of Object.keys(reply)) delete this[field];
+            }
+          });
         };
       });
     }
     const page = await context.newPage();
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => errors.push({
+      time: new Date().toISOString(), documentUrl: page.url(), name: error.name, message: error.message,
+    }));
     let interceptNavigation = false;
     let disabledSections = '';
     const navigations = [];
@@ -169,14 +215,14 @@ try {
           headers: { 'access-control-allow-origin': server.baseUrl }, json: { results: [] },
         });
       } else if (request.method() === 'GET' && !request.isNavigationRequest() &&
-        url.origin === server.baseUrl && url.pathname === '/api/weather') {
-        await requestRoute.fulfill({ status: 503, json: { error: 'Offline navigation fixture' } });
+        url.origin === server.baseUrl && ['/api/weather', '/reverse-geocode'].includes(url.pathname)) {
+        await requestRoute.fulfill({ status: 404, json: { error: 'No weather location in the navigation QA fixture' } });
       } else if (request.method() === 'GET' && !request.isNavigationRequest() &&
         url.origin === 'https://api.sunrise-sunset.org' && url.pathname === '/json') {
         await requestRoute.fulfill({
-          status: 503,
+          status: 404,
           headers: { 'access-control-allow-origin': server.baseUrl },
-          json: { error: 'Offline navigation fixture' },
+          json: { error: 'No weather location in the navigation QA fixture' },
         });
       } else if (url.origin !== server.baseUrl) {
         await requestRoute.abort();
