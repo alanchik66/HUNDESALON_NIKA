@@ -10035,12 +10035,6 @@ body.light #booking-modal .booking-window-actions .booking-window-action {
   filter: drop-shadow(0 0 4px rgb(212 182 103 / 32%));
 }
 
-@media (prefers-reduced-motion: reduce) {
-  #booking-modal [data-booking-minimize] .site-icon-arrow {
-    animation: none;
-  }
-}
-
 html.booking-opening-notice-open,
 html.booking-opening-notice-open :is(body, .site-scroll-root) {
   overflow: hidden;
