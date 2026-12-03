@@ -9,6 +9,23 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { startStaticTestServer } from './lib/static-test-server.mjs';
 
+test('artifact HTML preserves its release URL and exact bytes while source preview remains separate', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'nika-artifact-html-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'assets/js'), { recursive: true });
+  await writeFile(path.join(root, 'assets/js/site-shell.js'), '// emitted shell');
+  const original = Buffer.from('<!doctype html>\r\n<script src="assets/js/site-shell.js?v=release-123"></script>Пример\r\n');
+  await writeFile(path.join(root, 'index.html'), original);
+  const server = await startStaticTestServer(root, { preserveHtml: true });
+  t.after(() => server.close());
+  const response = await fetch(server.baseUrl);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), original);
+  assert.equal(Number(response.headers.get('content-length')), original.length);
+  assert.equal((await fetch(server.baseUrl, { method: 'HEAD' })).headers.get('content-length'), String(original.length));
+  await writeFile(path.join(root, 'assets/js/site-shell.js'), '// source filesystem timestamp changes do not rewrite artifact HTML');
+  assert.deepEqual(Buffer.from(await (await fetch(server.baseUrl)).arrayBuffer()), original);
+});
+
 test('preview HTML bypasses previously cached shell URLs and tracks local edits', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'nika-preview-shell-'));
   t.after(() => rm(root, { recursive: true, force: true }));

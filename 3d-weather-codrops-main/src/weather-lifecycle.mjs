@@ -493,6 +493,9 @@ export function forecastSlotForPeriod(slot, requestedPeriod) {
   const period = requestedPeriod === 'night' ? 'night' : 'day';
   const day = slot.day;
   const sample = day.periods?.[period];
+  // A whole-day aggregate cannot fill an unavailable daytime/nighttime period.
+  // Legacy daily-only forecasts retain their daily details in the default view.
+  const details = sample || (!day.periods && period === 'day' ? day : null);
   const temperature = period === 'night' ? 'mintemp' : 'maxtemp';
   return {
     ...slot,
@@ -503,6 +506,17 @@ export function forecastSlotForPeriod(slot, requestedPeriod) {
       ...sample,
       temp_c: sample?.temp_c ?? day[temperature + '_c'],
       temp_f: sample?.temp_f ?? day[temperature + '_f'],
+      maxwind_kph: details?.maxwind_kph ?? null,
+      maxwind_mph: details?.maxwind_mph ?? null,
+      feelslike_c: details?.feelslike_c ?? null,
+      feelslike_f: details?.feelslike_f ?? null,
+      avghumidity: details?.avghumidity ?? null,
+      pressure_mb: details?.pressure_mb ?? null,
+      pressure_in: details?.pressure_in ?? null,
+      avgvis_km: details?.avgvis_km ?? null,
+      avgvis_miles: details?.avgvis_miles ?? null,
+      gust_kph: details?.gust_kph ?? null,
+      gust_mph: details?.gust_mph ?? null,
       ...(sample ? {
         cloud: resolveForecastCloudCover({ day: sample }),
         cloud_cover: null,

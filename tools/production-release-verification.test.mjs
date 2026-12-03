@@ -846,7 +846,7 @@ test('unsafe artifact paths are rejected before any HTTP request', async t => {
   assert.equal(f.requests.length, 0);
 });
 
-test('production deploy requires exact-revision macOS WebKit while Linux retains the complete release gate', () => {
+test('production deploy and branch validation require the same exact artifact in macOS WebKit', () => {
   const workflow = name => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const job = (source, name) => {
     const start = source.indexOf(`\n  ${name}:\n`);
@@ -855,77 +855,94 @@ test('production deploy requires exact-revision macOS WebKit while Linux retains
   };
   const ci = workflow('ci.yml');
   const release = workflow('cloudflare-pages.yml');
-  const webkit = job(release, 'webkit');
+  const webkitWorkflow = workflow('browser-artifact-webkit.yml');
+  const webkit = job(webkitWorkflow, 'webkit');
+  const prepare = job(release, 'prepare');
   const deploy = job(release, 'deploy');
+  const webkitCaller = job(release, 'webkit');
   assert.match(webkit, /^    runs-on: macos-latest$/mu);
-  assert.equal(webkit.split('    permissions:\n')[1]?.split(/\n(?=    \S)/u)[0].trim(), 'contents: read');
-  assert.doesNotMatch(webkit, /^    if:|continue-on-error|\$\{\{\s*secrets\.|BOOKING_SELECT_PHASES|--test-name-pattern/mu);
+  assert.equal(webkit.split('    permissions:\n')[1]?.split(/\n(?=    \S)/u)[0].trim(), 'actions: read\n      contents: read');
+  assert.doesNotMatch(webkitWorkflow, /continue-on-error|secrets:|\$\{\{\s*secrets\.|BOOKING_SELECT_PHASES|--test-name-pattern|wrangler|build:production|qa:max/u);
+  assert.doesNotMatch(webkit, /^    if:/mu);
   assert.match(webkit, /^      BOOKING_SELECT_ENGINES: webkit$/mu);
+  assert.match(webkit, /^      BROWSER_TEST_ROOT: dist$/mu);
   assert.match(webkit, /run: npm ci\n/u);
   assert.match(webkit, /run: npx --no-install playwright install webkit\n/u);
-  assert.match(webkit, /run: node --test tools\/booking-select-refresh\.test\.mjs\n/u);
-  const webkitSteps = webkit.split(/\n(?=      - )/u);
-  const contacts = webkitSteps.find(step => step.includes('run: node tools/burger-menu-smoke.mjs'));
-  assert.ok(contacts, 'native WebKit contacts regression remains required on every release path');
-  assert.match(contacts, /BURGER_MENU_ENGINE: webkit/u);
-  assert.match(contacts, /BURGER_MENU_CASE: ru-390-contacts-no-preference/u);
-  assert.match(contacts, /BURGER_MENU_OUTPUT: output\/webkit-release-burger/u);
-  assert.doesNotMatch(contacts, /\bif:|continue-on-error|always\(\)|BURGER_MENU_ROOT:/u);
-  assert.ok(
-    webkit.indexOf(contacts) > webkit.indexOf('run: node --test tools/booking-select-refresh.test.mjs'),
-    'contacts regression follows the existing booking gate'
-  );
-  const mapLifecycle = webkitSteps.find(step => step.includes('run: node tools/contact-map-smoke.mjs'));
-  assert.ok(mapLifecycle, 'WebKit map renderer lifecycle remains required on every release path');
-  assert.match(mapLifecycle, /CONTACT_MAP_ENGINE: webkit/u);
-  assert.doesNotMatch(mapLifecycle, /\bif:|continue-on-error|always\(\)/u);
-  assert.ok(webkit.indexOf(mapLifecycle) > webkit.indexOf(contacts), 'map lifecycle follows native contacts');
-  const fixtureUpload = webkitSteps.find(step => step.includes('uses: actions/upload-artifact@'));
-  assert.ok(fixtureUpload, 'public WebKit evidence upload remains present');
-  assert.ok(webkit.indexOf(mapLifecycle) < webkit.indexOf(fixtureUpload), 'map lifecycle precedes evidence upload');
-  assert.match(fixtureUpload, /if: always\(\)/u);
-  assert.match(fixtureUpload, /output\/webkit-release-check\//u);
-  assert.match(fixtureUpload, /output\/webkit-release-burger\//u);
-  const checkout = webkit.indexOf('uses: actions/checkout@');
-  assert.ok(checkout > 0);
-  for (const guard of [
-    'test "$GITHUB_REF" = \'refs/heads/main\'',
-    '[[ "$RELEASE_COMMIT" =~ ^[a-f0-9]{40}$ ]]',
-    'test "$RELEASE_COMMIT" = "$GITHUB_SHA"',
-    '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]',
-  ]) {
-    const position = webkit.indexOf(guard);
-    assert.ok(position >= 0 && position < checkout, `${guard} must run before checkout`);
+  const steps = webkit.split(/\n(?=      - )/u);
+  const download = steps.find(step => step.includes('uses: actions/download-artifact@'));
+  const verification = steps.find(step => step.includes('--verify-artifact'));
+  const browserGate = steps.find(step => step.includes('run: node tools/browser-artifact-gate.mjs --webkit'));
+  assert.ok(download && verification && browserGate, 'download, receipt verification and browser suite are all mandatory');
+  assert.match(download, /artifact-ids: \$\{\{ inputs\.artifact_id \}\}/u);
+  assert.match(download, /path: dist\//u);
+  assert.match(download, /digest-mismatch: error/u);
+  assert.match(verification, /--commit "\$RELEASE_COMMIT" --stamp "\$EXPECTED_STAMP" --manifest dist\/config\/release-manifest\.json/u);
+  for (const step of [download, verification, browserGate]) assert.doesNotMatch(step, /\bif:|continue-on-error|always\(\)/u);
+  assert.ok(webkit.indexOf(download) < webkit.indexOf(verification));
+  assert.ok(webkit.indexOf(verification) < webkit.indexOf(browserGate));
+  const evidence = steps.find(step => step.includes('uses: actions/upload-artifact@'));
+  assert.ok(webkit.indexOf(evidence) > webkit.indexOf(browserGate));
+  assert.match(evidence, /if: always\(\)/u);
+  for (const directory of ['webkit-release-check', 'webkit-release-burger', 'browser-artifact-webkit']) {
+    assert.ok(evidence.includes(`output/${directory}/`));
   }
-  assert.match(webkit, /ref: \$\{\{ inputs\.release_commit \|\| github\.sha \}\}/u);
+  for (const guarded of [webkit, prepare, deploy]) {
+    const checkout = guarded.indexOf('uses: actions/checkout@');
+    assert.ok(checkout > 0);
+    for (const guard of [
+      '[[ "$RELEASE_COMMIT" =~ ^[a-f0-9]{40}$ ]]',
+      'test "$RELEASE_COMMIT" = "$GITHUB_SHA"',
+      '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]',
+    ]) {
+      const position = guarded.indexOf(guard);
+      assert.ok(position >= 0 && position < checkout, `${guard} must run before checkout`);
+    }
+  }
+  assert.match(webkit, /ref: \$\{\{ inputs\.release_commit \}\}/u);
   assert.match(webkit, /persist-credentials: false/u);
-  assert.match(deploy, /^    needs: webkit$/mu);
-  assert.doesNotMatch(deploy, /^    if:|continue-on-error/mu);
+  for (const production of [prepare, deploy]) {
+    assert.ok(production.indexOf('test "$GITHUB_REF" = \'refs/heads/main\'') < production.indexOf('uses: actions/checkout@'));
+    assert.match(production, /test "\$GITHUB_REF" = 'refs\/heads\/main'/u);
+  }
+  assert.match(webkitCaller, /^    needs: prepare$/mu);
+  assert.match(webkitCaller, /uses: \.\/\.github\/workflows\/browser-artifact-webkit\.yml/u);
+  assert.match(webkitCaller, /artifact_id: \$\{\{ needs\.prepare\.outputs\.artifact_id \}\}/u);
+  assert.match(deploy, /^    needs: \[prepare, webkit\]$/mu);
+  assert.doesNotMatch(deploy, /^    if:|continue-on-error|qa:max|build:production|--prepare/mu);
+  assert.match(deploy, /artifact-ids: \$\{\{ needs\.prepare\.outputs\.artifact_id \}\}/u);
+  assert.match(deploy, /EXPECTED_STAMP: \$\{\{ needs\.prepare\.outputs\.asset_stamp \}\}/u);
+  assert.match(deploy, /digest-mismatch: error/u);
   const caller = job(ci, 'deploy');
   assert.match(caller, /needs: \[validate-build, security\]/u);
+  assert.match(caller, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/u);
   assert.match(caller, /uses: \.\/\.github\/workflows\/cloudflare-pages\.yml/u);
-  for (const linux of [job(ci, 'validate-build'), deploy]) {
+  for (const linux of [job(ci, 'validate-build'), prepare]) {
     assert.match(linux, /^    runs-on: ubuntu-latest$/mu);
     const qa = linux.split(/\n(?=      - )/u).find(step => step.includes('run: npm run qa:max'));
     assert.ok(qa, 'the complete Linux qa:max step remains required');
+    assert.match(qa, /id: release-quality/u);
     assert.match(qa, /BOOKING_SELECT_ENGINES: chromium/u);
     assert.doesNotMatch(qa, /continue-on-error|always\(\)/u);
     assert.doesNotMatch(linux, /^      BOOKING_SELECT_ENGINES:/mu, 'engine selection is scoped to the QA step');
+    assert.match(linux, /steps\.release-quality\.outputs\.asset_stamp/u);
+    assert.match(linux, /uses: actions\/upload-artifact@/u);
   }
+  assert.match(prepare, /ARTIFACT_ID: \$\{\{ inputs\.artifact_id \|\| steps\.production-artifact\.outputs\.artifact-id \}\}/u);
+  const branch = job(ci, 'validate-webkit');
+  assert.match(branch, /needs: validate-build/u);
+  assert.match(branch, /if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/heads\/release-validation\/'\)/u);
+  assert.match(branch, /uses: \.\/\.github\/workflows\/browser-artifact-webkit\.yml/u);
+  assert.match(branch, /artifact_id: \$\{\{ needs\.validate-build\.outputs\.artifact_id \}\}/u);
+  assert.doesNotMatch(branch, /secrets:|deployments:|cloudflare-pages/u);
+  for (const source of [ci, workflow('security.yml')]) assert.match(source, /branches: \[main, 'release-validation\/\*\*'\]/u);
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.match(manifest.scripts['qa:max'], /npm run test:browser/u);
-  assert.match(manifest.scripts['test:browser'], /npm run test:booking-selects/u);
+  assert.match(manifest.scripts['qa:max'], /npm run test:browser:artifact$/u);
+  assert.equal(manifest.scripts['test:browser:artifact'], 'node tools/browser-artifact-gate.mjs --prepare');
   assert.equal(manifest.scripts['test:contact-map'], 'node tools/contact-map-smoke.mjs');
   const browserChecks = manifest.scripts['test:browser'].split(' && ');
   for (const check of [
-    'test:visual',
-    'test:a11y',
-    'test:burger-menu',
-    'test:burger-menu:scroll',
-    'test:social-media',
-    'test:weather-forecast-render',
-    'test:booking-selects',
-    'test:contact-map',
+    'test:visual', 'test:a11y', 'test:burger-menu', 'test:burger-menu:scroll',
+    'test:social-media', 'test:weather-forecast-render', 'test:booking-selects', 'test:contact-map',
   ]) {
     assert.ok(browserChecks.includes(`npm run ${check}`), `${check} remains in the complete browser gate`);
   }

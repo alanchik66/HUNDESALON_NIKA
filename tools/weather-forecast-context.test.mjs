@@ -32,6 +32,22 @@ function text(node) {
   return typeof node === 'object' ? text(node.props?.children) : String(node);
 }
 
+function jsxCallForClass(source, className) {
+  const pending = [parse(source, { ecmaVersion: 'latest', sourceType: 'module', range: true })];
+  while (pending.length) {
+    const node = pending.pop();
+    const props = node.type === 'CallExpression' ? node.arguments[1] : null;
+    if (props?.type === 'ObjectExpression' && props.properties.some(property =>
+      property.key?.name === 'className' && property.value.type === 'TemplateLiteral' &&
+      property.value.quasis[0]?.value.cooked === className)) return source.slice(node.start, node.end);
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) pending.push(...value.filter(child => child && typeof child.type === 'string'));
+      else if (value && typeof value.type === 'string') pending.push(value);
+    }
+  }
+  assert.fail(`Cannot find ${className} JSX`);
+}
+
 async function harness(filename) {
   const source = await readFile(new URL(`../3d-weather-codrops-main/src/${filename}`, import.meta.url), 'utf8');
   const copy = new Function(`return (${binding(source, 'localeCopy', 'conditionCodeLabels')});`)();
@@ -173,6 +189,28 @@ for (const filename of filenames) {
 }
 
 for (const filename of filenames) {
+  test(`${filename}: visible forecast hero and compact chips display localized missing data without zero-valued placeholders`, async () => {
+    const h = await harness(filename);
+    const start = h.source.indexOf('  weatherStatistics = ');
+    const end = h.source.indexOf(';\nfunction WeatherApp(', start);
+    const statistics = new Function(`return (${h.source.slice(start + '  weatherStatistics = '.length, end)});`)();
+    const hero = jsxCallForClass(h.source, 'weather-header-dropdown__hero-chips');
+    const compact = jsxCallForClass(h.source, 'weather-header-card__chips');
+    const render = new Function('jsxRuntime', 'U', 'd', '$', 'oe', 'currentStatistics', `return { hero: (${hero}), compact: (${compact}) };`);
+    const jsx = (type, props) => ({ type, props });
+    const data = weather();
+    const selected = { date: '2026-11-07', day: { temp_c: 13, maxwind_kph: 18, condition: { code: 1000 } } };
+    for (const locale of locales) {
+      const copy = h.copy[locale], projected = h.project(data, selected);
+      const view = render({ jsx, jsxs: jsx }, copy, data, projected, statistics(projected, copy), statistics(data, copy));
+      assert.deepEqual(view.hero.props.children.map(text), [`${copy.feels}: ${copy.dataUnavailable}`, `${copy.wind}: 18 km/h`, `${copy.humidity}: ${copy.dataUnavailable}`]);
+      assert.deepEqual(view.compact.props.children.map(text), [`${copy.feels}${copy.dataUnavailable}`, `${copy.wind}${copy.dataUnavailable}`]);
+      const measured = h.project(data, { ...selected, day: { ...selected.day, feelslike_c: 0, maxwind_kph: 0, avghumidity: 0 } });
+      const measuredView = render({ jsx, jsxs: jsx }, copy, data, measured, statistics(measured, copy), statistics(data, copy));
+      assert.deepEqual(measuredView.hero.props.children.map(text), [`${copy.feels}: 0°C`, `${copy.wind}: 0 km/h`, `${copy.humidity}: 0%`]);
+    }
+  });
+
   test(`${filename}: forecast appearance uses selected local noon while retaining the real observation metadata`, async () => {
     const h = await harness(filename);
     const data = weather();

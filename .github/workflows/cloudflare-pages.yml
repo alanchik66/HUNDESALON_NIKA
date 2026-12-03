@@ -1,6 +1,6 @@
 name: Deploy Cloudflare Pages
 
-# Called only after the CI quality gates pass. Manual runs repeat those gates.
+# Called after CI passes. A manual run builds and tests once, then preserves that artifact.
 on:
   workflow_call:
     inputs:
@@ -26,16 +26,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  webkit:
-    name: Require WebKit booking checks on macOS
-    runs-on: macos-latest
-    timeout-minutes: 15
+  prepare:
+    name: Resolve the validated production artifact
+    runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      artifact_id: ${{ steps.select-artifact.outputs.artifact_id }}
+      asset_stamp: ${{ steps.select-artifact.outputs.asset_stamp }}
     env:
       RELEASE_COMMIT: ${{ inputs.release_commit || github.sha }}
-      BOOKING_SELECT_ENGINES: webkit
-      BOOKING_SELECT_OUTPUT: output/webkit-release-check
     steps:
       - name: Require the exact main revision
         env:
@@ -46,103 +46,102 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ]; then
             [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]] || { echo 'The validated artifact ID is required.' >&2; exit 1; }
           fi
-      - uses: actions/checkout@v7
+      - name: Checkout for manual validation
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_commit || github.sha }}
           lfs: true
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - name: Setup Node.js for manual validation
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/setup-node@v6
         with:
           node-version: '24'
           cache: npm
-      - run: npm ci
-      - run: npx --no-install playwright install webkit
-      - name: Check native interaction, fixed frame and fallback pixels
-        run: node --test tools/booking-select-refresh.test.mjs
-      - name: Require native WebKit contacts navigation in source
+      - name: Install dependencies for manual validation
+        if: github.event_name == 'workflow_dispatch'
+        run: npm ci
+      - name: Install Google gateway dependencies for manual validation
+        if: github.event_name == 'workflow_dispatch'
+        run: npm --prefix integrations/google-gateway ci
+      - name: Install Chromium for manual Linux browser checks
+        if: github.event_name == 'workflow_dispatch'
+        run: npx playwright install --with-deps chromium
+      - name: Run the complete manual release quality gate against dist
+        id: release-quality
+        if: github.event_name == 'workflow_dispatch'
         env:
-          BURGER_MENU_ENGINE: webkit
-          BURGER_MENU_CASE: ru-390-contacts-no-preference
-          BURGER_MENU_OUTPUT: output/webkit-release-burger
-        run: node tools/burger-menu-smoke.mjs
-      - name: Require WebKit map renderer lifecycle
-        env:
-          CONTACT_MAP_ENGINE: webkit
-        run: node tools/contact-map-smoke.mjs
-      - name: Preserve public WebKit fixture evidence
-        if: always()
+          BOOKING_SELECT_ENGINES: chromium
+        run: npm run qa:max
+      - name: Preserve the exact manually tested production bundle
+        id: production-artifact
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: webkit-booking-${{ github.sha }}-${{ github.run_attempt }}
-          path: |
-            output/webkit-release-check/
-            output/webkit-release-burger/
-          if-no-files-found: warn
+          name: production-dist-${{ github.sha }}-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          include-hidden-files: true
           retention-days: 7
+      - name: Select one immutable artifact for WebKit and deployment
+        id: select-artifact
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact_id || steps.production-artifact.outputs.artifact-id }}
+          ASSET_STAMP: ${{ inputs.asset_stamp || steps.release-quality.outputs.asset_stamp }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]] || { echo 'The tested artifact ID is required.' >&2; exit 1; }
+          [[ "$ASSET_STAMP" =~ ^[0-9]{8}-prod-[a-f0-9]{7,40}-[a-f0-9]{8}$ ]] || { echo 'The tested asset stamp is required.' >&2; exit 1; }
+          echo "artifact_id=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
+          echo "asset_stamp=$ASSET_STAMP" >> "$GITHUB_OUTPUT"
+
+  webkit:
+    name: Require the same production artifact on macOS
+    needs: prepare
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/browser-artifact-webkit.yml
+    with:
+      artifact_id: ${{ needs.prepare.outputs.artifact_id }}
+      asset_stamp: ${{ needs.prepare.outputs.asset_stamp }}
+      release_commit: ${{ inputs.release_commit || github.sha }}
 
   deploy:
     name: Build and deploy (Pages host; canonical watcher pending)
-    needs: webkit
+    needs: [prepare, webkit]
     runs-on: ubuntu-latest
     env:
       RELEASE_COMMIT: ${{ inputs.release_commit || github.sha }}
-
     steps:
       - name: Require the exact main revision
         env:
-          ARTIFACT_ID: ${{ inputs.artifact_id }}
+          ARTIFACT_ID: ${{ needs.prepare.outputs.artifact_id }}
         run: |
           test "$GITHUB_REF" = 'refs/heads/main' || { echo 'Production deployment requires main.' >&2; exit 1; }
           [[ "$RELEASE_COMMIT" =~ ^[a-f0-9]{40}$ ]] && test "$RELEASE_COMMIT" = "$GITHUB_SHA" || { echo 'Release commit differs from this workflow revision.' >&2; exit 1; }
-          if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ]; then
-            [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]] || { echo 'The validated artifact ID is required.' >&2; exit 1; }
-          fi
-
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]] || { echo 'The validated artifact ID is required.' >&2; exit 1; }
       - name: Checkout
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_commit || github.sha }}
           lfs: true
-
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '24'
           cache: npm
-
       - name: Install dependencies
         run: npm ci
-
-      - name: Install Google gateway dependencies for manual validation
-        if: github.event_name == 'workflow_dispatch'
-        run: npm --prefix integrations/google-gateway ci
-
-      - name: Install Chromium for manual Linux browser checks
-        if: github.event_name == 'workflow_dispatch'
-        run: npx playwright install --with-deps chromium
-
-      - name: Run the complete manual release quality gate
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          BOOKING_SELECT_ENGINES: chromium
-        run: npm run qa:max && node tools/client-registration-smoke.mjs
-
-      - name: Record the manually tested production artifact
-        id: release-manifest
-        if: github.event_name == 'workflow_dispatch'
-        run: node tools/verify-production-release.mjs --prepare --commit "$RELEASE_COMMIT"
-
-      - name: Download the exact CI-validated production bundle
-        if: github.event_name != 'workflow_dispatch'
+      - name: Download the exact artifact that passed Chromium and WebKit
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          artifact-ids: ${{ inputs.artifact_id }}
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
           path: dist/
           digest-mismatch: error
-
       - name: Verify the production artifact before upload
         env:
-          EXPECTED_STAMP: ${{ inputs.asset_stamp || steps.release-manifest.outputs.asset_stamp }}
+          EXPECTED_STAMP: ${{ needs.prepare.outputs.asset_stamp }}
         run: node tools/verify-production-release.mjs --verify-artifact --commit "$RELEASE_COMMIT" --stamp "$EXPECTED_STAMP" --manifest dist/config/release-manifest.json
 
       - name: Require reviewed current-revision security results

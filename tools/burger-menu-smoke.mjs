@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from 'playwright';
 
-import { startStaticTestServer } from './lib/static-test-server.mjs';
+import { resolveBrowserTestSite, startBrowserTestServer } from './lib/browser-test-site.mjs';
 
 const outputArgument = process.env.BURGER_MENU_OUTPUT;
 let output = path.resolve('test-results', 'burger-menu');
@@ -26,11 +26,8 @@ if (outputArgument !== undefined) {
   assert.ok(!leaf.endsWith('.'), 'BURGER_MENU_OUTPUT leaf must not end with a dot');
   output = path.join(parent, leaf);
 }
-const root = await realpath(path.resolve(workspace, process.env.BURGER_MENU_ROOT || '.'));
-const relativeRoot = path.relative(workspace, root);
-assert.ok(relativeRoot !== '..' && !relativeRoot.startsWith(`..${path.sep}`) && !path.isAbsolute(relativeRoot),
-  'BURGER_MENU_ROOT must resolve inside this workspace');
-assert.ok((await stat(root)).isDirectory(), 'BURGER_MENU_ROOT must be a directory');
+const site = await resolveBrowserTestSite({ sourceRoot: process.env.BURGER_MENU_ROOT });
+const { root } = site;
 const engine = process.env.BURGER_MENU_ENGINE ?? 'chromium';
 assert.ok(['chromium', 'webkit'].includes(engine), 'BURGER_MENU_ENGINE must be chromium or webkit');
 const viewports = [
@@ -67,14 +64,14 @@ const selectedScenarios = scenarios.filter(scenario =>
 );
 assert.ok(selectedScenarios.length > 0, 'Scenario filters must select at least one existing case');
 const selection = {
-  engine, root, output, filters, scope: selectedScenarios.length === scenarios.length ? 'full-matrix' : 'filtered',
+  engine, root, testSite: site.scope, physicalDevice: false, output, filters, scope: selectedScenarios.length === scenarios.length ? 'full-matrix' : 'filtered',
   availableScenarios: scenarios.length, selectedCases: selectedScenarios.map(scenarioName),
   selectedProfiles: selectedScenarios.map(scenario => ({ name: scenarioName(scenario), deviceScaleFactor: scenario.deviceScaleFactor ?? 1 })),
 };
 console.log(JSON.stringify({ selection }));
 
 await mkdir(output, { recursive: outputArgument === undefined });
-const server = await startStaticTestServer(root);
+const server = await startBrowserTestServer({ sourceRoot: process.env.BURGER_MENU_ROOT });
 const browser = await ({ chromium, webkit })[engine].launch({
   headless: true,
   ...(engine === 'chromium' ? { channel: process.env.PLAYWRIGHT_CHANNEL || undefined } : {}),
@@ -162,7 +159,7 @@ try {
         const response = await requestRoute.fetch();
         const body = (await response.text()).replace('<html ', `<html data-disabled-sections="${disabledSections}" `);
         await requestRoute.fulfill({ response, body });
-      } else if (route === 'kontakty.html' && url.origin === server.baseUrl && url.pathname === weatherServicePath) {
+      } else if (!server.artifact && route === 'kontakty.html' && url.origin === server.baseUrl && url.pathname === weatherServicePath) {
         // Keep the real widget mounted without starting Axios requests that can outlive the source document.
         await requestRoute.fulfill({ contentType: 'application/javascript', body: offlineWeatherService });
       } else if (request.method() === 'GET' && !request.isNavigationRequest() &&

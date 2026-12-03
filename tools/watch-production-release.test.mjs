@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { watchProductionRelease } from './lib/production-release-watch.mjs';
+import { createConnectorGithubTransport } from './lib/production-release-connector.mjs';
+import { productionZipFixture } from './lib/production-artifact-zip-fixture.mjs';
 import { prepareProductionRelease, PRODUCTION_ORIGIN, RELEASE_LOCALES, verifyProductionRelease } from './lib/production-release-verification.mjs';
 
 const COMMIT = 'a'.repeat(40);
@@ -110,7 +112,47 @@ function fixture(t, {
   };
   return { options: { root, commit: COMMIT, run, verifyPublished,
     resolveAssets: (projectRoot, runtimeRoot) => { assert.equal(projectRoot, root); assert.ok(runtimeRoot.startsWith(path.join(root, 'output', 'release-receipts'))); return []; },
-    log: value => logs.push(value) }, calls, requests, logs, manifest };
+    log: value => logs.push(value) }, calls, requests, logs, manifest, source, completed, artifacts, originalAttempt, originalBuild };
+}
+
+function useConnector(f, { corruptDownload = false, changeArchiveEntries, runAfterDownload, jobCount } = {}) {
+  const entries = readdirSync(f.source, { recursive: true }).filter(name => statSync(path.join(f.source, name)).isFile())
+    .map(name => ({ name: name.replaceAll(path.sep, '/'), content: readFileSync(path.join(f.source, name)) }));
+  const zip = productionZipFixture(changeArchiveEntries ? changeArchiveEntries(entries) : entries);
+  for (const artifact of f.artifacts) artifact.digest = zip.digest;
+  if (corruptDownload) zip.bytes[0] ^= 0xff;
+  const archivePath = path.join(f.options.root, 'downloaded-artifact.zip');
+  writeFileSync(archivePath, zip.bytes);
+  const run = { id: ID, head_sha: COMMIT, html_url: RUN_URL, run_attempt: f.completed.attempt,
+    path: '.github/workflows/ci.yml', head_branch: 'main', event: 'push', status: 'completed', conclusion: 'success',
+    run_started_at: f.completed.startedAt };
+  const jobs = f.completed.jobs.map(({ startedAt, completedAt, steps, ...job }) => ({ ...job,
+    run_id: ID, head_sha: COMMIT, started_at: startedAt, completed_at: completedAt,
+    steps: steps?.map(({ startedAt, completedAt, ...step }) => ({ ...step, started_at: startedAt, completed_at: completedAt })),
+  }));
+  const connectorRequests = [];
+  let downloaded = false;
+  f.options.github = createConnectorGithubTransport({ request: async request => {
+    connectorRequests.push(request);
+    assert.equal(request.repository, 'alanchik66/HUNDESALON_NIKA');
+    if (request.operation === 'download_artifact') {
+      assert.equal(request.runId, ID);
+      assert.equal(request.artifactId, 315);
+      assert.equal(request.expectedDigest, zip.digest);
+      downloaded = true;
+      return { archivePath };
+    }
+    assert.equal(request.method, 'GET');
+    if (request.path.includes('/workflows/ci.yml/runs?')) return { total_count: 1, workflow_runs: [run] };
+    if (request.path === API_RUN) return { ...run, ...(downloaded ? runAfterDownload : {}) };
+    if (request.path === `${API_RUN}/jobs?per_page=100&filter=latest`) return { total_count: jobCount ?? jobs.length, jobs };
+    if (request.path === `${API_RUN}/artifacts?per_page=100`) return { total_count: f.artifacts.length, artifacts: f.artifacts };
+    if (request.path === `${API_RUN}/attempts/1`) return f.originalAttempt;
+    if (request.path === `${API_RUN}/attempts/1/jobs?per_page=100`) return { total_count: 1, jobs: [f.originalBuild] };
+    assert.fail(`Unexpected connector path: ${request.path}`);
+  } });
+  f.options.run = () => assert.fail('Connector mode must not impersonate gh.');
+  return { connectorRequests, digest: zip.digest };
 }
 
 test('the exact successful run artifact is locally verified before canonical completion', async t => {
@@ -125,6 +167,8 @@ test('the exact successful run artifact is locally verified before canonical com
   assert.equal(result.artifactAttempt, 2);
   assert.equal(result.artifactId, 315);
   assert.equal(result.artifactDigest, DIGEST);
+  assert.equal(result.githubTransport, 'gh');
+  assert.equal(Object.hasOwn(result, 'downloadedArchiveDigest'), false);
   assert.equal(result.assets, 2);
   assert.deepEqual(JSON.parse(readFileSync(result.receipt, 'utf8')), f.manifest);
   assert.ok(f.logs.some(line => line.includes(result.receipt)));
@@ -223,4 +267,49 @@ test('the watcher rejects missing generated vendor coverage before canonical req
   f.options.resolveAssets = () => [`/3d-weather-codrops-main/dist-widget/vendor.mjs?v=${STAMP}`];
   await assert.rejects(watchProductionRelease(f.options), /missing required release asset/iu);
   assert.equal(f.requests.length, 0);
+});
+
+test('the explicit connector checks the original ZIP and preserves exact attempt and canonical-domain policy', async t => {
+  for (const reusedBuild of [false, true]) {
+    const f = fixture(t, { reusedBuild });
+    const bridge = useConnector(f);
+    const result = await watchProductionRelease(f.options);
+    assert.equal(result.githubTransport, 'connector');
+    assert.equal(result.downloadedArchiveDigest, bridge.digest);
+    assert.equal(result.artifactDigest, bridge.digest);
+    assert.equal(result.runAttempt, 2);
+    assert.equal(result.artifactAttempt, reusedBuild ? 1 : 2);
+    assert.equal(result.canonicalDomainVerified, true);
+    assert.equal(result.baseUrl, PRODUCTION_ORIGIN);
+    assert.deepEqual(JSON.parse(readFileSync(result.receipt, 'utf8')), f.manifest);
+    assert.equal(bridge.connectorRequests.filter(request => request.operation === 'download_artifact').length, 1);
+    assert.ok(f.requests.every(url => new URL(url).origin === PRODUCTION_ORIGIN));
+  }
+});
+
+test('connector corruption and a new workflow attempt stop before canonical requests', async t => {
+  for (const [options, expected] of [
+    [{ corruptDownload: true }, /ZIP digest mismatch/u],
+    [{ runAfterDownload: { run_attempt: 3 } }, /run\/attempt did not succeed/u],
+    [{ jobCount: 101 }, /complete jobs/u],
+    [{ changeArchiveEntries: entries => entries.map(entry => entry.name === 'assets/js/app.js'
+      ? { ...entry, content: 'changed after receipt' } : entry) }, /Artifact digest mismatch/u],
+  ]) {
+    const f = fixture(t);
+    useConnector(f, options);
+    await assert.rejects(watchProductionRelease(f.options), expected);
+    assert.equal(f.requests.length, 0);
+  }
+});
+
+test('connector metadata cannot authorize an old artifact or hide canonical failure', async t => {
+  const old = fixture(t, { changeArtifacts: artifact => [{ ...artifact, name: `production-dist-${COMMIT}-1` }] });
+  const bridge = useConnector(old);
+  await assert.rejects(watchProductionRelease(old.options), /exact artifact.*unavailable/iu);
+  assert.ok(!bridge.connectorRequests.some(request => request.operation === 'download_artifact'));
+  assert.equal(old.requests.length, 0);
+  const forbidden = fixture(t, { canonicalStatus: 403 });
+  useConnector(forbidden);
+  await assert.rejects(watchProductionRelease(forbidden.options), /HTTP 403/u);
+  assert.equal(forbidden.requests.length, 1);
 });

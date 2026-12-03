@@ -221,6 +221,125 @@ test('MET daily forecasts expose measured local daylight and nighttime periods i
   assert.equal(daylightOnly.periods.day.maxwind_kph, undefined);
 });
 
+test('MET forecast details use their own pressure, true gusts and matching apparent temperature without current visibility', async t => {
+  const samples = [
+    { time: '2026-11-03T12:00:00Z', temperature: 8, apparent: 6, pressure: 1000, gust: 5, humidity: 50 },
+    { time: '2026-11-03T13:00:00Z', temperature: 10, apparent: 7, pressure: 1004, gust: 6, humidity: 70 },
+    { time: '2026-11-03T20:00:00Z', temperature: 4, apparent: 2, pressure: 1010, gust: 9, humidity: 80 },
+    { time: '2026-11-03T21:00:00Z', temperature: 1, apparent: -3, pressure: 1014, gust: 2, humidity: 100 },
+    ...[4, 5, 6].map(day => ({ time: `2026-11-0${day}T12:00:00Z`, temperature: 9 })),
+  ];
+  const met = metFixture(samples);
+  for (const [index, entry] of met.properties.timeseries.entries()) {
+    const sample = samples[index];
+    Object.assign(entry.data.instant.details, {
+      apparent_air_temperature: sample.apparent, air_pressure_at_sea_level: sample.pressure,
+      wind_speed_of_gust: sample.gust, relative_humidity: sample.humidity, wind_speed: 3,
+    });
+  }
+  const harness = weatherHarness(t, { met, bright: brightSkyFixture({ pressure_msl: 1030, visibility: 48000, wind_gust_speed_10: 80 }) });
+  const payload = await (await harness.request()).json();
+  assert.equal(payload.current.pressure_mb, 1030);
+  assert.equal(payload.current.vis_km, 48);
+  const [first, missing] = payload.forecast.forecastday.map(entry => entry.day);
+  assert.equal(first.pressure_mb, 1007);
+  assert.equal(first.gust_kph, 32.4);
+  assert.equal(first.avgvis_km, null, 'MET supplies no visibility; the current DWD observation is not a forecast');
+  const { day, night } = first.periods;
+  assert.deepEqual([day.temp_c, day.feelslike_c, day.feelslike_f, day.pressure_mb, day.avghumidity], [10, 7, 44.6, 1002, 60]);
+  assert.deepEqual([night.temp_c, night.feelslike_c, night.feelslike_f, night.pressure_mb, night.avghumidity], [1, -3, 26.6, 1012, 90]);
+  assert.equal(day.gust_kph, 21.6);
+  assert.equal(night.gust_kph, 32.4);
+  assert.equal(day.maxwind_kph, 10.8, 'ordinary wind and gusts remain distinct');
+  for (const value of [day, night, missing, missing.periods.day]) {
+    assert.equal(value.avgvis_km, null);
+    assert.equal(value.avgvis_miles, null);
+  }
+  for (const key of ['pressure_mb', 'pressure_in', 'gust_kph', 'gust_mph', 'avghumidity', 'feelslike_c', 'feelslike_f']) {
+    assert.equal(missing.periods.day[key], null, key);
+  }
+});
+
+test('forecast apparent temperature is unavailable when the hour of the displayed extreme has no apparent reading', async t => {
+  const met = metFixture([
+    { time: '2026-11-03T12:00:00Z', temperature: 8 },
+    { time: '2026-11-03T13:00:00Z', temperature: 10 },
+    ...[4, 5, 6].map(day => ({ time: `2026-11-0${day}T12:00:00Z`, temperature: 9 })),
+  ]);
+  met.properties.timeseries[0].data.instant.details.apparent_air_temperature = 6;
+  const harness = weatherHarness(t, { met });
+  const payload = await (await harness.request()).json();
+  assert.equal(payload.forecast.forecastday[0].day.periods.day.temp_c, 10);
+  assert.equal(payload.forecast.forecastday[0].day.periods.day.feelslike_c, null);
+});
+
+test('Bright Sky forecast pressure, visibility and gusts retain their real units and separate day/night readings', async t => {
+  const brightForecast = brightSkyForecastFixture();
+  Object.assign(brightForecast.weather[0], { pressure_msl: 1000, visibility: 0, wind_gust_speed: 0 });
+  Object.assign(brightForecast.weather[1], { pressure_msl: 1020, visibility: 8000, wind_gust_speed: 36 });
+  const harness = weatherHarness(t, { met: null, brightForecast, bright: brightSkyFixture({ visibility: 50000, wind_gust_speed_10: 70 }) });
+  const payload = await (await harness.request()).json();
+  const first = payload.forecast.forecastday[0].day;
+  assert.deepEqual([first.pressure_mb, first.avgvis_km, first.gust_kph, first.maxwind_kph], [1010, 4, 36, 18]);
+  assert.equal(first.gust_mph, 22.4);
+  assert.deepEqual([first.periods.day.pressure_mb, first.periods.day.avgvis_km, first.periods.day.gust_kph], [1000, 0, 0]);
+  assert.deepEqual([first.periods.night.pressure_mb, first.periods.night.avgvis_km, first.periods.night.gust_kph], [1020, 8, 36]);
+  assert.equal(first.periods.day.feelslike_c, null, 'Bright Sky has no apparent-temperature field in this forecast contract');
+  assert.equal(first.periods.night.feelslike_f, null);
+});
+
+test('forecast optional readings reject missing or malformed values and preserve measured zeros', async t => {
+  for (const value of [null, '', false, [], {}, -1]) {
+    await t.test(JSON.stringify(value), async t => {
+      const forecast = brightSkyForecastFixture();
+      for (const hour of forecast.weather) Object.assign(hour, { pressure_msl: value, visibility: value, wind_gust_speed: value, relative_humidity: value });
+      const harness = weatherHarness(t, { met: null, brightForecast: forecast });
+      const payload = await (await harness.request()).json();
+      const { day } = payload.forecast.forecastday[0];
+      for (const metrics of [day, day.periods.day, day.periods.night]) {
+        for (const key of ['pressure_mb', 'pressure_in', 'avgvis_km', 'avgvis_miles', 'gust_kph', 'gust_mph', 'avghumidity']) {
+          assert.equal(metrics[key], null, key);
+        }
+      }
+    });
+  }
+  await t.test('zero', async t => {
+    const forecast = brightSkyForecastFixture();
+    for (const hour of forecast.weather) Object.assign(hour, { pressure_msl: 1000, visibility: 0, wind_gust_speed: 0, relative_humidity: 0 });
+    const harness = weatherHarness(t, { met: null, brightForecast: forecast });
+    const payload = await (await harness.request()).json();
+    const { day } = payload.forecast.forecastday[0];
+    for (const metrics of [day, day.periods.day, day.periods.night]) {
+      for (const key of ['avgvis_km', 'avgvis_miles', 'gust_kph', 'gust_mph', 'avghumidity']) assert.equal(metrics[key], 0, key);
+    }
+  });
+});
+
+test('current provider gaps stay null instead of becoming ordinary wind, air temperature or zero visibility', async t => {
+  for (const provider of ['DWD', 'MET']) {
+    await t.test(provider, async t => {
+      const met = metFixture();
+      for (const entry of met.properties.timeseries) entry.data.instant.details.wind_speed = 2;
+      const harness = weatherHarness(t, {
+        met, bright: provider === 'MET' ? null : brightSkyFixture({ relative_humidity: null, pressure_msl: null }),
+      });
+      const payload = await (await harness.request()).json();
+      assert.equal(payload.current.wind_kph, provider === 'MET' ? 7.2 : 8);
+      for (const key of ['gust_kph', 'gust_mph', 'feelslike_c', 'feelslike_f', 'vis_km', 'vis_miles', 'pressure_mb', 'pressure_in', 'humidity']) {
+        assert.equal(payload.current[key], null, `${provider}: ${key}`);
+      }
+    });
+  }
+});
+
+test('MET current normalization preserves genuine apparent temperature and calm gusts', () => {
+  const met = metFixture();
+  Object.assign(met.properties.timeseries[0].data.instant.details, { apparent_air_temperature: 0, wind_speed: 2, wind_speed_of_gust: 0 });
+  const current = normalizeMetCurrent(met, COORDINATES, 'Europe/Berlin', CURRENT_TIME);
+  assert.equal(current.apparentTemperature, 0);
+  assert.equal(current.gustKph, 0);
+});
+
 test('missing, automatic and invalid time zones resolve from the selected coordinates worldwide', async t => {
   for (const [label, coordinates, timeZone, expected] of [
     ['Sydney', { latitude: -33.8688, longitude: 151.2093 }, null, 'Australia/Sydney'],
@@ -777,10 +896,13 @@ test('provider condition tokens map to WMO-compatible weather codes', () => {
   assert.equal(weatherCodeFromMetSymbol('snowshowers_night', 100), 85);
 });
 
-test('apparent temperature remains finite for normal current observations', () => {
+test('apparent temperature requires its real inputs and remains finite for complete observations', () => {
   assert.equal(calculateApparentTemperature(null, 50, 10), null);
-  assert.equal(calculateApparentTemperature(20, null, null), 20);
+  assert.equal(calculateApparentTemperature(20, null, null), null);
+  assert.equal(calculateApparentTemperature(20, 50, null), null);
+  assert.equal(calculateApparentTemperature(20, null, 10), null);
   assert.ok(Number.isFinite(calculateApparentTemperature(25, 40, 10)));
+  assert.ok(Number.isFinite(calculateApparentTemperature(0, 0, 0)), 'zero-valued inputs are measurements');
 });
 
 test('weather rate limit rejects named locations before contacting any geocoder', async () => {
@@ -821,7 +943,7 @@ test('cached weather coordinates avoid upstream requests even when the rate limi
     default: {
       match: async request => {
         assert.equal(new URL(request.url).hostname, 'weather-cache.hundesalon-nika.internal');
-         assert.match(new URL(request.url).pathname, /^\/v8\//);
+         assert.match(new URL(request.url).pathname, /^\/v9\//);
         return Response.json(cachedWeatherFixture());
       },
       put: async () => assert.fail('Cache hits must not consume a rate-limit allowance'),
@@ -925,7 +1047,7 @@ test('weather forecast returns four successive real days and preserves partial p
         default: {
           match: async request => {
             if (new URL(request.url).hostname === 'weather-cache.hundesalon-nika.internal') {
-               assert.match(new URL(request.url).pathname, /^\/v8\//);
+               assert.match(new URL(request.url).pathname, /^\/v9\//);
             }
             return null;
           },
@@ -1161,7 +1283,7 @@ test('an empty MET 200 stores only cooldown metadata and recovers after its adve
   assert.equal(harness.calls.filter(host => host === 'api.met.no').length, 2);
   const healthyCache = [...records.entries()].find(([key]) => new URL(key).hostname === 'weather-cache.hundesalon-nika.internal');
   assert.ok(healthyCache);
-  assert.match(new URL(healthyCache[0]).pathname, /^\/v8\//);
+  assert.match(new URL(healthyCache[0]).pathname, /^\/v9\//);
   assert.equal(healthyCache[1].headers.get('Cache-Control'), 'max-age=300');
 
   const hit = await harness.request();

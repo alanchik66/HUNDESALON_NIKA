@@ -77,7 +77,7 @@ function resolveByteRange(value, length) {
   return { start: Number(start), end: Number(end >= size ? size - 1n : end) };
 }
 
-export async function startStaticTestServer(root = process.cwd(), { port = 0, weatherModuleDirectory, mapsEmbedUrl } = {}) {
+export async function startStaticTestServer(root = process.cwd(), { port = 0, weatherModuleDirectory, mapsEmbedUrl, preserveHtml = false } = {}) {
   const resolvedRoot = await realpath(root);
   let mapsConfig;
   if (mapsEmbedUrl !== undefined) {
@@ -162,7 +162,7 @@ export async function startStaticTestServer(root = process.cwd(), { port = 0, we
         typeof ifRange === 'string' && !/^(?:W\/)?"/i.test(ifRange.trim()) &&
         Date.parse(ifRange) === Date.parse(lastModified)
       );
-      // HTML references are rewritten below; do not mix ranges from the original representation.
+      // Preview HTML may be rewritten below; serve complete HTML in both modes.
       const range = matchesIfRange && path.extname(filePath).toLowerCase() !== '.html'
         ? resolveByteRange(request.headers.range, metadata.size) : null;
       const headers = {
@@ -177,7 +177,7 @@ export async function startStaticTestServer(root = process.cwd(), { port = 0, we
         return;
       }
       if (range) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${metadata.size}`;
-      if (!range && path.extname(filePath).toLowerCase() === '.html') {
+      if (!preserveHtml && !range && path.extname(filePath).toLowerCase() === '.html') {
         let html = await readFile(filePath, 'utf8');
         // An earlier CDN policy cached the preview shell for 30 days, including on phones.
         // Version its HTML reference so existing browser caches cannot hide local edits.

@@ -4,7 +4,8 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { validateReleaseManifest, verifyProductionArtifact, verifyProductionRelease, resolveWeatherReleaseAssets } from './production-release-verification.mjs';
 
-const REPOSITORY = 'alanchik66/HUNDESALON_NIKA';
+export const RELEASE_REPOSITORY = 'alanchik66/HUNDESALON_NIKA';
+const REPOSITORY = RELEASE_REPOSITORY;
 const runUrl = id => `https://github.com/${REPOSITORY}/actions/runs/${id}`;
 const BUILD_JOB = 'Validate and build';
 const UPLOAD_STEP = 'Preserve the exact tested production bundle';
@@ -45,7 +46,7 @@ function buildUploadWindow(jobs) {
   return { build, times };
 }
 
-function selectArtifact(gh, completed, commit) {
+async function selectArtifact(api, completed, commit) {
   const runPath = `repos/${REPOSITORY}/actions/runs/${completed.databaseId}`;
   const { times } = buildUploadWindow(completed.jobs);
   const [buildStarted, uploadStarted, uploadCompleted] = times;
@@ -54,7 +55,7 @@ function selectArtifact(gh, completed, commit) {
   // GitHub includes reused jobs in a new attempt, but their execution times stay unchanged.
   const reusedBuild = buildStarted < attemptStarted;
   const prefix = `production-dist-${commit}-`;
-  const listed = gh(['api', `${runPath}/artifacts?per_page=100`], { json: true });
+  const listed = await api(`${runPath}/artifacts?per_page=100`);
   if (!Array.isArray(listed?.artifacts) || listed.total_count !== listed.artifacts.length) {
     throw new Error('The exact run artifact list could not be inspected completely.');
   }
@@ -77,8 +78,8 @@ function selectArtifact(gh, completed, commit) {
   }
   const artifactAttempt = Number(artifact.name.slice(prefix.length));
   if (reusedBuild) {
-    const prior = gh(['api', `${runPath}/attempts/${artifactAttempt}`], { json: true });
-    const jobs = gh(['api', `${runPath}/attempts/${artifactAttempt}/jobs?per_page=100`], { json: true });
+    const prior = await api(`${runPath}/attempts/${artifactAttempt}`);
+    const jobs = await api(`${runPath}/attempts/${artifactAttempt}/jobs?per_page=100`);
     const priorStarted = Date.parse(prior?.run_started_at);
     if (prior?.id !== completed.databaseId || prior?.run_attempt !== artifactAttempt || prior.head_sha !== commit ||
         prior.head_branch !== 'main' || prior.event !== 'push' || prior.status !== 'completed' ||
@@ -95,23 +96,41 @@ function selectArtifact(gh, completed, commit) {
   return { name: artifact.name, id: artifact.id, digest: artifact.digest, attempt: artifactAttempt };
 }
 
-export async function watchProductionRelease({
-  commit, root, run = runCommand, pause = sleep, createReceiptDirectory = receiptDirectory,
-  verifyArtifact = verifyProductionArtifact, verifyPublished = verifyProductionRelease, log = console.log,
-  resolveAssets = resolveWeatherReleaseAssets,
-}) {
-  if (!/^[a-f0-9]{40}$/u.test(commit || '')) throw new Error('Pass the full reviewed commit SHA.');
+function cliTransport(root, run) {
   const gh = (args, { json = false, inherit = false } = {}) => {
     const commandArgs = args[0] === 'api' ? args : [...args, '--repo', REPOSITORY];
     const result = run('gh', commandArgs, { cwd: root, stdio: inherit ? 'inherit' : 'pipe' });
     if (result?.error || result?.status !== 0) throw new Error(result?.error?.message || result?.stderr?.trim() || 'GitHub release command failed.');
     return json ? JSON.parse(result.stdout) : undefined;
   };
+  return {
+    name: 'gh',
+    listRuns: commit => gh(['run', 'list', '--workflow', 'ci.yml', '--branch', 'main', '--event', 'push', '--commit', commit,
+      '--limit', '5', '--json', 'databaseId,headSha,url'], { json: true }),
+    waitForRun: id => gh(['run', 'watch', String(id), '--exit-status', '--interval', '10'], { inherit: true }),
+    inspectRun: id => gh(['run', 'view', String(id), '--json',
+      'attempt,databaseId,event,headBranch,headSha,status,conclusion,startedAt,jobs,url'], { json: true }),
+    api: endpoint => gh(['api', endpoint], { json: true }),
+    downloadArtifact: ({ runId, artifact, directory }) =>
+      gh(['run', 'download', String(runId), '--name', artifact.name, '--dir', directory]),
+  };
+}
+
+export async function watchProductionRelease({
+  commit, root, run = runCommand, github, pause = sleep, createReceiptDirectory = receiptDirectory,
+  verifyArtifact = verifyProductionArtifact, verifyPublished = verifyProductionRelease, log = console.log,
+  resolveAssets = resolveWeatherReleaseAssets,
+}) {
+  if (!/^[a-f0-9]{40}$/u.test(commit || '')) throw new Error('Pass the full reviewed commit SHA.');
+  const transport = github || cliTransport(root, run);
+  if (!['gh', 'connector'].includes(transport.name) ||
+      ['listRuns', 'waitForRun', 'inspectRun', 'api', 'downloadArtifact'].some(method => typeof transport[method] !== 'function')) {
+    throw new Error('A supported GitHub transport is required.');
+  }
 
   let selected;
   for (let attempt = 0; attempt < 20; attempt++) {
-    const runs = gh(['run', 'list', '--workflow', 'ci.yml', '--branch', 'main', '--event', 'push', '--commit', commit,
-      '--limit', '5', '--json', 'databaseId,headSha,url'], { json: true });
+    const runs = await transport.listRuns(commit);
     if (!Array.isArray(runs)) throw new Error('Invalid GitHub workflow list.');
     selected = runs.find(item => item.headSha === commit && Number.isSafeInteger(item.databaseId) && item.databaseId > 0);
     if (selected) break;
@@ -119,14 +138,13 @@ export async function watchProductionRelease({
   }
   if (!selected || selected.url !== runUrl(selected.databaseId)) throw new Error('No matching push workflow; inspect GitHub before a manual deployment.');
   log(`Production workflow: ${selected.url}`);
-  gh(['run', 'watch', String(selected.databaseId), '--exit-status', '--interval', '10'], { inherit: true });
-  const inspectRun = () => gh(['run', 'view', String(selected.databaseId), '--json',
-    'attempt,databaseId,event,headBranch,headSha,status,conclusion,startedAt,jobs,url'], { json: true });
-  const completed = validateRun(inspectRun(), { commit, id: selected.databaseId });
-  const artifact = selectArtifact(gh, completed, commit);
+  await transport.waitForRun(selected.databaseId);
+  const inspectRun = () => transport.inspectRun(selected.databaseId);
+  const completed = validateRun(await inspectRun(), { commit, id: selected.databaseId });
+  const artifact = await selectArtifact(endpoint => transport.api(endpoint), completed, commit);
   const directory = createReceiptDirectory(root, commit, completed);
-  gh(['run', 'download', String(completed.databaseId), '--name', artifact.name, '--dir', directory]);
-  validateRun(inspectRun(), { commit, id: completed.databaseId, attempt: completed.attempt });
+  const download = await transport.downloadArtifact({ runId: completed.databaseId, artifact, directory });
+  validateRun(await inspectRun(), { commit, id: completed.databaseId, attempt: completed.attempt });
 
   const receipt = path.join(directory, 'config', 'release-manifest.json');
   const requiredAssets = resolveAssets(root, directory);
@@ -137,5 +155,7 @@ export async function watchProductionRelease({
   const verification = await verifyPublished({ commit, manifest, requiredAssets });
   return { ...verification, verificationScope: 'canonical-domain', canonicalDomainVerified: true,
     run: completed.url, runAttempt: completed.attempt, artifact: artifact.name, artifactId: artifact.id,
-    artifactAttempt: artifact.attempt, artifactDigest: artifact.digest, receipt };
+    artifactAttempt: artifact.attempt, artifactDigest: artifact.digest, receipt,
+    githubTransport: transport.name,
+    ...(download?.archiveDigest ? { downloadedArchiveDigest: download.archiveDigest } : {}) };
 }

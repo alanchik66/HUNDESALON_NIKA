@@ -862,9 +862,12 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
         };
       } } });
       const jsx = (type, props) => ({ type, props });
+      const statisticsStart = source.indexOf('  weatherStatistics = ') + '  weatherStatistics = '.length;
+      const statisticsEnd = source.indexOf(';\nfunction WeatherApp(', statisticsStart);
+      const statistics = new Function(`return (${source.slice(statisticsStart, statisticsEnd)});`)();
       const App = new Function('React', 'jsxRuntime', 'localeCopy', 'resolveWeatherLocationNotice', 'Scene3D', 'LocationSearch', 'weatherForForecastDay', 'weatherStatistics', 'translateCondition', 'formatRegion', 'formatLocation', 'formatLocalTime', 'formatForecastDate', 'buildForecastSlots', 'formatWeatherObservationTime', 'localeTags', 'createForecastTileSceneRef', 'forecastSlotForPeriod', 'renderWeatherForecastTile', 'forecastPeriodLabel', 'useHeaderWeatherPanelPresence', `return (${source.slice(start, end)});`)(
         React, { jsx, jsxs: jsx, Fragment: 'Fragment' }, copy, resolveWeatherLocationNotice, 'Scene', 'Search', value => value,
-        () => [], () => 'Cloudy', () => '', location => location.name, () => '08:00', value => value, buildForecastSlots, formatWeatherObservationTime, { de: 'de-DE', en: 'en-GB', ru: 'ru-RU', uk: 'uk-UA' },
+        statistics, () => 'Cloudy', () => '', location => location.name, () => '08:00', value => value, buildForecastSlots, formatWeatherObservationTime, { de: 'de-DE', en: 'en-GB', ru: 'ru-RU', uk: 'uk-UA' },
         createForecastTileSceneRef, forecastSlotForPeriod, renderWeatherForecastTile, forecastPeriodLabel,
         (_react, expanded) => ({ panelPresent: expanded, panelSceneReady: expanded })
       );
@@ -1183,7 +1186,7 @@ test('partial forecasts update current weather without poisoning the last comple
   );
   await getWeather('48.1,11.6');
   const [key, completeSnapshot] = [...storage.entries()][0];
-  assert.ok(key.startsWith('hn_weather_resilience_v2:'));
+  assert.ok(key.startsWith('hn_weather_resilience_v3:'));
   const partial = { ...response, current: { ...response.current, temp_c: 11 }, forecast: { forecastday: response.forecast.forecastday.slice(0, 1) }, forecastStatus: 'partial' };
   response = partial;
   const actual = await getWeather('48.1,11.6', { forceRefresh: true });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import AxeBuilder from '@axe-core/playwright';
 import { chromium } from 'playwright';
 
-import { startStaticTestServer } from './lib/static-test-server.mjs';
+import { startBrowserTestServer } from './lib/browser-test-site.mjs';
 
 const routes = [
   '/de/',
@@ -13,7 +13,7 @@ const routes = [
   ...['de', 'en', 'ru', 'uk'].map(locale => `/${locale}/reyting.html`),
 ];
 const reports = [];
-const server = await startStaticTestServer();
+const server = await startBrowserTestServer();
 const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || undefined });
 
 try {

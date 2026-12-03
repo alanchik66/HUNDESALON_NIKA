@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright';
-import { startStaticTestServer } from './lib/static-test-server.mjs';
+import { resolveBrowserTestSite, startBrowserTestServer } from './lib/browser-test-site.mjs';
 
 const engines = { chromium, webkit };
 const selectedEngines = (process.env.BOOKING_SELECT_ENGINES || 'chromium,webkit').split(',');
@@ -113,8 +113,10 @@ for (const name of selectedEngines) {
           { timeout: 4000, polling: 50 }
         );
         try {
-          server = await startStaticTestServer(process.cwd(), { port: 0 });
+          server = await startBrowserTestServer({ port: 0 });
           result.origin = server.baseUrl;
+          result.testSite = server.scope;
+          result.physicalDevice = false;
           browser = await engines[name].launch({ headless: true, timeout: 10000 });
           context = await browser.newContext({
             viewport: { width: 375, height: 900 },
@@ -200,7 +202,7 @@ for (const name of selectedEngines) {
               result.blockedMutations.push({ method: request.method(), pathname: url.pathname });
               return route.abort();
             }
-            if (url.pathname === '/assets/js/header-weather-moon-work.js') {
+            if (!server.artifact && url.pathname === '/assets/js/header-weather-moon-work.js') {
               // Keep rapid document navigations independent of the lunar worker lifecycle.
               return route.fulfill({
                 contentType: 'text/javascript',
@@ -708,7 +710,10 @@ for (const name of selectedEngines) {
       });
       try {
         const page = await context.newPage();
-        const css = await readFile(new URL('../assets/css/page-modules.css', import.meta.url), 'utf8');
+        const site = await resolveBrowserTestSite();
+        result.testSite = site.scope;
+        result.physicalDevice = false;
+        const css = await readFile(path.join(site.root, 'assets/css/page-modules.css'), 'utf8');
         await page.setContent(
           `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="booking-modal" class="active"><div class="modal-content"><label class="booking-selection__field"><span>Native fallback</span><select data-site-select-skip><option>Порода</option></select></label></div></div></body></html>`
         );

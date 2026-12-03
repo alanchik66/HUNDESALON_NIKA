@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, webkit } from 'playwright';
-import { startStaticTestServer } from './lib/static-test-server.mjs';
+import { startBrowserTestServer } from './lib/browser-test-site.mjs';
 
 const baseline = process.argv.includes('--baseline');
 const useWebKit = process.argv.includes('--webkit');
 const engine = useWebKit ? 'webkit' : 'chromium';
 const output = path.resolve('test-results', 'burger-menu-scroll');
 await mkdir(output, { recursive: true });
-const server = await startStaticTestServer(process.cwd(), { weatherModuleDirectory: 'output/weather-production' });
+const server = await startBrowserTestServer({ sourceWeatherModuleDirectory: 'output/weather-production' });
 const browser = await (useWebKit ? webkit : chromium).launch({
   headless: true,
   ...(!useWebKit && process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
@@ -93,7 +93,7 @@ async function preparePriceConsent(page, setup) {
 }
 
 async function priceNative(page, context, errors, scenario) {
-  const result = { name: scenario.name, scope: 'Static source fixture/API403, trusted native input; scheduler observations are not physical FPS or production cache proof.', setup: scenario.setup, errors, phases: {} };
+  const result = { name: scenario.name, scope: `${server.scope}/API403, trusted native input; scheduler observations are not physical FPS or production cache proof.`, setup: scenario.setup, errors, phases: {} };
   results.push(result);
   const cdp = await context.newCDPSession(page);
   const performanceFlags = () => Object.entries(result.phases).flatMap(([phase, value]) => [

@@ -1,0 +1,77 @@
+name: Validate production artifact in WebKit
+
+# Read-only artifact validation shared by main releases and isolated validation branches.
+on:
+  workflow_call:
+    inputs:
+      artifact_id:
+        required: true
+        type: string
+      asset_stamp:
+        required: true
+        type: string
+      release_commit:
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  webkit:
+    name: Require WebKit booking checks on macOS
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    env:
+      RELEASE_COMMIT: ${{ inputs.release_commit }}
+      EXPECTED_STAMP: ${{ inputs.asset_stamp }}
+      BROWSER_TEST_ROOT: dist
+      BOOKING_SELECT_ENGINES: webkit
+      BOOKING_SELECT_OUTPUT: output/webkit-release-check
+    steps:
+      - name: Require the exact validated revision and artifact
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/release-validation/*) ;;
+            *) echo 'Artifact validation requires main or an isolated release-validation branch.' >&2; exit 1 ;;
+          esac
+          [[ "$RELEASE_COMMIT" =~ ^[a-f0-9]{40}$ ]] && test "$RELEASE_COMMIT" = "$GITHUB_SHA" || { echo 'Release commit differs from this workflow revision.' >&2; exit 1; }
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]] || { echo 'The validated artifact ID is required.' >&2; exit 1; }
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_commit }}
+          lfs: true
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Download the exact Chromium-validated production bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ inputs.artifact_id }}
+          path: dist/
+          digest-mismatch: error
+      - name: Verify the receipt before browser startup
+        run: node tools/verify-production-release.mjs --verify-artifact --commit "$RELEASE_COMMIT" --stamp "$EXPECTED_STAMP" --manifest dist/config/release-manifest.json
+      - run: npx --no-install playwright install webkit
+      - name: Require booking, contacts navigation and map lifecycle on the artifact
+        run: node tools/browser-artifact-gate.mjs --webkit
+      - name: Preserve public WebKit artifact and fixture evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: webkit-booking-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            output/webkit-release-check/
+            output/webkit-release-burger/
+            output/browser-artifact-webkit/
+          if-no-files-found: warn
+          retention-days: 7

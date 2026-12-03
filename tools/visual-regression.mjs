@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, devices, webkit } from 'playwright';
 
-import { startStaticTestServer } from './lib/static-test-server.mjs';
+import { startBrowserTestServer } from './lib/browser-test-site.mjs';
 
 const useWebKit = process.argv.includes('--webkit');
 const meteorOnly = process.argv.includes('--meteor-only');
@@ -173,7 +173,7 @@ const checkMeteorComponent = async (page, scenarioName) => {
 };
 
 await mkdir(outDir, { recursive: true });
-const server = await startStaticTestServer();
+const server = await startBrowserTestServer();
 const browser = await (useWebKit ? webkit : chromium).launch({
   headless: true,
   ...(!useWebKit && process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),

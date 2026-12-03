@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, devices } from 'playwright';
-import { startStaticTestServer } from './lib/static-test-server.mjs';
+import { startBrowserTestServer } from './lib/browser-test-site.mjs';
 
 const live = process.argv.includes('--submit-live');
 const external = process.argv.find(arg => /^https?:/.test(arg));
 if (live) throw new Error('The unified booking smoke is mock-only; omit --submit-live. No real appointment is submitted.');
-const server = external ? null : await startStaticTestServer();
+const server = external ? null : await startBrowserTestServer();
 const base = external || server.baseUrl;
 const output = process.env.REGISTRATION_QA_OUTPUT || 'test-results/client-registration';
 await mkdir(output, { recursive: true });

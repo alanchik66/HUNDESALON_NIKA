@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium, devices, webkit } from 'playwright';
 
-import { startStaticTestServer } from './lib/static-test-server.mjs';
+import { startBrowserTestServer } from './lib/browser-test-site.mjs';
 
 const layouts = [
   ['desktop', { width: 1440, height: 900 }],
@@ -10,7 +10,7 @@ const layouts = [
 const locales = ['de', 'en', 'ru', 'uk'];
 const engine = process.env.CONTACT_MAP_ENGINE ?? 'chromium';
 assert.ok(['chromium', 'webkit'].includes(engine), 'CONTACT_MAP_ENGINE must be chromium or webkit');
-const server = await startStaticTestServer();
+const server = await startBrowserTestServer();
 const browser = await ({ chromium, webkit })[engine].launch({ headless: true });
 console.log(`[contact-map] engine=${engine}; scope=full-matrix-with-mocked-3d-lifecycle`);
 

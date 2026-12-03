@@ -5,7 +5,7 @@ import path from 'node:path';
 import htmlhint from 'htmlhint';
 import { chromium, webkit } from 'playwright';
 
-import { startStaticTestServer } from './lib/static-test-server.mjs';
+import { resolveBrowserTestSite, startBrowserTestServer } from './lib/browser-test-site.mjs';
 
 const providers = ['instagram', 'facebook', 'tiktok'];
 const locales = ['de', 'en', 'ru', 'uk'];
@@ -51,11 +51,12 @@ const expectedFrame = (provider, original) => {
 
 await mkdir(output, { recursive: true });
 const results = [];
-const sourceHashes = Object.fromEntries(await Promise.all(['assets/js/social-page.js', 'assets/css/social-page.css', 'assets/css/page-modules.css'].map(async filename =>
-  [filename, createHash('sha256').update(await readFile(filename)).digest('hex')])));
+const site = await resolveBrowserTestSite();
+const assetHashes = Object.fromEntries(await Promise.all(['assets/js/social-page.js', 'assets/css/social-page.css', 'assets/css/page-modules.css'].map(async filename =>
+  [filename, createHash('sha256').update(await readFile(path.join(site.root, filename))).digest('hex')])));
 const startedAt = new Date().toISOString();
 const startup = { state: 'running', ok: false, startedAt, engine: useWebKit ? 'webkit' : 'chromium', run,
-  planned: scenarios.map(scenario => scenario.id), sourceHashes, note: 'Recorded before browser launch; no case has passed yet.' };
+  planned: scenarios.map(scenario => scenario.id), assetHashes, note: 'Recorded before browser launch; no case has passed yet.' };
 await writeFile(path.join(output, 'startup.json'), `${JSON.stringify(startup, null, 2)}\n`);
 // Invalidate an older same-label success before starting this run.
 await writeFile(path.join(output, 'results.json'), `${JSON.stringify(startup, null, 2)}\n`);
@@ -65,7 +66,7 @@ let fatal = null;
 const cleanup = { browserClosed: false, serverClosed: false };
 
 try {
-  server = await startStaticTestServer();
+  server = await startBrowserTestServer();
   browser = await (useWebKit ? webkit : chromium).launch({
     headless: true,
     ...(!useWebKit && process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
@@ -73,7 +74,7 @@ try {
   for (const scenario of scenarios) {
     console.log(`[social-activation] ${scenario.id}`);
     const report = {
-      id: scenario.id, locale: scenario.locale, viewport: scenario.viewport, status: 'running', sourceHashes,
+      id: scenario.id, locale: scenario.locale, viewport: scenario.viewport, status: 'running', assetHashes,
       checks: [], nativeInputs: [], providerRequests: [], blockedWrites: [], pageErrors: [], snapshots: [],
       screenshots: [], contextClosed: false,
     };
@@ -426,8 +427,8 @@ try {
     engine: useWebKit ? 'webkit' : 'chromium', run, planned: scenarios.map(scenario => scenario.id),
     completed: results.length, passed: results.filter(result => result.status === 'pass').length,
     fullDefaultMatrix: ok && results.length === defaultScenarioIds.size && new Set(results.map(result => result.id)).size === defaultScenarioIds.size
-      && results.every(result => defaultScenarioIds.has(result.id)), sourceHashes, cleanup, fatal,
-    scope: 'Local current site, genuine input and real intercepted provider request intents. Provider requests are deliberately aborted; no successful provider GET, playback, account or message-delivery claim.',
+      && results.every(result => defaultScenarioIds.has(result.id)), assetHashes, cleanup, fatal,
+    scope: `${site.scope}, genuine input and real intercepted provider request intents. Provider requests are deliberately aborted; no successful provider GET, playback, account or message-delivery claim.`,
     isolation: 'Static helper does not inject production CSP. Non-local requests and non-GET/HEAD requests are aborted; workstation refresh is disabled. CSP admission is covered by separate middleware/provider checks. DOM connection hints are checked; raw DNS/TCP packets are not observed.',
     cases: results.map(result => ({ id: result.id, status: result.status, checks: result.checks.length,
       failedChecks: result.checks.filter(check => !check.ok), nativeInputs: result.nativeInputs.length,

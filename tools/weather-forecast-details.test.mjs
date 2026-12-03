@@ -52,6 +52,14 @@ function binding(source, name, nextName) {
   return source.slice(start + startMarker.length, end);
 }
 
+function weatherStatistics(source) {
+  const marker = '  weatherStatistics = ';
+  const start = source.indexOf(marker);
+  const end = source.indexOf(';\nfunction WeatherApp(', start);
+  assert.ok(start >= 0 && end > start);
+  return new Function(`return (${source.slice(start + marker.length, end)});`)();
+}
+
 test('a transient reverse-geocoder failure cannot cache coordinates as a permanently resolved location', async () => {
   const source = await readSource('weather-service.mjs'), cache = new Map();
   let requests = 0;
@@ -120,6 +128,7 @@ test('weather requests and normalization retain four distinct forecast days', as
   );
   const normalized = await openMeteo({ query: 'Leipzig' }, { locale: 'ru' });
   assert.equal(requests[1].params.forecast_days, 4);
+  assert.ok(requests[1].params.daily.includes('wind_gusts_10m_max'));
   assert.deepEqual(normalized.forecast.forecastday.map(day => day.date), dates.slice(0, 4));
   assert.equal(new Set(normalized.forecast.forecastday.map(day => day.date)).size, 4);
 });
@@ -148,6 +157,82 @@ test('Open-Meteo current precipitation retains its supplied interval and convert
     } else assert.equal(result.weatherMeta.precipitationIntervalSeconds, null);
     if (expectedRate !== null) assert.equal(result.current.precip_mm, Number(amount), 'precip_mm remains the accumulated millimetres');
   }
+});
+
+test('Open-Meteo fallback keeps optional current readings unknown and never copies current visibility into a forecast', async () => {
+  const source = await readSource('weather-service.mjs');
+  const daily = new Function('J', 'Y', 'Cn', 'Tn', 'Bn', 'zn', `return (${binding(source, 'Gn', 'Kn')});`)(
+    Number, Number, value => Number(value) * 0.621371, Number, code => ({ code }), Date.parse
+  );
+  const normalize = new Function('Gn', 'J', 'Y', 'Cn', 'Tn', 'wn', 'Bn', 'zn', 'Rn', 'Dn', 'En', 'parseWeatherCurrentTime', `return (${binding(source, 'Kn', 'qn')});`)(
+    daily, Number, Number, Number, Number, Number, code => ({ code }), Date.parse, value => value, () => 'N', Number, parseWeatherCurrentTime
+  );
+  const data = { current: {
+    time: '2026-11-17T12:00:00Z', temperature_2m: 11, weather_code: 3, wind_speed_10m: 18, visibility: 50000, relative_humidity_2m: 85,
+  }, daily: { time: ['2026-11-17', '2026-11-18'], temperature_2m_max: [14, 12], temperature_2m_min: [4, 3],
+    weather_code: [3, 0], wind_speed_10m_max: [20, 15], wind_gusts_10m_max: [0, 40] } };
+  const result = normalize('Leipzig', { latitude: 51.34, longitude: 12.37 }, data);
+  assert.equal(result.current.vis_km, 50);
+  assert.equal(result.current.humidity, 85);
+  assert.equal(result.current.wind_kph, 18);
+  for (const key of ['feelslike_c', 'feelslike_f', 'gust_kph', 'gust_mph', 'pressure_mb', 'pressure_in']) assert.equal(result.current[key], null, key);
+  assert.deepEqual(result.forecast.forecastday.map(entry => entry.day.gust_kph), [0, 40]);
+  for (const entry of result.forecast.forecastday) {
+    assert.equal(entry.day.avgvis_km, null);
+    assert.equal(entry.day.avgvis_miles, null);
+    assert.equal(entry.day.avghumidity, null);
+  }
+  for (const missing of [undefined, null, '', ' ', false, [], {}, NaN, Infinity]) {
+    const current = { ...data.current, apparent_temperature: missing, wind_gusts_10m: missing, visibility: missing, pressure_msl: missing, relative_humidity_2m: missing };
+    const normalized = normalize('Leipzig', {}, { current });
+    for (const key of ['feelslike_c', 'feelslike_f', 'gust_kph', 'gust_mph', 'vis_km', 'vis_miles', 'pressure_mb', 'pressure_in', 'humidity']) assert.equal(normalized.current[key], null, key);
+  }
+  const zero = normalize('Leipzig', {}, { current: { ...data.current, apparent_temperature: 0, wind_gusts_10m: 0, visibility: 0, relative_humidity_2m: 0 } });
+  for (const key of ['feelslike_c', 'gust_kph', 'vis_km', 'humidity']) assert.equal(zero.current[key], 0, key);
+});
+
+test('standalone scene forecast projection uses real feels-like and visibility readings or leaves them unavailable', async () => {
+  const source = await readSource('scene.mjs');
+  const marker = '      g = (t, n) => {';
+  const start = source.indexOf(marker);
+  const end = source.indexOf(';\n    React.useEffect(', start);
+  assert.ok(start >= 0 && end > start);
+  let projected;
+  const project = new Function('s', 'u', 'i', 'p', 'o', 'e', `return (${source.slice(start + '      g = '.length, end)});`)(
+    false, () => {}, null, value => { projected = value; }, null, { location: { name: 'Leipzig' } }
+  );
+  const day = { date: '2026-11-18', day: { maxtemp_c: 9, maxtemp_f: 48.2, condition: { code: 1000 } } };
+  project(true, day);
+  for (const key of ['feelslike_c', 'feelslike_f', 'vis_km', 'vis_miles']) assert.equal(projected.current[key], null, key);
+  project(true, { ...day, day: { ...day.day, feelslike_c: 0, feelslike_f: 32, avgvis_km: 0, avgvis_miles: 0 } });
+  assert.deepEqual([projected.current.feelslike_c, projected.current.feelslike_f, projected.current.vis_km, projected.current.vis_miles], [0, 32, 0, 0]);
+});
+
+test('a measured forecast period cannot inherit optional details from a different period or the whole day', () => {
+  const slot = { available: true, date: '2026-11-18', day: {
+    maxtemp_c: 10, mintemp_c: 2, feelslike_c: 9, feelslike_f: 48.2, avghumidity: 70,
+    pressure_mb: 1010, pressure_in: 29.8, avgvis_km: 20, avgvis_miles: 12.4, gust_kph: 35, gust_mph: 21.7, maxwind_kph: 15, maxwind_mph: 9.3,
+    periods: { night: { temp_c: 2, temp_f: 35.6, condition: { code: 1000 } } },
+  } };
+  const original = structuredClone(slot);
+  const night = forecastSlotForPeriod(slot, 'night');
+  for (const key of ['feelslike_c', 'feelslike_f', 'avghumidity', 'pressure_mb', 'pressure_in', 'avgvis_km', 'avgvis_miles', 'gust_kph', 'gust_mph', 'maxwind_kph', 'maxwind_mph']) {
+    assert.equal(night.day[key], null, key);
+  }
+  assert.equal(night.day.temp_c, 2);
+  assert.deepEqual(slot, original);
+});
+
+test('a missing forecast period never presents whole-day details as nighttime or daytime measurements', () => {
+  const day = { maxtemp_c: 10, mintemp_c: 2, avghumidity: 70, pressure_mb: 1010, gust_kph: 35, maxwind_kph: 15, avgvis_km: 20, feelslike_c: 9 };
+  for (const [period, periods] of [['night', { day: { temp_c: 10 } }], ['day', { night: { temp_c: 2 } }], ['night', undefined]]) {
+    const slot = { available: true, date: '2026-11-18', day: { ...day, periods } };
+    const selected = forecastSlotForPeriod(slot, period);
+    for (const key of ['avghumidity', 'pressure_mb', 'gust_kph', 'maxwind_kph', 'avgvis_km', 'feelslike_c']) assert.equal(selected.day[key], null, `${period}: ${key}`);
+  }
+  const legacyDay = forecastSlotForPeriod({ available: true, date: '2026-11-18', day }, 'day');
+  assert.equal(legacyDay.day.pressure_mb, 1010, 'daily-only payloads remain usable in their default daily view');
+  assert.equal(legacyDay.day.gust_kph, 35);
 });
 
 for (const file of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs']) {
@@ -499,16 +584,47 @@ for (const filename of ['widget.mjs', 'header-preview.mjs', 'header-dropdown.mjs
   test(`${filename}: pressure is converted to localized millimetres of mercury`, async () => {
     const source = await readSource(filename);
     const copy = new Function(`return (${binding(source, 'localeCopy', 'conditionCodeLabels')});`)();
-    const statisticsStart = source.indexOf('  weatherStatistics = ');
-    const statisticsEnd = source.indexOf(';\nfunction WeatherApp(', statisticsStart);
-    assert.ok(statisticsStart >= 0 && statisticsEnd > statisticsStart);
-    const statistics = new Function(`return (${source.slice(statisticsStart + '  weatherStatistics = '.length, statisticsEnd)});`)();
+    const statistics = weatherStatistics(source);
     for (const [locale, unit] of [['ru', 'мм рт. ст.'], ['uk', 'мм рт. ст.'], ['de', 'mmHg'], ['en', 'mmHg']]) {
       const data = { current: { pressure_mb: 1013.25 } };
       const reading = statistics(data, copy[locale]).find(item => item.label === copy[locale].pressure);
       assert.equal(reading.value, `760 ${unit}`, locale);
       assert.equal(statistics(data, copy[locale]).find(item => item.label === copy[locale].pressure).value, reading.value, 'repeated rendering must not convert an already displayed value again');
       assert.equal(data.current.pressure_mb, 1013.25, 'provider units remain unchanged');
+    }
+  });
+
+  test(`${filename}: selected forecast details never reuse current measurements or substitute ordinary wind for gusts`, async () => {
+    const source = await readSource(filename);
+    const project = new Function('resolveForecastSceneMeta', `return (${binding(source, 'weatherForForecastDay', 'weatherStatistics')});`)(resolveForecastSceneMeta);
+    const data = { current: { temp_c: 7, feelslike_c: 5, feelslike_f: 41, humidity: 99, wind_kph: 80, gust_kph: 90, pressure_mb: 1040, pressure_in: 30.7, vis_km: 50, vis_miles: 31, uv: 3 },
+      location: { tz_id: 'Europe/Berlin' } };
+    const original = structuredClone(data);
+    const slot = { date: '2026-11-18', available: true, day: { temp_c: 10, temp_f: 50, maxwind_kph: 18, condition: { code: 1000 } } };
+    const selected = project(data, slot);
+    assert.equal(selected.current.temp_c, 10);
+    assert.equal(selected.current.wind_kph, 18);
+    for (const key of ['feelslike_c', 'feelslike_f', 'humidity', 'pressure_mb', 'pressure_in', 'vis_km', 'vis_miles', 'gust_kph', 'gust_mph', 'uv']) assert.equal(selected.current[key], null, key);
+    const measured = project(data, { ...slot, day: { ...slot.day, feelslike_c: 0, feelslike_f: 32, avghumidity: 0, pressure_mb: 1000, pressure_in: 29.5, avgvis_km: 0, avgvis_miles: 0, gust_kph: 0, gust_mph: 0 } });
+    assert.deepEqual([measured.current.feelslike_c, measured.current.feelslike_f, measured.current.humidity, measured.current.pressure_mb, measured.current.vis_km, measured.current.gust_kph], [0, 32, 0, 1000, 0, 0]);
+    assert.equal(project(data, null), data);
+    assert.equal(project(data, { ...slot, available: false }), data);
+    assert.deepEqual(data, original);
+  });
+
+  test(`${filename}: all six details localize missing data, preserve zero and keep real gusts separate from wind`, async () => {
+    const source = await readSource(filename);
+    const copy = new Function(`return (${binding(source, 'localeCopy', 'conditionCodeLabels')});`)();
+    const statistics = weatherStatistics(source);
+    for (const [locale, unavailable] of Object.entries({ ru: 'Нет данных', uk: 'Немає даних', de: 'Keine Daten', en: 'No data' })) {
+      for (const value of [undefined, null, '', ' ', false, [], {}, NaN, Infinity]) {
+        const readings = statistics({ current: { feelslike_c: value, wind_kph: value, humidity: value, vis_km: value, pressure_mb: value, gust_kph: value } }, copy[locale]);
+        assert.deepEqual(readings.map(reading => reading.value), Array(6).fill(unavailable), locale);
+      }
+      const current = { feelslike_c: 0, feelslike_f: 32, wind_kph: 18, wind_mph: 11.2, humidity: 0, vis_km: 0, vis_miles: 0, pressure_mb: 1013.25, gust_kph: 0, gust_mph: 0 };
+      assert.deepEqual(statistics({ current }, copy[locale]).map(reading => reading.value), ['0°C', '18 km/h', '0%', '0 km', `760 ${copy[locale].pressureUnit}`, '0 km/h']);
+      assert.deepEqual(statistics({ current }, copy[locale], true).map(reading => reading.value), ['32°', '11 mph', '0%', '0 mi', `760 ${copy[locale].pressureUnit}`, '0 mph']);
+      assert.equal(statistics({ current: { wind_kph: 18 } }, copy[locale])[5].value, unavailable);
     }
   });
 }
