@@ -11,7 +11,7 @@ const runUrl = id => `https://github.com/${RELEASE_REPOSITORY}/actions/runs/${id
 function allowedApiPath(endpoint) {
   if (typeof endpoint !== 'string' || !endpoint.startsWith(PREFIX)) return false;
   const suffix = endpoint.slice(PREFIX.length);
-  if (/^workflows\/ci\.yml\/runs\?branch=main&event=push&head_sha=[a-f0-9]{40}&per_page=5$/u.test(suffix)) return true;
+  if (/^runs\?branch=main&event=push&head_sha=[a-f0-9]{40}&per_page=100$/u.test(suffix)) return true;
   const match = suffix.match(/^runs\/([1-9]\d*)(?:\/(jobs\?per_page=100&filter=latest|artifacts\?per_page=100|attempts\/([1-9]\d*)(?:\/jobs\?per_page=100)?))?$/u);
   return Boolean(match && safeId(Number(match[1])) && (!match[3] || safeId(Number(match[3]))));
 }
@@ -57,12 +57,15 @@ export function createConnectorGithubTransport({ request, pause = sleep, maxPoll
     api,
     async listRuns(commit) {
       if (!/^[a-f0-9]{40}$/u.test(commit || '')) throw new Error('A full commit SHA is required.');
-      const listed = await api(`${PREFIX}workflows/ci.yml/runs?branch=main&event=push&head_sha=${commit}&per_page=5`);
-      if (!Array.isArray(listed.workflow_runs) || listed.workflow_runs.length > 5 ||
-          !Number.isSafeInteger(listed.total_count) || listed.total_count < listed.workflow_runs.length) {
+      // The authorized connector supports the repository-wide endpoint. Require
+      // the complete bounded result before selecting the exact CI workflow path.
+      const listed = await api(`${PREFIX}runs?branch=main&event=push&head_sha=${commit}&per_page=100`);
+      if (!Array.isArray(listed.workflow_runs) || listed.workflow_runs.length > 100 ||
+          !Number.isSafeInteger(listed.total_count) || listed.total_count !== listed.workflow_runs.length ||
+          listed.workflow_runs.some(run => !run || typeof run.path !== 'string' || !run.path)) {
         throw new Error('Invalid GitHub connector workflow list.');
       }
-      return listed.workflow_runs.map(run => {
+      return listed.workflow_runs.filter(run => run.path === '.github/workflows/ci.yml').map(run => {
         validateRunIdentity(run, run.id);
         if (run.head_sha !== commit || run.head_branch !== 'main' || run.event !== 'push') {
           throw new Error('GitHub connector workflow list differs from the requested revision.');

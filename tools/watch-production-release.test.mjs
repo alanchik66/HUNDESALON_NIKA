@@ -143,7 +143,12 @@ function useConnector(f, { corruptDownload = false, changeArchiveEntries, runAft
       return { archivePath };
     }
     assert.equal(request.method, 'GET');
-    if (request.path.includes('/workflows/ci.yml/runs?')) return { total_count: 1, workflow_runs: [run] };
+    if (request.path === `repos/alanchik66/HUNDESALON_NIKA/actions/runs?branch=main&event=push&head_sha=${COMMIT}&per_page=100`) {
+      return { total_count: 2, workflow_runs: [
+        { ...run, id: ID + 1, html_url: `https://github.com/alanchik66/HUNDESALON_NIKA/actions/runs/${ID + 1}`,
+          path: '.github/workflows/security.yml' }, run,
+      ] };
+    }
     if (request.path === API_RUN) return { ...run, ...(downloaded ? runAfterDownload : {}) };
     if (request.path === `${API_RUN}/jobs?per_page=100&filter=latest`) return { total_count: jobCount ?? jobs.length, jobs };
     if (request.path === `${API_RUN}/artifacts?per_page=100`) return { total_count: f.artifacts.length, artifacts: f.artifacts };

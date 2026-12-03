@@ -10,6 +10,9 @@ const PREFIX = `repos/${RELEASE_REPOSITORY}/actions/`;
 const RUN_URL = `https://github.com/${RELEASE_REPOSITORY}/actions/runs/${ID}`;
 const RUN = { id: ID, head_sha: COMMIT, html_url: RUN_URL, run_attempt: 2, head_branch: 'main', event: 'push',
   path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', run_started_at: '2026-11-05T12:00:00Z' };
+const SECURITY_RUN = { ...RUN, id: ID + 1, html_url: `https://github.com/${RELEASE_REPOSITORY}/actions/runs/${ID + 1}`,
+  path: '.github/workflows/security.yml', name: 'CI' };
+const LIST_PATH = `${PREFIX}runs?branch=main&event=push&head_sha=${COMMIT}&per_page=100`;
 const operation = { operation: 'api', repository: RELEASE_REPOSITORY, method: 'GET', path: `${PREFIX}runs/${ID}` };
 
 function channel(t, answer, options = {}) {
@@ -73,7 +76,7 @@ test('the adapter normalizes only the requested CI revision and complete matchin
   const jobs = [{ run_id: ID, head_sha: COMMIT, name: 'Validate and build', conclusion: 'success' }];
   const transport = createConnectorGithubTransport({ request: async request => {
     calls.push(request);
-    if (request.path.includes('/workflows/ci.yml/runs?')) return { total_count: 1, workflow_runs: [RUN] };
+    if (request.path === LIST_PATH) return { total_count: 2, workflow_runs: [SECURITY_RUN, RUN] };
     if (request.path.endsWith('/jobs?per_page=100&filter=latest')) return { total_count: 1, jobs };
     return RUN;
   } });
@@ -83,11 +86,38 @@ test('the adapter normalizes only the requested CI revision and complete matchin
   assert.deepEqual(await transport.inspectRun(ID), { databaseId: ID, headSha: COMMIT, url: RUN_URL, attempt: 2,
     event: 'push', headBranch: 'main', status: 'completed', conclusion: 'success', startedAt: RUN.run_started_at, jobs });
   assert.ok(calls.every(request => request.operation === 'api' && request.repository === RELEASE_REPOSITORY && request.method === 'GET'));
-  assert.equal(calls[0].path, `${PREFIX}workflows/ci.yml/runs?branch=main&event=push&head_sha=${COMMIT}&per_page=5`);
+  assert.equal(calls[0].path, LIST_PATH);
 });
 
-test('the adapter rejects substituted workflows, revisions and incomplete or foreign job lists', async () => {
-  for (const patch of [{ id: ID + 1 }, { path: '.github/workflows/security.yml' }, { html_url: `${RUN_URL}/extra` },
+test('a Security run cannot substitute for CI even when its display name is CI', async () => {
+  const transport = createConnectorGithubTransport({ request: async request => {
+    assert.equal(request.path, LIST_PATH);
+    return { total_count: 1, workflow_runs: [SECURITY_RUN] };
+  } });
+  assert.deepEqual(await transport.listRuns(COMMIT), []);
+  const wrongRun = createConnectorGithubTransport({ request: async () => ({ ...RUN, path: SECURITY_RUN.path }) });
+  await assert.rejects(wrongRun.inspectRun(ID), /different workflow run/u);
+});
+
+test('an incomplete, excessive or malformed repository-wide run collection fails closed', async () => {
+  for (const listed of [
+    { total_count: 2, workflow_runs: [RUN] },
+    { total_count: 1, workflow_runs: [SECURITY_RUN, RUN] },
+    { total_count: 101, workflow_runs: Array(101).fill(RUN) },
+    { total_count: '1', workflow_runs: [RUN] },
+    { total_count: 1, workflow_runs: [null] },
+    { total_count: 1, workflow_runs: [{ ...RUN, path: null }] },
+    { total_count: 1, workflow_runs: [{ ...RUN, path: '' }] },
+    { total_count: 1, workflow_runs: {} },
+  ]) {
+    const transport = createConnectorGithubTransport({ request: async () => listed });
+    await assert.rejects(transport.listRuns(COMMIT), /Invalid GitHub connector workflow list/u);
+  }
+});
+
+test('the adapter rejects malformed or foreign CI identities and incomplete or foreign job lists', async () => {
+  for (const patch of [{ id: ID + 1 }, { id: null }, { html_url: `${RUN_URL}/extra` },
+    { html_url: `https://github.com/other/repository/actions/runs/${ID}` },
     { run_attempt: 0 }, { head_sha: 'b'.repeat(40) }, { head_branch: 'elsewhere' }, { event: 'workflow_dispatch' }]) {
     const transport = createConnectorGithubTransport({ request: async () => ({ total_count: 1, workflow_runs: [{ ...RUN, ...patch }] }) });
     await assert.rejects(transport.listRuns(COMMIT), /different workflow run|differs from the requested revision/u);
@@ -119,7 +149,9 @@ test('only exact read endpoints and artifact identities reach the authorized con
   let calls = 0;
   const transport = createConnectorGithubTransport({ request: async () => { calls++; return {}; } });
   for (const endpoint of [`${PREFIX}runs/0`, `${PREFIX}runs/9007199254740992`, `${PREFIX}runs/${ID}/attempts/0`,
-    `${PREFIX}runs/${ID}/artifacts?per_page=100&page=2`, `repos/other/repo/actions/runs/${ID}`, `${PREFIX}../secrets`]) {
+    `${PREFIX}runs/${ID}/artifacts?per_page=100&page=2`, `repos/other/repo/actions/runs/${ID}`, `${PREFIX}../secrets`,
+    `${PREFIX}workflows/ci.yml/runs?branch=main&event=push&head_sha=${COMMIT}&per_page=5`,
+    `${LIST_PATH}&page=2`, LIST_PATH.replace('per_page=100', 'per_page=5')]) {
     await assert.rejects(transport.api(endpoint), /outside the release read contract/u);
   }
   for (const artifact of [{ id: 0, digest: `sha256:${'b'.repeat(64)}` }, { id: 5, digest: 'sha256:invalid' }]) {
