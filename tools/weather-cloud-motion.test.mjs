@@ -42,7 +42,11 @@ test('a rejected optional cloud asset cannot prevent core weather loading or its
     assert.equal(await controller.setLocation('public QA city'), payload);
     assert.equal(controller.getState().loading, false);
     assert.equal(controller.getState().error, null);
-    assert.equal(lifecycle.resolveWeatherSceneFallback(payload).clouds, true);
+    const render = (type, props) => ({ type, props });
+    const overcast = lifecycle.renderWeatherSceneFallback(render, { weatherData: payload });
+    assert.equal(overcast.props.children.length, 1);
+    assert.equal(overcast.props.children[0].props.className, 'weather-scene-recovery__overcast-surface');
+    assert.equal(overcast.props.children[0].props.ref, undefined);
     assert.equal(lifecycle.resolveWeatherSceneFallback({ current: { condition: { code: 1000, text: 'Clear sky' } } }).clouds, false);
     controller.dispose();
   } finally {

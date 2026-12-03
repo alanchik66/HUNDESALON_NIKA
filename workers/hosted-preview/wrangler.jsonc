@@ -1,0 +1,22 @@
+{
+  "name": "hundesalon-nika-hosted-preview",
+  "account_id": "25e872aeab8cb246c69142ab07cd0fee",
+  "main": "index.mjs",
+  "compatibility_date": "2026-10-26",
+  "workers_dev": false,
+  "preview_urls": false,
+  // The existing guest script is emitted from Function.toString(). Keeping
+  // names would insert references to an esbuild helper outside that script.
+  "keep_names": false,
+  "routes": [
+    { "pattern": "preview.hundesalon-nika.com/*", "zone_name": "hundesalon-nika.com" }
+  ],
+  "assets": {
+    "directory": "../../output/hosted-preview/assets",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  },
+  "observability": { "enabled": true, "head_sampling_rate": 0.01 }
+}

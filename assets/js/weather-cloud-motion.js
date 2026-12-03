@@ -74,7 +74,7 @@ export function resolveCloudAppearance(weather) {
   const amount = coverage === 0 ? 0 : .12 + .88 * Math.sqrt(coverage / 100);
   const opacity = precipitation || fog ? Math.max(storm ? .85 : .65, amount * strength) : amount * strength;
   const condition = storm ? 'storm' : snow ? 'snow' : precipitation ? 'rain' : fog ? 'fog'
-    : code === 1009 || /overcast/.test(text) ? 'overcast' : 'broken';
+    : code === 1009 || code === 3 || /overcast|covered sky|пасмур|похмур|bedeckt/.test(text) ? 'overcast' : 'broken';
   return { coverage, measured: measured !== null, layerEvidence, profile: precipitation ? 'precipitation' : fog ? 'fog' : layerEvidence ? 'layered' : 'neutral',
     bandCoverage: validBands ? bandCoverage : null, condition,
     opacity, flattenY: precipitation || fog ? 1 : flattenY, spreadX: precipitation || fog ? 1 : 1 + (1 - flattenY) * .2, lift: 0 };
@@ -225,13 +225,12 @@ export function createFallbackCloudMotion(container, weather) {
   const flow = sharedCloudFlow(scope, cloudMotionNow(view)), wind = cloudWind(weather), poses = nodes.map(() => ({}));
   const appearance = resolveCloudAppearance(weather);
   const targets = nodes.map((_, index) => resolveCloudBandAppearance(appearance, index));
-  const overcastDeck = container.classList?.contains('weather-scene-recovery__clouds--overcast');
   const screenClouds = container.parentElement?.hasAttribute('data-weather-cloud-field');
   const broken = appearance.condition === 'broken';
   const offsets = screenClouds
     ? broken ? [[-.12, .13], [.28, -.13], [.68, .10]] : [[-.19, .035], [.22, -.075], [.56, -.03]]
-    : overcastDeck ? [[-.06, .15], [.28, .075], [.59, .015]] : [[-.16, 0], [.24, .08], [.62, -.08]];
-  const opacity = screenClouds ? [.72, .80, .66] : overcastDeck ? [.60, .72, .40] : [.5, .45, .4];
+    : [[-.16, 0], [.24, .08], [.62, -.08]];
+  const opacity = screenClouds ? [.72, .80, .66] : [.5, .45, .4];
   const bandStates = flow.bands ||= [];
   const motion = view.matchMedia?.('(prefers-reduced-motion: reduce)');
   let disposed = false, raf = 0, last = null, width = 0, height = 0, visible = true;
@@ -249,8 +248,7 @@ export function createFallbackCloudMotion(container, weather) {
       node.style.setProperty('top', '0', 'important');
       const [x, y] = offsets[index];
       const lift = y + pose.y - appearance.lift;
-      const flatten = screenClouds ? Math.max(.58, appearance.flattenY * 1.26)
-        : overcastDeck ? Math.max(.32, appearance.flattenY * 1.26) : appearance.flattenY;
+      const flatten = screenClouds ? Math.max(.58, appearance.flattenY * 1.26) : appearance.flattenY;
       const density = screenClouds && broken ? Math.sqrt(appearance.opacity) : appearance.opacity;
       node.style.setProperty('transform', `translate3d(${((x + pose.x) * width).toFixed(2)}px,${(lift * height).toFixed(2)}px,0) scale(${(pose.scaleX * appearance.spreadX).toFixed(4)},${(pose.scaleY * flatten).toFixed(4)})`, 'important');
       node.style.setProperty('opacity', (pose.opacity * opacity[index] * density).toFixed(4), 'important');

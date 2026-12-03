@@ -13334,7 +13334,7 @@ html.site-perf-lite body.light .section-title {
 }
 
 /* Shared, flat close control. Keep the hit area larger than the glyph. */
-body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not([data-booking-minimize]) {
+body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not(.booking-window-action) {
   display: inline-grid !important;
   place-items: center;
   top: 8px !important;
@@ -13363,22 +13363,22 @@ body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__cl
   transition: background 160ms ease, opacity 160ms ease !important;
 }
 
-body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not([data-booking-minimize])::before,
-body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not([data-booking-minimize])::after {
+body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not(.booking-window-action)::before,
+body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not(.booking-window-action)::after {
   content: none !important;
 }
 
-body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not([data-booking-minimize]):is(:hover, :focus-visible) {
+body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not(.booking-window-action):is(:hover, :focus-visible) {
   background: rgb(201 168 76 / 0.12) !important;
 }
 
-body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not([data-booking-minimize]):active {
+body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not(.booking-window-action):active {
   background: rgb(201 168 76 / 0.22) !important;
   opacity: 0.8;
 }
 
 @media (pointer: coarse), (max-width: 720px) {
-  body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not([data-booking-minimize]) {
+  body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not(.booking-window-action) {
     width: 44px !important;
     height: 44px !important;
   }

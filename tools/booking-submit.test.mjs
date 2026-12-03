@@ -59,6 +59,7 @@ const createHarness = ({ upload = async () => true, send = async () => false, ch
     draftAvailability: null,
     draftPhotoRestorePending: false,
     previewBooking: false,
+    bookingAvailability: 'open',
     clearValidationMessage,
     syncHiddenFields: noop,
     isFutureDate: () => true,

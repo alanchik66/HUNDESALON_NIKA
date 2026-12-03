@@ -51,6 +51,9 @@
 /sp-push-worker-fb.js
   Cache-Control: public, max-age=0, must-revalidate
 
+/config/booking-status.json
+  Cache-Control: no-store
+
 # Search-engine control files must always revalidate after a deployment
 /robots.txt
   Cache-Control: public, max-age=0, must-revalidate

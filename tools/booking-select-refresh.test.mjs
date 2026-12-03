@@ -209,6 +209,8 @@ for (const name of selectedEngines) {
             }
             if (url.pathname === '/booking-availability')
               return route.fulfill({ json: { success: true, configured: true, busyIntervals: [] } });
+            if (url.origin === origin.origin && url.pathname === '/config/booking-status.json')
+              return route.fulfill({ json: { open: true } });
             if (url.pathname === '/assets/js/local-dev-refresh.js') return route.fulfill({ body: '// isolated QA' });
             return url.origin === origin.origin || ['fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname)
               ? route.continue()
@@ -264,11 +266,12 @@ for (const name of selectedEngines) {
               return false;
             }
             return {
-              steps: Array.from(modal.querySelectorAll('.step-indicator .step'), step => {
-                const number = step.querySelector('.booking-step-number');
-                const label = step.querySelector('.booking-step-label');
-                return { top: rect(step).top, numberOnLeft: Boolean(number && label && rect(number).right < rect(label).left) };
-              }),
+              steps: Array.from(modal.querySelectorAll('.step-indicator .step'), step => ({
+                top: rect(step).top, label: step.textContent.trim(),
+              })),
+              windowActions: Array.from(modal.querySelectorAll('.booking-window-actions .booking-window-action'), button => ({
+                bottom: rect(button).bottom, label: button.getAttribute('aria-label'),
+              })),
               cardTracks: Array.from(
                 modal.querySelectorAll('[data-booking-service-buttons], [data-booking-extras]'),
                 list => getComputedStyle(list).gridAutoRows
@@ -277,9 +280,11 @@ for (const name of selectedEngines) {
             };
           }, null, { timeout: 4000, polling: 50 });
           result.mobileLayout = await mobileLayout.jsonValue();
-          const { steps, cardTracks, actions } = result.mobileLayout;
+          const { steps, cardTracks, actions, windowActions } = result.mobileLayout;
           assert.equal(steps.length, 3);
-          assert.ok(steps.every(step => step.numberOnLeft && Math.abs(step.top - steps[0].top) < 2));
+          assert.ok(steps.every(step => step.label && !/^\d+\./.test(step.label) && Math.abs(step.top - steps[0].top) < 2));
+          assert.deepEqual(windowActions.map(button => button.label), ['Свернуть запись', 'Закрыть без сохранения']);
+          assert.ok(windowActions.every(button => button.bottom <= steps[0].top + 1));
           assert.deepEqual(cardTracks, ['auto', 'auto']);
           assert.equal(actions.length, 2);
           assert.ok(actions.every(action => Math.abs(action.leftOffset) < 2 && Math.abs(action.rightOffset) < 2));

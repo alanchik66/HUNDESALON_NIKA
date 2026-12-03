@@ -14,9 +14,17 @@ import { stripLocalDevRefreshBootstrap } from './lib/production-dev-refresh.mjs'
 import { stripOwnedSiteLoaderMarkup } from './lib/production-site-loader.mjs';
 import { stampWeatherRuntimeVersions } from './lib/weather-asset-versions.mjs';
 import { annotateLocalizedPages } from './lib/page-copy-build.mjs';
+import { COPY_ENTRIES } from './lib/production-build-inputs.mjs';
+import { PREVIEW_BUILD_REFRESH_PATH, PREVIEW_BUILD_REFRESH_SCRIPT, PREVIEW_BUILD_VERSION } from './lib/preview-build-refresh.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dist = path.join(root, 'dist');
+const previewId = process.env.HUNDESALON_PREVIEW_BUILD_ID;
+if (previewId && !/^\.build-[a-zA-Z0-9]+$/.test(previewId)) throw new Error('Invalid local preview build directory.');
+const previewDirectory = previewId ? path.join(root, 'output/local-preview', previewId) : null;
+if (previewDirectory && path.relative(previewDirectory, fs.realpathSync(previewDirectory))) {
+  throw new Error('The local preview build directory must stay inside the project.');
+}
+const dist = previewDirectory ? path.join(previewDirectory, 'dist') : path.join(root, 'dist');
 const MAX_PAGES_FILE_BYTES = 24 * 1024 * 1024;
 
 const VERSIONED_ASSET_EXTENSIONS = new Set(['.css', '.js']);
@@ -63,41 +71,11 @@ const SKIP_RELATIVE_PATHS = new Set([
   '3d-weather-codrops-main/dist-widget/assets/Moon/moon_texture_web.png',
 ]);
 
-const copyEntries = [
-  'index.html',
-  '404.html',
-  'telegram-menu.html',
-  'reviews.html',
-  'assets',
-  'config',
-  'data',
-  'de',
-  'en',
-  'ru',
-  'uk',
-  'functions',
-  '3d-weather-codrops-main/dist-widget',
-  '.well-known',
-  '_headers',
-  '_redirects',
-  'robots.txt',
-  'llms.txt',
-  'sitemap.xml',
-  'sitemap-brand.xml',
-  'indexnow-key.txt',
-  'favicon.ico',
-  'site.webmanifest',
-  'sw.js',
-  'sp-push-worker-fb.js',
-  'browserconfig.xml',
-  'BingSiteAuth.xml',
-];
-
 function readIgnoredProductionPaths() {
   try {
     const output = execFileSync(
       'git',
-      ['ls-files', '--others', '-i', '--exclude-standard', '-z', '--', ...copyEntries],
+      ['ls-files', '--others', '-i', '--exclude-standard', '-z', '--', ...COPY_ENTRIES],
       {
         cwd: root,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -214,7 +192,8 @@ ensureLeafletVendorBundle();
 
 // Rebuild maintained weather modules before clearing the previous production bundle.
 // The historical runtime remains a verified vendor/baseline input for rollback.
-const weatherCandidate = path.join(root, 'output', 'weather-production');
+const weatherCandidate = previewDirectory
+  ? path.join(previewDirectory, 'weather') : path.join(root, 'output', 'weather-production');
 execFileSync(
   process.execPath,
   [path.join(root, '3d-weather-codrops-main', 'scripts', 'build.mjs'), '--out-dir', weatherCandidate],
@@ -224,9 +203,10 @@ const weatherManifest = JSON.parse(
   fs.readFileSync(path.join(root, '3d-weather-codrops-main', 'build-manifest.json'), 'utf8')
 );
 
-emptyDirectory(dist);
+if (previewDirectory) fs.mkdirSync(dist);
+else emptyDirectory(dist);
 
-for (const entry of copyEntries) {
+for (const entry of COPY_ENTRIES) {
   copyRecursive(path.join(root, entry), path.join(dist, entry));
 }
 
@@ -325,6 +305,9 @@ function stampDistAssetVersions(directory, version) {
       let next = original.replace(LOCAL_ASSET_REFERENCE, `$1?v=${version}$2`);
       // CSP blocks inline onload handlers, leaving deferred stylesheets stuck at media="print".
       next = next.replace(/\s+media="print"\s+onload="this\.media\s*=\s*'all'"/g, '');
+      if (previewDirectory && /^(?:de|en|ru|uk)[\\/]/.test(path.relative(dist, fullPath))) {
+        next = next.replace(/<\/head>/i, `<meta name="deploy-asset-version" content="${version}">\n<script defer src="${PREVIEW_BUILD_REFRESH_PATH}"></script>\n</head>`);
+      }
       if (next !== original) {
         fs.writeFileSync(fullPath, next, 'utf8');
         htmlFiles += 1;
@@ -515,6 +498,10 @@ function injectSiteLoader(directory, version) {
 }
 
 const assetVersion = deployAssetVersion();
+if (previewDirectory) {
+  if (!PREVIEW_BUILD_VERSION.test(assetVersion)) throw new Error('Invalid preview build version.');
+  fs.writeFileSync(path.join(dist, PREVIEW_BUILD_REFRESH_PATH.slice(1)), PREVIEW_BUILD_REFRESH_SCRIPT, 'utf8');
+}
 const versionedWeather = stampWeatherRuntimeVersions(dist, weatherManifest, assetVersion);
 minifyProductionAssets(dist);
 const stamped = stampDistAssetVersions(dist, assetVersion);
@@ -526,7 +513,7 @@ const siteLoaderFiles = injectSiteLoader(dist, assetVersion);
 annotateLocalizedPages(dist, assetVersion);
 assertLocalAssetVersions(dist, assetVersion);
 
-console.log('Production bundle created in dist/.');
+console.log(previewDirectory ? 'Local preview candidate built.' : 'Production bundle created in dist/.');
 console.log(`Asset cache version: ${assetVersion} (${stamped} HTML files stamped).`);
 console.log(
   `Weather runtime versioned: ${versionedWeather.files} maintained modules, ${versionedWeather.references} references.`

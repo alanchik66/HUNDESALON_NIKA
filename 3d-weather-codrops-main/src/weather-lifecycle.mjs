@@ -213,6 +213,23 @@ export const FORECAST_TILE_STYLES = `
   background: linear-gradient(135deg, #0b1720, #263445) !important;
 }
 
+.weather-header-dropdown__forecast-pill[data-forecast-date][data-forecast-weather='overcast'] {
+  --forecast-overcast-light: 151 162 169;
+  --forecast-overcast-shade: 36 46 57;
+  --forecast-overcast-base: #4c5964;
+
+  background:
+    radial-gradient(ellipse 103% 116% at 72% -16%, rgb(var(--forecast-overcast-light) / 32%), transparent),
+    radial-gradient(ellipse 114% 120% at -17% 81%, rgb(var(--forecast-overcast-shade) / 26%), transparent),
+    var(--forecast-overcast-base) !important;
+}
+
+.weather-header-dropdown__forecast-pill[data-forecast-weather='overcast'][data-forecast-period='night'] {
+  --forecast-overcast-light: 75 89 101;
+  --forecast-overcast-shade: 19 26 36;
+  --forecast-overcast-base: #26313d;
+}
+
 .weather-forecast-card .weather-forecast-card__weekday {
   font-size: clamp(12px, 3.2vw, 14px);
   color: #fff1d9;
@@ -683,8 +700,7 @@ export const HEADER_WEATHER_RECOVERY_STYLES = `
 }
 .weather-scene-recovery__cloud:nth-child(2) { left: 24%; top: 8%; opacity: .45; }
 .weather-scene-recovery__cloud:nth-child(3) { left: 62%; top: -8%; opacity: .4; filter: brightness(1.12) saturate(.72); }
-.weather-scene-recovery:is(.weather-scene-recovery--rainy,.weather-scene-recovery--snowy,.weather-scene-recovery--foggy) .weather-scene-recovery__cloud,
-.weather-scene-recovery__clouds--overcast .weather-scene-recovery__cloud {
+.weather-scene-recovery:is(.weather-scene-recovery--rainy,.weather-scene-recovery--snowy,.weather-scene-recovery--foggy) .weather-scene-recovery__cloud {
   background-image: url('/assets/images/weather/cloud-deck-hd.webp');
 }
 .weather-scene-recovery:is(.weather-scene-recovery--rainy,.weather-scene-recovery--stormy) .weather-scene-recovery__cloud {
@@ -696,26 +712,30 @@ export const HEADER_WEATHER_RECOVERY_STYLES = `
 }
 .weather-scene-recovery--unknown .weather-scene-recovery__cloud { filter: brightness(.65) saturate(.4); }
 .weather-scene-recovery--foggy .weather-scene-recovery__clouds { inset: 14% -13% -17%; opacity: .58; filter: blur(3px); }
-.weather-scene-recovery__clouds--overcast { inset: -11% -7% -4%; }
-.weather-scene-recovery__clouds--overcast .weather-scene-recovery__cloud {
-  width: 65%; height: 99%; left: -7%; top: 13%; opacity: .53;
-  transform-origin: 50% 32%; transform: scale(1.02, .87);
-  filter: brightness(.92) saturate(.66);
+.weather-scene-recovery__overcast-surface {
+  --overcast-light: 195 204 213;
+  --overcast-mid: 117 128 140;
+  --overcast-dark: 35 46 58;
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 70% 26%, rgb(var(--overcast-light) / 17%), transparent 72%),
+    radial-gradient(ellipse at 8% 68%, rgb(var(--overcast-dark) / 15%), transparent 72%),
+    linear-gradient(164deg, rgb(var(--overcast-mid) / 14%), rgb(var(--overcast-mid) / 23%));
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 23% 72%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 23% 72%, transparent);
 }
-.weather-scene-recovery__clouds--overcast .weather-scene-recovery__cloud:nth-child(2) {
-  left: 25%; top: 6%; width: 63%; opacity: .49; transform: scale(1.11, .77);
-  filter: brightness(1.1) saturate(.72);
+.weather-scene-recovery--night .weather-scene-recovery__overcast-surface {
+  --overcast-light: 89 105 121;
+  --overcast-mid: 55 66 82;
+  --overcast-dark: 14 21 32;
 }
-.weather-scene-recovery__clouds--overcast .weather-scene-recovery__cloud:nth-child(3) {
-  left: 63%; top: 18%; width: 57%; opacity: .24; transform: scale(1.1, .61);
-  filter: brightness(.86) saturate(.62);
+.weather-scene-recovery--unknown .weather-scene-recovery__overcast-surface {
+  --overcast-light: 127 139 150;
+  --overcast-mid: 80 93 105;
 }
-.weather-scene-recovery--night .weather-scene-recovery__clouds--overcast .weather-scene-recovery__cloud:nth-child(n),
 .weather-scene-recovery--night:is(.weather-scene-recovery--rainy,.weather-scene-recovery--snowy,.weather-scene-recovery--stormy) .weather-scene-recovery__cloud:nth-child(n) {
   filter: brightness(.39) sepia(.25) saturate(.9) hue-rotate(156deg);
-}
-.weather-scene-recovery--unknown .weather-scene-recovery__clouds--overcast .weather-scene-recovery__cloud:nth-child(n) {
-  filter: brightness(.61) saturate(.55);
 }
 [data-weather-cloud-field][data-weather-cloud-appearance='broken'] .weather-scene-recovery__cloud {
   width: 52%; height: 118%; transform-origin: 50% 33%;
@@ -797,8 +817,14 @@ export function resolveWeatherSceneFallback(weather, { getSolarPhase, now = Date
     : Number.isFinite(appearanceTime) ? null
       : current.is_day === 0 || current.is_day === '0' ? true : current.is_day === 1 || current.is_day === '1' ? false : null;
   const kind = resolveWeatherHazard(code, text) || (code === 1000 || /sunny|clear/.test(text) ? 'clear' : 'cloudy');
-  const overcast = kind === 'cloudy' && (code === 1009 || /overcast/.test(text));
-  return { kind, night, overcast, clouds: resolveCloudAppearance ? resolveCloudAppearance(weather).opacity > 0 : kind !== 'clear' || Number(cover) > 0, orb: kind === 'clear' || code === 1003 || /partly/.test(text), precipitation: ['rainy', 'snowy', 'stormy'].includes(kind) };
+  const overcast = kind === 'cloudy' && (code === 1009 || code === 3 || /overcast|covered sky|пасмур|похмур|bedeckt/.test(text));
+  const clouds = !overcast && (resolveCloudAppearance
+    ? resolveCloudAppearance(weather).opacity > 0 : kind !== 'clear' || Number(cover) > 0);
+  return {
+    kind, night, overcast, clouds,
+    orb: !overcast && (kind === 'clear' || code === 1003 || /partly/.test(text)),
+    precipitation: ['rainy', 'snowy', 'stormy'].includes(kind),
+  };
 }
 
 let fallbackCloudModule;
@@ -825,11 +851,14 @@ export function renderWeatherSceneFallback(jsx, { weatherData, embedded, variant
   const children = [];
   // The header panel's Sun and Moon are shared shell overlays, not duplicate icons.
   if (layer !== 'clouds' && model.orb && !(embedded && variant === 'header-panel')) children.push(jsx('span', { className: 'weather-scene-recovery__orb' }, 'orb'));
-  const overcastDeck = model.overcast && model.clouds;
-  const cloudAppearance = !model.clouds ? undefined : overcastDeck ? 'overcast'
+  const overcastDeck = model.overcast;
+  const cloudAppearance = overcastDeck ? 'overcast' : !model.clouds ? undefined
     : model.kind === 'clear' || model.kind === 'cloudy' ? 'broken' : model.kind;
+  if (layer !== 'effects' && overcastDeck) children.push(jsx('div', {
+    className: 'weather-scene-recovery__overcast-surface',
+  }, 'overcast'));
   if (layer !== 'effects' && model.clouds) children.push(jsx('div', {
-    className: `weather-scene-recovery__clouds${overcastDeck ? ' weather-scene-recovery__clouds--overcast' : ''}`,
+    className: 'weather-scene-recovery__clouds',
     ref: cloudRef || fallbackCloudRef(weatherData),
     children: [0, 1, 2].map(key => jsx('span', { className: 'weather-scene-recovery__cloud' }, key)),
   }, 'clouds'));
@@ -1111,12 +1140,12 @@ export function createRecoverableScene(React, jsx, load, environment = globalThi
       const primaryVisible = this.state.generationReady && !recovering;
       const header = props.embedded && props.variant === 'header-panel';
       const overcastDeck = visualFallback?.props?.['data-weather-overcast-deck'] !== undefined;
-      const screenClouds = props.embedded && ['header', 'header-panel'].includes(props.variant) &&
+      const screenClouds = overcastDeck || props.embedded && ['header', 'header-panel'].includes(props.variant) &&
         Boolean(visualFallback?.props?.['data-weather-cloud-appearance']);
-      // The cloud deck occupies a stable screen layer across WebGL startup and
-      // recovery. The primary renderer still paints precipitation and light.
+      // The field stays on screen across WebGL startup and recovery.
+      // The primary renderer still paints precipitation and light.
       const cloudField = screenClouds
-        ? renderWeatherSceneFallback(jsx, { ...props, layer: 'clouds', cloudRef: this.screenCloudRef(props.weatherData) }) : null;
+        ? renderWeatherSceneFallback(jsx, { ...props, layer: 'clouds', cloudRef: overcastDeck ? undefined : this.screenCloudRef(props.weatherData) }) : null;
       const showFallback = Boolean(visualFallback && (recovering || !primaryVisible && (!header || overcastDeck)));
       const recovery = showFallback || this.state.error
         ? screenClouds ? renderWeatherSceneFallback(jsx, { ...props, layer: 'effects' }, fallback) : visualFallback

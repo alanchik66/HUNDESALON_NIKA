@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const instance = path.join(root, 'output', 'local-site-admin');
 const runtime = path.join(instance, 'runtime');
+const site = path.join(root, 'output', 'local-preview', 'site');
 const cli = path.join(root, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 const db = 'f5c3ffe4-824a-4c24-838b-282349991f70';
 const host = '127.0.0.1';
@@ -13,7 +14,7 @@ const port = '8796';
 
 // The isolated Pages configuration has no remote bindings or account credentials.
 async function prepare() {
-  await access(path.join(root, 'dist', 'index.html'));
+  await access(path.join(site, 'index.html'));
   await mkdir(runtime, { recursive: true });
   // Pages finds the nearest package.json when choosing where to load its runtime configuration.
   await writeFile(path.join(runtime, 'package.json'), '{"private":true}\n');
@@ -31,7 +32,7 @@ async function prepare() {
     `database_id = "${db}"`, `preview_database_id = "${db}"`,
   ].join('\n');
   await writeFile(path.join(runtime, 'wrangler.toml'), [
-    'name = "nika-owner-offline"', 'pages_build_output_dir = "../../../dist"',
+    'name = "nika-owner-offline"', 'pages_build_output_dir = "../../local-preview/site"',
     'compatibility_date = "2026-08-08"', 'compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]',
     '[[d1_databases]]', binding, '[[env.preview.d1_databases]]', binding,
     '[env.preview.vars]', 'PAYMENTS_ONLINE_ENABLED = "false"', '',
@@ -69,7 +70,7 @@ try {
   stage = 'serve';
   // Wrangler reads this value as a secret from the child environment, never from a CLI argument.
   await run([
-    'pages', 'dev', path.join(root, 'dist'), '--d1', 'CHAT_DB=' + db,
+    'pages', 'dev', site, '--d1', 'CHAT_DB=' + db,
     '--ip', host, '--port', port, '--inspector-port', '0', ...state, '--log-level', 'error',
   ], { ...env, CLOUDFLARE_INCLUDE_PROCESS_ENV: 'true', SITE_ADMIN_KEY: key });
 } catch {

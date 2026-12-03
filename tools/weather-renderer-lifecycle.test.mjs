@@ -793,7 +793,8 @@ test('the visual recovery model uses condition codes across locales and leaves m
     const model = resolveWeatherSceneFallback(weather(code));
     assert.equal(model.kind, kind);
     assert.equal(model.night, null, 'a local time string alone cannot determine the day or night across Earth');
-    assert.equal(model.clouds, kind !== 'clear');
+    assert.equal(model.overcast, code === 1009);
+    assert.equal(model.clouds, kind !== 'clear' && !model.overcast);
   }
   assert.equal(resolveWeatherSceneFallback(weather(1000, 'Clear', 1)).night, false, 'a valid provider flag remains usable without astronomy');
   assert.equal(resolveWeatherSceneFallback(weather(1000, 'Clear', '0')).night, true);
@@ -1440,24 +1441,37 @@ test('header startup retains one real cloud field and renders only a healthy Can
   h.boundary.componentWillUnmount(); assert.equal(h.timers.size, 0); assert.equal(h.listeners.size, 0);
 });
 
-test('header overcast keeps the same cloud field before and after the first healthy frame', () => {
-  const h = recoveryHarness({ embedded: true, variant: 'header-panel' });
-  h.weather.current.cloud = 100;
-  h.weather.current.condition = { code: 1009, text: 'Overcast' };
-  const initial = recoveryVisuals(h.boundary);
-  assert.equal(initial.tree.props['data-weather-scene-owner'], 'fallback');
-  assert.equal(initial.primary.props.style.opacity, 0);
-  assert.equal(initial.cloudField.props['data-weather-overcast-deck'], '');
-  assert.match(initial.cloudField.props.children[0].props.className, /__clouds--overcast/);
-  assert.deepEqual(initial.fallback.props.children, [], 'no duplicate fallback clouds or embedded celestial bodies');
-  initial.scene.props.onSceneReady(h.weather);
-  const ready = recoveryVisuals(h.boundary);
-  assert.equal(ready.tree.props['data-weather-scene-owner'], 'primary');
-  assert.equal(ready.primary.props.style.opacity, 1);
-  assert.equal(ready.primary.props.style.transition, 'none');
-  assert.equal(ready.cloudField.props.children[0].props.ref, initial.cloudField.props.children[0].props.ref);
-  assert.equal(ready.fallback, undefined);
-  h.boundary.componentWillUnmount();
+test('overcast uses one diffuse surface before and after the first healthy frame', () => {
+  for (const [variant, condition] of [
+    ['header', { code: 3 }],
+    ['header-panel', { code: 1009, text: 'Overcast' }],
+    ['default', { text: 'Пасмурно' }],
+  ]) {
+    const h = recoveryHarness({ embedded: variant !== 'default', variant });
+    h.weather.current.cloud = 100;
+    h.weather.current.condition = condition;
+    const initial = recoveryVisuals(h.boundary);
+    assert.equal(initial.tree.props['data-weather-scene-owner'], 'fallback');
+    assert.equal(initial.primary.props.style.opacity, 0);
+    assert.equal(initial.scene.props.externalClouds, true);
+    assert.equal(initial.cloudField.props['data-weather-overcast-deck'], '');
+    assert.deepEqual(initial.cloudField.props.children.map(child => child.props.className),
+      ['weather-scene-recovery__overcast-surface']);
+    assert.equal(initial.cloudField.props.children[0].props.ref, undefined);
+    assert.deepEqual(initial.fallback.props.children, []);
+    initial.scene.props.onSceneReady(h.weather);
+    const ready = recoveryVisuals(h.boundary);
+    assert.equal(ready.tree.props['data-weather-scene-owner'], 'primary');
+    assert.equal(ready.primary.props.style.opacity, 1);
+    assert.equal(ready.cloudField.props.children[0].props.className, initial.cloudField.props.children[0].props.className);
+    assert.equal(ready.fallback, undefined);
+    h.boundary.lost({ target: {} });
+    const lost = recoveryVisuals(h.boundary);
+    assert.equal(lost.cloudField.props.children[0].props.className, 'weather-scene-recovery__overcast-surface');
+    assert.equal(lost.primary.props.style.opacity, 0);
+    assert.deepEqual(lost.fallback.props.children, []);
+    h.boundary.componentWillUnmount();
+  }
 });
 
 test('context loss and retry retain one visible recovery owner until a new healthy generation is ready', () => {

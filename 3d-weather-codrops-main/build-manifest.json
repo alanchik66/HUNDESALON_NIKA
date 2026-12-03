@@ -12,7 +12,7 @@
       "source": "src/scene.mjs",
       "output": "Scene3D-Cdhk74W6.mjs",
       "baselineSha256": "2bd48be805f56933124942a8164d7708543dccb268b5eccbd6525601e6fae09d",
-      "canonicalSha256": "ca50ee0fd98d1914586d3b7082a14d68e6d7bbfefbc921ff8b8f991c694144e5",
+      "canonicalSha256": "eacbcf2c9ab9c09c51c0c67f547dcd2936ba96a9d6f4912df0f9e43acea54d5c",
       "recoveredNames": {
         "e": "toInteropDefault",
         "t": "getJsxRuntime",
@@ -206,7 +206,7 @@
       "source": "src/weather-lifecycle.mjs",
       "output": "weather-lifecycle.mjs",
       "baselineSha256": null,
-      "canonicalSha256": "7b2135a31bbb01c3e7ac96dc52dbf22c48ec11beb743815fa6ee73ac6740c414",
+      "canonicalSha256": "59667b2234889cdcd99250ee5cf3a6eae417b5d69f1301064354508b8fcf65c6",
       "recoveredNames": {},
       "initialEquivalent": false
     }

@@ -206,7 +206,7 @@ export default [
     },
   },
   {
-    files: ['functions/_lib/site-settings.js'],
+    files: ['functions/_lib/site-settings.js', 'functions/_lib/booking-status.js'],
     languageOptions: { ecmaVersion: 2025 },
   },
 ];

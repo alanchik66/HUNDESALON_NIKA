@@ -18,6 +18,7 @@ import {
   readFormDataBody,
   readJsonBody,
 } from './_lib/http-security.js';
+import { bookingClosedResponse, bookingIsOpen } from './_lib/booking-status.js';
 
 /**
  * Structured logging for production functions.
@@ -670,9 +671,10 @@ export async function fulfillPaidBookingOrder(ctx, candidate) {
   return { ok: required.every(kind => jobs.some(job => job.kind === kind && job.state === 'completed')) };
 }
 
-async function handleSubmission(ctx, options = {}) {
+export async function handleSubmission(ctx, options = {}) {
   const { request, env } = ctx;
   const trustedPaymentOrder = options.trustedPaymentOrder;
+  const bookingOpen = options.bookingOpen ?? bookingIsOpen;
 
   /* ── Allow only POST ──────────────────────────────────────── */
   if (request.method !== 'POST') {
@@ -699,7 +701,6 @@ async function handleSubmission(ctx, options = {}) {
   if (rateLimited) {
     return jsonResponse({ success: false, message: 'Too many requests. Please try again later.' }, 429, origin);
   }
-
   /* ── Parse form data ───────────────────────────────────────── */
   let fields;
   try {
@@ -718,6 +719,18 @@ async function handleSubmission(ctx, options = {}) {
   }
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
     return jsonResponse({ success: false, message: 'Invalid request body' }, 400, origin);
+  }
+  const requestedFormType = sanitizeLimit(fields.form_type, 40).toLowerCase();
+  const formType = ['booking', 'contact', 'feedback', CLIENT_REGISTRATION_FORM_TYPE].includes(requestedFormType)
+    ? requestedFormType
+    : 'contact';
+  if (
+    !bookingOpen &&
+    !trustedPaymentOrder &&
+    !options.preparePayment &&
+    (formType === 'booking' || formType === CLIENT_REGISTRATION_FORM_TYPE)
+  ) {
+    return bookingClosedResponse(origin);
   }
 
   /* ── Turnstile verification (bot protection) ───────────────── */
@@ -767,10 +780,6 @@ async function handleSubmission(ctx, options = {}) {
   const message = sanitizeLimit(fields.message, 2000);
   const requestedLang = sanitizeLimit(fields.lang, 2).toLowerCase();
   const lang = ['de', 'en', 'ru', 'uk'].includes(requestedLang) ? requestedLang : 'de';
-  const requestedFormType = sanitizeLimit(fields.form_type, 40).toLowerCase();
-  const formType = ['booking', 'contact', 'feedback', CLIENT_REGISTRATION_FORM_TYPE].includes(requestedFormType)
-    ? requestedFormType
-    : 'contact';
   const service = sanitizeLimit(fields.service, 240);
   const servicePrice = sanitizeLimit(fields.service_price, 80);
   const serviceCategory = sanitizeLimit(fields.service_category, 180);

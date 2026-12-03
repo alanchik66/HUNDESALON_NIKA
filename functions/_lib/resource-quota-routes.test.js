@@ -5,7 +5,7 @@ import { onRequest as seo } from '../seo-generate.js';
 import { handleMessageDraft as draft } from './draft-service.js';
 import { onRequestGet as gifs } from '../api/ai-chat-gifs.js';
 import { onRequest as upload, onRequestChunk as uploadChunk } from '../api/ai-chat-upload.js';
-import { onRequest as bookingUpload } from '../upload.js';
+import { handleBookingUpload } from '../upload.js';
 import { createOneDriveUploadTicket, signOneDriveUploadUrl } from './onedrive.js';
 import { withResourceQuotaDatabase } from '../../tools/lib/resource-quota-test-db.mjs';
 
@@ -203,10 +203,13 @@ test('upload admission missing schema fails before OneDrive token or folder work
   form.set('upload_session_id', 'booking-session-1234567890');
   assert.equal(
     (
-      await bookingUpload({
-        request: new Request(origin + '/upload', { method: 'POST', headers: { Origin: origin }, body: form }),
-        env,
-      })
+      await handleBookingUpload(
+        {
+          request: new Request(origin + '/upload', { method: 'POST', headers: { Origin: origin }, body: form }),
+          env,
+        },
+        { bookingOpen: true }
+      )
     ).status,
     503
   );

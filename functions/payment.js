@@ -22,6 +22,7 @@ import {
 import { preparePaymentBooking } from './sendmail.js';
 import { berlinLocalToUtc } from './_lib/booking-calendar.js';
 import { getEnvValue, getGoogleCalendarBusyIntervals } from './_lib/platform-integrations.js';
+import { bookingClosedResponse, bookingIsOpen } from './_lib/booking-status.js';
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 const DEPOSIT_NAMES = Object.freeze({
@@ -58,13 +59,17 @@ function checkoutResult(order, token) {
   };
 }
 
-export async function onRequest(ctx) {
+export function onRequest(ctx) {
+  return handlePaymentRequest(ctx);
+}
+
+export async function handlePaymentRequest(ctx, { bookingOpen = bookingIsOpen } = {}) {
   const { request, env } = ctx;
   const config = paymentConfiguration(env);
   if (request.method === 'GET') {
     return respond({
       success: true,
-      onlineEnabled: config.enabled,
+      onlineEnabled: bookingOpen && config.enabled,
       amountCents: config.amount,
       currency: config.currency,
       depositLabel: (config.amount / 100).toFixed(2) + ' EUR',
@@ -148,6 +153,11 @@ export async function onRequest(ctx) {
     } else {
       if (fields.resume === true)
         return respond({ success: false, message: 'Payment request could not be resumed' }, 403, origin);
+      if (!bookingOpen) {
+        const response = bookingClosedResponse(origin);
+        response.headers.set('Referrer-Policy', 'no-referrer');
+        return response;
+      }
       const prepared = await preparePaymentBooking({
         request: new Request(request.url, {
           method: 'POST',

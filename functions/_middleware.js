@@ -58,6 +58,7 @@ function withSecurityHeaders(response, url) {
     const policy = headers.get('Content-Security-Policy');
     const directives = policy.split(';').map(directive => directive.trim());
     headers.set('Content-Security-Policy', directives.filter(directive => directive !== 'upgrade-insecure-requests').join('; '));
+    headers.set('Cache-Control', 'private, no-store');
   }
 
   return new Response(response.body, {

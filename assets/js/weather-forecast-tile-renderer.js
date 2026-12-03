@@ -19,7 +19,7 @@ const SKY_PALETTES = {
   clear:          { code: 1000, cover: 6,   tint: '#aebfca', shade: .24, sky: '66, 116, 153', sun: true },
   'partly-cloudy': { code: 1003, cover: 42,  tint: '#afc6ce', shade: .25, sky: '68, 115, 150', sun: true },
   cloudy:         { code: 1006, cover: 73,  tint: '#a2aeb9', shade: .31, sky: '89, 109, 128' },
-  overcast:       { code: 1009, cover: 96,  tint: '#708091', shade: .48, sky: '87, 100, 117' },
+  overcast:       { code: 1009, cover: 96,  sky: '151, 162, 169' },
   rain:           { code: 1183, cover: 87,  tint: '#596d82', shade: .59, sky: '51, 79, 104', particles: 'rain' },
   fog:            { code: 1135, cover: 76,  tint: '#a9bdc1', shade: .48, sky: '112, 137, 143' },
   snow:           { code: 1213, cover: 82,  tint: '#a1b6ca', shade: .35, sky: '92, 123, 153', particles: 'snow' },
@@ -29,7 +29,7 @@ const NIGHT_PALETTES = {
   clear:          { tint: '#344861', shade: .78, sky: '33, 48, 80' },
   'partly-cloudy': { tint: '#3e536d', shade: .80, sky: '35, 54, 80' },
   cloudy:         { tint: '#405063', shade: .82, sky: '33, 45, 59' },
-  overcast:       { tint: '#384657', shade: .85, sky: '33, 42, 55' },
+  overcast:       { sky: '75, 89, 101' },
   rain:           { tint: '#324b61', shade: .84, sky: '32, 48, 64' },
   fog:            { tint: '#506578', shade: .76, sky: '40, 55, 66' },
   snow:           { tint: '#49637c', shade: .78, sky: '41, 58, 76' },
@@ -50,11 +50,6 @@ const CLOUD_LAYERS = {
     { texture: 'deck', centers: [.56], y: .24, width: 1.55, height: .64, opacity: .59, drift: .20 },
     { texture: 'cumulus', centers: [.25, .92], y: .53, width: .82, height: .60, opacity: .88, drift: .35 },
     { texture: 'deck', centers: [.50], y: .77, width: 1.56, height: .66, opacity: .51, drift: .50 },
-  ],
-  overcast: [
-    { texture: 'deck', centers: [.51], y: .20, width: 1.78, height: 1.08, opacity: .81, drift: .17 },
-    { texture: 'deck', centers: [.61], y: .51, width: 1.89, height: 1.22, opacity: .92, drift: .30 },
-    { texture: 'deck', centers: [.36], y: .85, width: 1.69, height: .85, opacity: .46, drift: .45 },
   ],
   rain: [
     { texture: 'deck', centers: [.51], y: .20, width: 1.62, height: .91, opacity: .75, drift: .21 },
@@ -153,7 +148,7 @@ function createScene(tile, style, time) {
   const random = randomSource(tile.seed);
   const cover = Number.isFinite(tile.cover) ? clamp(tile.cover, 0, 100) : style.cover;
   const appearance = resolveCloudAppearance({ current: { cloud: cover, condition: { code: style.code } } });
-  const layers = tile.kind === 'clear' && cover < 4 ? [] : CLOUD_LAYERS[tile.kind];
+  const layers = tile.kind === 'clear' && cover < 4 ? [] : (CLOUD_LAYERS[tile.kind] ?? []);
   const puffs = layers.flatMap((layer, band) => layer.centers.map(center => ({
     band, texture: layer.texture, drift: layer.drift,
     x: center + (random() - .5) * .14,
@@ -194,6 +189,23 @@ function createScene(tile, style, time) {
 
 function atmosphere(context, frame, style, scene) {
   const { width, height, time } = frame;
+  if (scene.kind === 'overcast') {
+    // Both gradients enter from outside the tile and fade into the sky beneath them.
+    context.save();
+    context.scale(width, height);
+    const light = context.createRadialGradient(.72, -.16, 0, .72, -.16, 1.08);
+    light.addColorStop(0, `rgba(${style.sky}, .26)`);
+    light.addColorStop(1, `rgba(${style.sky}, 0)`);
+    context.fillStyle = light;
+    context.fillRect(0, 0, 1, 1);
+    const shade = context.createRadialGradient(-.17, .81, 0, -.17, .81, 1.14);
+    shade.addColorStop(0, 'rgba(24, 34, 43, .22)');
+    shade.addColorStop(1, 'rgba(24, 34, 43, 0)');
+    context.fillStyle = shade;
+    context.fillRect(0, 0, 1, 1);
+    context.restore();
+    return;
+  }
   const breath = Math.sin(time * .26 + scene.phase) * .013;
   const sky = context.createRadialGradient(width * .62, height * .52, 0,
     width * .63, height * .56, Math.max(height * .91, width * .72));

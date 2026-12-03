@@ -6,26 +6,32 @@ function connectVisitorActions() {
   const locale = /^\/(de|en|ru|uk)(?:\/|$)/.exec(location.pathname)?.[1];
   if (!locale) return;
   const base = official + '/' + locale + '/';
+  const bookingPath = '/' + locale + '/onlayn-bronirovanie';
+  const bookingPage = location.pathname.replace(/\.html$/, '') === bookingPath;
   const copy = {
     de: {
       booking: 'Termin auf der Salonwebsite buchen', contact: 'Nachricht auf der Salonwebsite schreiben',
       review: 'Salon auf der Salonwebsite bewerten', newsletter: 'Newsletter auf der Salonwebsite abonnieren',
       chat: 'Zur Hilfe-Schaltfläche auf der Salonwebsite', price: 'Zur Buchung diese Leistung auf der Salonwebsite erneut auswählen',
+      previewBooking: 'Vorschau der Buchung. Ihre Eingaben werden nicht gesendet.',
     },
     en: {
       booking: 'Book an appointment on the salon website', contact: 'Write to the salon on its website',
       review: 'Leave a review on the salon website', newsletter: 'Subscribe on the salon website',
       chat: 'Go to the Help button on the salon website', price: 'Continue booking by selecting the service again on the salon website',
+      previewBooking: 'Booking preview. Your entries are not sent.',
     },
     ru: {
       booking: 'Записаться на сайте салона', contact: 'Написать на сайте салона',
       review: 'Оставить отзыв на сайте салона', newsletter: 'Подписаться на сайте салона',
       chat: 'Перейти к кнопке «Помощь» на сайте салона', price: 'Для записи выберите услугу ещё раз на сайте салона',
+      previewBooking: 'Предпросмотр записи. Введённые данные не отправляются.',
     },
     uk: {
       booking: 'Записатися на сайті салону', contact: 'Написати на сайті салону',
       review: 'Залишити відгук на сайті салону', newsletter: 'Підписатися на сайті салону',
       chat: 'Перейти до кнопки «Допомога» на сайті салону', price: 'Для запису виберіть послугу ще раз на сайті салону',
+      previewBooking: 'Попередній перегляд запису. Введені дані не надсилаються.',
     },
   }[locale];
   const routes = {
@@ -35,9 +41,10 @@ function connectVisitorActions() {
   };
   const section = { booking: 'booking', price: 'booking', contact: 'contacts', review: 'reviews', newsletter: 'newsletter', chat: 'aiChat' };
   const disabled = new Set((document.documentElement.dataset.disabledSections || '').split(' '));
+  if (!disabled.has('booking')) document.documentElement.dataset.previewLocalBooking = 'true';
   const bookingControls = '#open-booking-btn,.select-service-btn,.online-order-btn,[data-price-modal-booking],[data-client-registration-booking],[data-open-booking]';
   const selector = [
-    'form[action="/sendmail"]', 'form[action="/subscribe"]', '.hn-ai-launcher', bookingControls,
+    'form[action="/sendmail"]', 'form[action="/subscribe"]', '.hn-ai-launcher', bookingControls, 'a.header-online-btn[href]',
   ].join(',');
   const mark = 'data-preview-visitor-action';
   let priceRoute = routes.price;
@@ -71,15 +78,39 @@ function connectVisitorActions() {
   }
 
   function adapt(el) {
+    if (el.matches('a.header-online-btn[href]')) {
+      if (disabled.has('booking')) return;
+      const target = new URL(el.href);
+      if (target.origin === location.origin && target.pathname.replace(/\.html$/, '') === bookingPath) {
+        target.search = '';
+        target.hash = '#open-booking-btn';
+        el.setAttribute('data-preview-booking-entry', '');
+        if (el.href !== target.href) el.href = target.href;
+      }
+      return;
+    }
     if (priceNotes.has(el) && el.isConnected) syncPriceLink(el);
     if (el.hasAttribute(mark) || !el.isConnected) return;
     const action = actionFor(el);
     if (disabled.has(section[action]) || (action === 'price' && disabled.has('prices'))) return;
+    if (bookingPage && el.matches('button#open-booking-btn')) return;
     const link = document.createElement('a');
     link.href = base + (action === 'price' ? priceRoute : routes[action]);
     link.setAttribute(mark, action);
     link.referrerPolicy = 'no-referrer';
 
+    if (bookingPage && el.matches('#booking-modal:not([data-price-booking-flow]) #booking-form')) {
+      el.setAttribute(mark, action);
+      el.setAttribute('data-preview-booking', '');
+      const submit = el.querySelector('button[type="submit"], input[type="submit"]');
+      link.className = submit?.className || 'btn-neon';
+      link.textContent = copy.booking;
+      if (submit) submit.replaceWith(link);
+      else el.append(link);
+      const hint = el.querySelector('.booking-payment-hint');
+      if (hint) hint.textContent = copy.previewBooking;
+      return;
+    }
     if (el.matches('form')) {
       // The site's setup still uses the original form to initialise other page controls.
       el.setAttribute(mark, action);
@@ -108,11 +139,15 @@ function connectVisitorActions() {
         link.setAttribute(attr.name, attr.value);
       }
     }
-    const original = el.getAttribute('aria-label') || el.textContent.trim();
-    link.setAttribute('aria-label', action === 'chat' || !original ? copy[action] : original + '. ' + copy[action]);
     link.title = copy[action];
-    link.append(...Array.from(el.childNodes));
-    if (!link.hasChildNodes()) link.textContent = copy[action];
+    if (el.matches('button#open-booking-btn')) {
+      link.textContent = copy[action];
+    } else {
+      const original = el.getAttribute('aria-label') || el.textContent.trim();
+      link.setAttribute('aria-label', action === 'chat' || !original ? copy[action] : original + '. ' + copy[action]);
+      link.append(...Array.from(el.childNodes));
+      if (!link.hasChildNodes()) link.textContent = copy[action];
+    }
     el.replaceWith(link);
   }
 
@@ -126,11 +161,26 @@ function connectVisitorActions() {
     for (const record of records) {
       if (record.type === 'childList') record.addedNodes.forEach(scan);
       else if (priceNotes.has(record.target)) syncPriceLink(record.target);
+      else if (record.target.matches('a.header-online-btn[href]')) adapt(record.target);
     }
   }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'hidden'] });
   scan(document.documentElement);
+  document.addEventListener('submit', event => {
+    if (!event.target.matches('#booking-form[data-preview-booking]')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
   // Keep the link's native action, including opening in another tab, ahead of local modal handlers.
   document.addEventListener('click', event => {
+    if (bookingPage && event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+      event.target.closest?.('[data-preview-booking-entry]')) {
+      const trigger = document.querySelector('button#open-booking-btn:not(:disabled, [aria-disabled="true"], [hidden], [inert])');
+      if (trigger) {
+        event.preventDefault();
+        trigger.click();
+      }
+      return;
+    }
     if (event.target.closest?.('[data-category-id]')) {
       priceRoute = categoryDestination(event.target);
       const booking = document.querySelector('a[data-price-modal-booking][' + mark + ']');

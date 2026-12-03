@@ -103,27 +103,20 @@ function HeaderCloudBanks({ appearance, isNight }) {
   const { viewport } = N();
   const width = Math.min(42, Math.max(8, viewport.width));
   const height = Math.min(12, Math.max(5, viewport.height));
-  const overcast = appearance.condition === 'overcast';
   const deck = cloudMotion.resolveCloudSpriteFamily(appearance) === 'deck';
-  const banks = overcast ? [
-    { band: 0, segments: 11, x: -.31, y: .08, z: -2.6, width: .29, height: .13, volume: .133, color: isNight ? '#4b5663' : '#aab4bd', opacity: .92 },
-    { band: 1, segments: 12, x: .06, y: .23, z: -3.8, width: .39, height: .14, volume: .16, color: isNight ? '#626d78' : '#d6dce1', opacity: 1 },
-    { band: 0, segments: 8, x: .37, y: .045, z: -1.8, width: .17, height: .10, volume: .10, color: isNight ? '#424d58' : '#9daab3', opacity: .76 },
-    { band: 2, segments: 6, x: -.19, y: .39, z: -5.2, width: .32, height: .10, volume: .11, color: isNight ? '#505d6b' : '#bdc8d1', opacity: .62 },
-  ] : [
+  const banks = [
     { band: 0, segments: 8, x: .21, y: .04, z: -1.7, width: .17, height: .13, volume: .10, color: isNight ? '#788494' : '#eef3f8', opacity: 1 },
     { band: 1, segments: 9, x: -.22, y: .15, z: -3.4, width: .23, height: .14, volume: .118, color: isNight ? '#788492' : '#ecf1f5', opacity: 1 },
     { band: 0, segments: 5, x: -.45, y: -.04, z: -2.1, width: .12, height: .10, volume: .075, color: isNight ? '#616d7d' : '#cdd9e2', opacity: .8 },
     { band: 2, segments: 7, x: .20, y: .28, z: -4.8, width: .31, height: .10, volume: .115, color: isNight ? '#748397' : '#e5edf5', opacity: .91 },
   ];
-  const intensity = overcast ? .50 : .88;
   return React.createElement('group', { renderOrder: 2 },
     React.createElement(h, { material: d, texture: deck ? deckTexture : cumulusTexture }, banks.map((bank, index) =>
       React.createElement(WeatherCloudLayer, {
         key: index, band: bank.band, segments: bank.segments, puffGrowth: .4,
         fade: 17, smallestVolume: .66, levelTexture: deck,
         bounds: [width * bank.width, height * bank.height, 1.4],
-        volume: width * bank.volume, color: bank.color, opacity: intensity * bank.opacity,
+        volume: width * bank.volume, color: bank.color, opacity: .88 * bank.opacity,
         position: [width * bank.x, height * bank.y, bank.z],
       }),
     )));
@@ -1383,8 +1376,9 @@ var MOON_ALPHA_VIDEO_URL = new URL(
           children: [
             (() => {
               let e = isPartlyCloudy(c) || l === `sunny` && cloudAppearance.coverage > 0;
-              if ((u || d) && (cloudAppearance.condition === 'overcast' ||
-                cloudAppearance.condition === 'broken' && (cloudAppearance.measured || e || l === 'cloudy'))) {
+              // The continuous overcast surface is composed by the lifecycle outside the canvas.
+              if (cloudAppearance.condition === 'overcast') return null;
+              if ((u || d) && cloudAppearance.condition === 'broken' && (cloudAppearance.measured || e || l === 'cloudy')) {
                 return !externalClouds && cloudAppearance.opacity > 0 ? React.createElement(HeaderCloudBanks, { appearance: cloudAppearance, isNight: s }) : null;
               }
               return l === `sunny`

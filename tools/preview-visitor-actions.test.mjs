@@ -17,7 +17,7 @@ test('guest actions keep local browsing and open official localized forms withou
     const url = new URL(req.url());
     requests.push({ url, method: req.method(), referrer: req.headers().referer });
     if (url.pathname === PREVIEW_VISITOR_ACTIONS_PATH) {
-      await route.fulfill({ contentType: 'text/javascript', body: PREVIEW_VISITOR_ACTIONS_SCRIPT });
+      await route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: PREVIEW_VISITOR_ACTIONS_SCRIPT });
     } else {
       await route.fulfill({ contentType: 'text/html', body: fixture(url.searchParams.get('off') || '') });
     }
@@ -36,6 +36,7 @@ test('guest actions keep local browsing and open official localized forms withou
       assert.equal(await link.getAttribute('href'), base + path);
     }
     assert.equal(await page.locator('form input:visible').count(), 0);
+    assert.ok(await page.locator('#booking-form').evaluate(form => form.hidden && form.inert));
     await page.locator('[data-price-card-toggle]').tap();
     await page.locator('[data-price-breed-select]').tap();
     assert.equal(await page.locator('[data-category-id]').getAttribute('data-selected-breed'), 'poodle');
@@ -57,6 +58,35 @@ test('guest actions keep local browsing and open official localized forms withou
     assert.equal(await page.locator('a[data-preview-visitor-action]').count(), 0);
     assert.equal(requests.filter(req => req.url.origin === official && req.url.pathname.endsWith('/prays-list')).at(-1).referrer, undefined);
   }
+  await page.goto(preview + '/ru/');
+  const homepageBooking = page.locator('a.header-online-btn');
+  const localBookingUrl = new URL(await homepageBooking.getAttribute('href'), page.url());
+  assert.equal(localBookingUrl.origin, preview);
+  assert.match(localBookingUrl.pathname, /^\/ru\/onlayn-bronirovanie(?:\.html)?$/);
+  assert.equal(localBookingUrl.hash, '#open-booking-btn');
+  const localBookingNavigation = page.waitForURL(localBookingUrl.href);
+  await homepageBooking.tap();
+  await localBookingNavigation;
+  const bookingActions = page.locator('.booking-actions > :is(a, button)');
+  assert.equal(await bookingActions.count(), 2);
+  assert.equal(await bookingActions.first().evaluate(control => control.matches('button#open-booking-btn')), true);
+  assert.equal(await bookingActions.last().getAttribute('href'), 'prays-list.html');
+  const bookingForm = page.locator('#booking-form');
+  await bookingForm.waitFor({ state: 'visible' });
+  assert.ok(await bookingForm.evaluate(form => !form.hidden && !form.inert));
+  assert.equal(await bookingForm.locator('[type="submit"]').count(), 0);
+  await bookingForm.locator('input[name="name"]').fill('Private booking draft');
+  const submitAllowed = await bookingForm.evaluate(form => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  assert.equal(submitAllowed, false);
+  assert.equal(await bookingForm.getAttribute('data-submit-ran'), null);
+  const officialBooking = bookingForm.locator('a[data-preview-visitor-action="booking"]');
+  const officialBookingUrl = official + '/ru/onlayn-bronirovanie#open-booking-btn';
+  assert.equal(await officialBooking.textContent(), 'Записаться на сайте салона');
+  assert.equal(await officialBooking.getAttribute('href'), officialBookingUrl);
+  const bookingNavigation = page.waitForURL(officialBookingUrl);
+  await officialBooking.tap();
+  await bookingNavigation;
+  assert.equal(requests.filter(req => req.url.origin === official && req.url.pathname.endsWith('/onlayn-bronirovanie')).at(-1).referrer, undefined);
   await page.goto(preview + '/ru/?off=booking+contacts+reviews+newsletter+aiChat');
   assert.equal(await page.locator('a[data-preview-visitor-action]').count(), 0);
   assert.ok(requests.every(req => req.method === 'GET'));
@@ -65,7 +95,10 @@ test('guest actions keep local browsing and open official localized forms withou
 
 function fixture(disabled) {
   return '<!doctype html><html data-disabled-sections="' + disabled + '"><head><meta name="viewport" content="width=device-width, initial-scale=1"><script defer src="' + PREVIEW_VISITOR_ACTIONS_PATH + '"></script></head><body>' + [
-    '<button id="open-booking-btn">Book</button><a href="galereya" data-read-only>Gallery</a>',
+    '<a href="onlayn-bronirovanie.html" class="header-online-btn online-order-pill">Order online</a>',
+    '<div class="booking-actions"><button id="open-booking-btn">Book</button><a href="prays-list.html">View prices</a></div>',
+    '<a href="galereya" data-read-only>Gallery</a>',
+    '<div id="booking-modal" hidden><form id="booking-form" action="/sendmail" method="post"><input name="name"><button type="submit">Book</button></form></div>',
     '<form action="/sendmail"><input name="email" value="private@example.test"></form>',
     '<form action="/sendmail" data-review-form><input name="review"></form>',
     '<form action="/subscribe"><input name="newsletter"></form>',
@@ -78,6 +111,9 @@ function fixture(disabled) {
     'document.querySelector("[data-price-breed-select]").onclick = () => card.dataset.selectedBreed = "poodle";',
     'document.querySelector("[data-price-service-select]").onclick = () => card.dataset.selectedService = "coat";',
     'document.querySelector("[data-price-modal-booking]").onclick = event => event.preventDefault();',
+    'document.querySelector("#open-booking-btn").onclick = () => document.querySelector("#booking-modal").hidden = false;',
+    'document.querySelector("#booking-form").addEventListener("submit", event => { event.currentTarget.dataset.submitRan = "true"; event.preventDefault(); });',
+    'document.addEventListener("DOMContentLoaded", () => { if (location.hash === "#open-booking-btn") document.querySelector("button#open-booking-btn")?.click(); });',
     'document.addEventListener("DOMContentLoaded", () => { const chat = document.createElement("button"); chat.className = "hn-ai-launcher"; chat.textContent="Help"; document.body.append(chat); });',
     '</script></body></html>',
   ].join('');
