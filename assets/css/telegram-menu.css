@@ -155,8 +155,7 @@ button {
   white-space: nowrap;
 }
 
-.telegram-menu__language-trigger,
-.telegram-menu__sheet-close {
+.telegram-menu__language-trigger {
   display: inline-grid;
   flex: 0 0 auto;
   width: 2.75rem;
@@ -208,9 +207,7 @@ button {
 }
 
 .telegram-menu__language-trigger:hover,
-.telegram-menu__language-trigger:focus-visible,
-.telegram-menu__sheet-close:hover,
-.telegram-menu__sheet-close:focus-visible {
+.telegram-menu__language-trigger:focus-visible {
   border-color: rgb(255 233 159 / 64%);
   background: var(--telegram-panel-hover);
   outline: none;
@@ -485,10 +482,46 @@ button {
 }
 
 .telegram-menu__sheet-close {
+  --close-glass-transparency: 0.95;
+  --close-glass-matte: 0.15;
+  --close-glass-blur: blur(calc(16px * var(--close-glass-matte))) saturate(1.08);
+
+  position: relative;
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  isolation: isolate;
+  width: 44px;
+  height: 44px;
   margin-top: 0.1rem;
-  border-radius: 0.8rem;
-  font-size: 1.7rem;
-  font-weight: 400;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  background: transparent;
+  color: #f5d992;
+  font: 400 23px/1 Arial, sans-serif;
+  text-shadow: 0 1px 2px rgb(23 16 6 / 55%);
+  cursor: pointer;
+}
+
+.telegram-menu__sheet-close::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  width: 30px;
+  height: 30px;
+  margin: auto;
+  border-radius: inherit;
+  background: rgb(255 246 220 / calc(1 - var(--close-glass-transparency)));
+  -webkit-backdrop-filter: var(--close-glass-blur);
+  backdrop-filter: var(--close-glass-blur);
+  pointer-events: none;
+  content: '';
+}
+
+.telegram-menu__sheet-close:focus-visible::before {
+  background-color: rgb(255 239 196 / 22%);
 }
 
 .telegram-menu__language-grid {

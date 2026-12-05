@@ -40,7 +40,8 @@ export function headerWeatherRainOptions(host, forecast,
   const explicitRate = nonnegative(meta.precipitationRateMmPerHour);
   // Never treat 10/15-minute accumulation or a daily total as an hourly rate.
   const computedRate = Number.isInteger(seconds) && seconds > 0 && seconds <= 3600 && amount !== null ? amount * (3600 / seconds) : null;
-  const rate = day ? null : explicitRate ?? (Number.isFinite(computedRate) ? computedRate : null);
+  const rate = forecast?.forecastHour ? nonnegative(forecast.forecastHour.precipitationRateMmPerHour)
+    : day ? null : explicitRate ?? (Number.isFinite(computedRate) ? computedRate : null);
   const providerKind = day?.precipitationKind ?? meta.precipitationKind;
   const kind = precipitationKind(code, text, amount, providerKind);
   const intensityCode = kind === 'mixed' && code < 100 ? NaN : code;

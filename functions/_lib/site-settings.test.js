@@ -1,3 +1,4 @@
+import { bookingIsOpen } from './booking-status.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -408,9 +409,96 @@ test('disabling bookings preserves only the authorized status view for existing 
   const reopenedReturn = await view(booking + query + '&payment=cancelled');
   assert.equal(reopenedReturn.status, 200);
   assert.equal(reopenedReturn.headers.get('Referrer-Policy'), 'no-referrer');
-  assert.equal(handlers.has('.booking-hero'), false, 'enabled booking retains its ordinary form');
+  assert.equal(handlers.has('.booking-hero'), !bookingIsOpen, 'closed booking exposes only authorized payment status');
   cleanReturn();
+  if (!bookingIsOpen) {
+    const readsBeforeInvalidReturns = assetReads;
+    for (const invalid of [
+      '?order=invalid&token=invalid',
+      query,
+      query.replace(token, 'B'.repeat(43)) + '&payment=success',
+    ]) {
+      const notice = await view(booking + invalid);
+      assert.equal(notice.status, 200);
+      assert.equal(notice.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+      assert.match(await notice.text(), /class="opening-page"/);
+    }
+    const head = await view(booking + '?order=invalid&token=invalid', 'HEAD');
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+    assert.equal(await head.text(), '');
+    assert.equal(assetReads, readsBeforeInvalidReturns, 'invalid returns do not load the booking app');
+  }
   handlers.clear();
   assert.equal((await view(booking)).status, 200);
   assert.equal(handlers.has('script[src]'), false, 'ordinary booking retains consented analytics');
+});
+
+test('material persists independently of booking and rejects invalid or stale edits', async () => {
+  const env = fixture();
+  let state = await readSiteSettings(env);
+  assert.equal(state.matte, 0);
+  for (const matte of ['20', -1, 101, 0.5, null]) {
+    assert.equal((await saveSettingsChange(env, state, { matte, revision: 0 })).status, 400);
+  }
+  assert.equal((await saveSettingsChange(env, state, { matte: 0, key: 'booking', enabled: true, revision: 0 })).status, 400);
+  for (const matte of [0, 100, 70]) {
+    const old = state;
+    assert.equal((await saveSettingsChange(env, old, { matte, revision: old.revision })).status, 200);
+    assert.equal((await saveSettingsChange(env, old, { matte: 50, revision: old.revision })).status, 409);
+    state = await readSiteSettings(env);
+    assert.equal(settingsSnapshot(state).matte, matte);
+    assert.deepEqual(state.sections, old.sections);
+  }
+});
+
+test('closed booking publishes a localized canonical notice only while the booking section is visible', async () => {
+  if (bookingIsOpen) return;
+  const env = fixture();
+  const state = await readSiteSettings(env);
+  assert.equal(state.sections.booking, undefined);
+  const xml = readFileSync(new URL('../../sitemap.xml', import.meta.url), 'utf8');
+  const locales = ['de', 'en', 'ru', 'uk'];
+  const bookingPath = locale => '/' + locale + '/onlayn-bronirovanie';
+  const visit = (path, host = origin, method = 'GET') => middleware({
+    env,
+    request: req(path, method, undefined, {}, host),
+    next() {
+      assert.equal(path, '/sitemap.xml', 'the notice does not load the booking app');
+      return new Response(xml, { headers: { 'Content-Type': 'application/xml' } });
+    },
+  });
+  const sitemap = await (await visit('/sitemap.xml')).text();
+  for (const locale of locales) {
+    const path = bookingPath(locale);
+    assert.ok(sitemap.includes('<loc>' + origin + path + '</loc>'));
+    for (const suffix of ['', '.html', '/']) {
+      const response = await visit(path + suffix);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+      assert.doesNotMatch(response.headers.get('X-Robots-Tag') || '', /noindex/i);
+      const html = await response.text();
+      assert.ok(html.includes('<html lang="' + locale + '">'));
+      assert.ok(html.includes('href="/' + locale + '/"'));
+      assert.ok(html.includes('<link rel="canonical" href="' + origin + path + '">'));
+      for (const alternate of [...locales, 'x-default']) {
+        const target = alternate === 'x-default' ? 'de' : alternate;
+        assert.ok(html.includes('hreflang="' + alternate + '" href="' + origin + bookingPath(target) + '"'));
+      }
+      assert.match(html, /<dialog open/);
+      assert.doesNotMatch(html, /<form|booking-form|stripe|analytics|turnstile/i);
+    }
+    const head = await visit(path, origin, 'HEAD');
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), '');
+    for (const host of [ownerOrigin, 'https://preview.hundesalon-nika.com']) {
+      assert.equal((await visit(path, host)).headers.get('X-Robots-Tag'), 'noindex, nofollow');
+    }
+    assert.equal((await visit(path + '?from=campaign')).headers.get('X-Robots-Tag'), 'noindex, nofollow');
+  }
+  await saveSettingsChange(env, state, { revision: state.revision, key: 'booking', enabled: false });
+  assert.doesNotMatch(await (await visit('/sitemap.xml')).text(), /onlayn-bronirovanie/);
+  for (const locale of locales) {
+    assert.equal((await visit(bookingPath(locale))).status, 404);
+  }
 });

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { COPY_ENTRIES } from './lib/production-build-inputs.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = relativePath => readFileSync(path.join(ROOT, relativePath), 'utf8');
@@ -26,7 +27,7 @@ test('production output has the exact opt-in loader and required CSP permissions
   const build = read('tools/build-production.js');
   const headers = read('_headers');
 
-  assert.match(build, /'sp-push-worker-fb\.js'/);
+  assert.ok(COPY_ENTRIES.includes('sp-push-worker-fb.js'));
   assert.match(build, new RegExp(RegExp.escape(SENDPULSE_LOADER)));
   assert.match(build, /const pushHomePages = new Set\(\['de\/index\.html', 'en\/index\.html', 'ru\/index\.html', 'uk\/index\.html'\]\)/);
   for (const origin of [

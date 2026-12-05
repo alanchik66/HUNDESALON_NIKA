@@ -2631,7 +2631,7 @@ var compiledWeatherConfiguration = {
     );
   },
   qn = async (e, options = {}) => {
-    let t = (await axios.get(`${dn}/weather`, { params: { location: e, forecast_contract: `four-day-v2`, ...(options.timezone ? { timezone: options.timezone } : {}) },
+    let t = (await axios.get(`${dn}/weather`, { params: { location: e, forecast_contract: `four-day-v3`, ...(options.timezone ? { timezone: options.timezone } : {}) },
       ...(options.forceRefresh ? { headers: { 'Cache-Control': 'no-cache' } } : {}), timeout: 15e3 })).data;
     return t?.rateLimited || t?.serviceUnavailable ? null : t;
   },
@@ -2693,7 +2693,8 @@ var compiledWeatherConfiguration = {
       let n = Pn(e),
         r = n.query,
         i = Z(t.locale),
-        a = `hn_weather_resilience_v3:${i}:${r}`,
+        a = `hn_weather_resilience_v4:${i}:${r}`,
+        previousCacheKey = `hn_weather_resilience_v3:${i}:${r}`,
         selected = e => n.explicitMeta?.name ? Un(e, n.explicitMeta, true) : e,
         o = (e, t = !1) => {
           if (!e?.data?.current || !e.data.location || !Array.isArray(e.data.forecast?.forecastday)) return null;
@@ -2710,7 +2711,7 @@ var compiledWeatherConfiguration = {
         s = e => {
           if (typeof localStorage > `u`) return null;
           try {
-            let t = localStorage.getItem(a);
+            let t = localStorage.getItem(a) ?? (e ? localStorage.getItem(previousCacheKey) : null);
             if (!t) return null;
             let n = JSON.parse(t);
             return o(n, e);

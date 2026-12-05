@@ -715,14 +715,26 @@
       stop.setAttribute('stop-color', color);
       rimGradient.appendChild(stop);
     });
-    const rimClip = document.createElementNS(svgNamespace, 'clipPath');
-    const rimClipId = `${CHAT_ID}-rim-clip`;
-    rimClip.setAttribute('id', rimClipId);
-    rimClip.setAttribute('clipPathUnits', 'userSpaceOnUse');
-    const rimClipArea = document.createElementNS(svgNamespace, 'rect');
-    Object.entries({ x: '0', y: '0', width: '50', height: '100' })
-      .forEach(([name, value]) => rimClipArea.setAttribute(name, value));
-    rimClip.appendChild(rimClipArea);
+    // Fade the moving trace and its glow where the two halves join.
+    const rimFade = document.createElementNS(svgNamespace, 'linearGradient');
+    const rimFadeId = `${CHAT_ID}-rim-fade`;
+    Object.entries({ id: rimFadeId, gradientUnits: 'userSpaceOnUse', x1: '42', y1: '0', x2: '50', y2: '0' })
+      .forEach(([name, value]) => rimFade.setAttribute(name, value));
+    for (const [offset, opacity] of [['0', '1'], ['0.25', '0.84'], ['0.5', '0.5'], ['0.75', '0.16'], ['1', '0']]) {
+      const stop = document.createElementNS(svgNamespace, 'stop');
+      Object.entries({ offset, 'stop-color': '#fff', 'stop-opacity': opacity })
+        .forEach(([name, value]) => stop.setAttribute(name, value));
+      rimFade.appendChild(stop);
+    }
+    const rimMask = document.createElementNS(svgNamespace, 'mask');
+    const rimMaskId = `${CHAT_ID}-rim-mask`;
+    const rimMaskBounds = { x: '0', y: '0', width: '50', height: '100' };
+    Object.entries({ id: rimMaskId, maskUnits: 'userSpaceOnUse', ...rimMaskBounds })
+      .forEach(([name, value]) => rimMask.setAttribute(name, value));
+    const rimMaskArea = document.createElementNS(svgNamespace, 'rect');
+    Object.entries({ ...rimMaskBounds, fill: `url(#${rimFadeId})` })
+      .forEach(([name, value]) => rimMaskArea.setAttribute(name, value));
+    rimMask.appendChild(rimMaskArea);
     const rimFlashGradient = document.createElementNS(svgNamespace, 'radialGradient');
     const rimFlashGradientId = `${CHAT_ID}-rim-flash`;
     Object.entries({ id: rimFlashGradientId, gradientUnits: 'userSpaceOnUse', cx: '50', cy: '0.5', r: '14' })
@@ -737,14 +749,14 @@
         .forEach(([name, value]) => stop.setAttribute(name, value));
       rimFlashGradient.appendChild(stop);
     });
-    rimDefinitions.append(rimGradient, rimClip, rimFlashGradient);
+    rimDefinitions.append(rimGradient, rimFade, rimMask, rimFlashGradient);
     launcherRim.appendChild(rimDefinitions);
     // A filled ribbon tapers to zero at both ends; a round stroke cannot make needle tips.
     const rimEdges = [[], []];
     for (let step = 0; step <= 32; step += 1) {
       const progress = step / 32;
       const angle = (12 + 78 * progress) * Math.PI / 180;
-      const width = step === 0 || step === 32 ? 0 : 0.32 * Math.sin(progress * Math.PI) ** 1.5;
+      const width = step === 0 || step === 32 ? 0 : 0.32 * Math.sin(progress * Math.PI) ** 2;
       [1, -1].forEach((direction, edge) => {
         const radius = 49.5 + direction * width;
         const x = (50 + Math.cos(angle) * radius).toFixed(4);
@@ -756,8 +768,8 @@
     [false, true].forEach(mirrored => {
       const side = document.createElementNS(svgNamespace, 'g');
       if (mirrored) side.setAttribute('transform', 'translate(100 0) scale(-1 1)');
-      const clippedSide = document.createElementNS(svgNamespace, 'g');
-      clippedSide.setAttribute('clip-path', `url(#${rimClipId})`);
+      const maskedSide = document.createElementNS(svgNamespace, 'g');
+      maskedSide.setAttribute('mask', `url(#${rimMaskId})`);
       const trace = document.createElementNS(svgNamespace, 'path');
       trace.classList.add('hn-ai-launcher-rim-trace');
       trace.setAttribute('d', rimPath);
@@ -768,9 +780,8 @@
       trail.setAttribute('class', 'hn-ai-launcher-rim-trail');
       trail.setAttribute('fill', '#00e897');
       trailOffset.appendChild(trail);
-      clippedSide.appendChild(trailOffset);
-      clippedSide.appendChild(trace);
-      side.appendChild(clippedSide);
+      maskedSide.append(trailOffset, trace);
+      side.appendChild(maskedSide);
       launcherRim.appendChild(side);
     });
     const createRimFlash = (origin = false) => {

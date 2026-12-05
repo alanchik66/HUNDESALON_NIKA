@@ -1,0 +1,263 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+import { openingNotice } from '../functions/_lib/opening-notice.js';
+import { renderAdminPage } from '../functions/_lib/admin-page.js';
+import { defaultSiteSettings, settingsSnapshot } from '../functions/_lib/site-settings.js';
+
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+const out = 'test-results/opening-material';
+const origin = 'http://nika.test';
+const assetVersion = '20261205-prod-e9a672fc0273-c5bd840f';
+const snapshot = settingsSnapshot(defaultSiteSettings());
+const writes = [];
+const versionedAssets = new Set();
+let level = 0;
+let bookingOpen = false;
+
+async function assertOpeningLayout(dialog, width, height) {
+  const photo = dialog.locator('.opening-photo');
+  await photo.evaluate(img => img.decode());
+  const image = await photo.evaluate(img => {
+    const style = getComputedStyle(img);
+    return { width: img.naturalWidth, height: img.naturalHeight, fit: style.objectFit, mask: style.maskImage };
+  });
+  assert.deepEqual(image, { width: 960, height: 640, fit: 'contain', mask: 'none' });
+
+  const [box, frame, card] = await Promise.all([
+    dialog.boundingBox(), photo.boundingBox(), dialog.locator('.opening-card').boundingBox(),
+  ]);
+  for (const rect of [box, frame, card]) {
+    assert.ok(rect.x >= -1 && rect.y >= -1 && rect.x + rect.width <= width + 1 && rect.y + rect.height <= height + 1,
+      `The layout stays inside the ${width}×${height} viewport: ${JSON.stringify(rect)}`);
+  }
+  assert.ok(width <= 640 ? frame.y + frame.height <= card.y + 1 : frame.x + frame.width <= card.x + 1,
+    'The card does not overlap the portrait');
+}
+
+async function assertOpeningRims(dialog) {
+  const rims = dialog.locator('[data-opening-contour] > .opening-rim');
+  assert.equal(await rims.count(), 2);
+  assert.equal(await dialog.locator('canvas.site-menu-contour').count(), 0);
+  for (const rim of await rims.all()) {
+    assert.equal(await rim.getAttribute('aria-hidden'), 'true');
+    const stroke = rim.locator('rect');
+    assert.match(await stroke.evaluate(el => getComputedStyle(el).animationName), /opening-rim-travel/);
+    await stroke.evaluate(async el => {
+      const before = getComputedStyle(el).strokeDashoffset;
+      for (let i = 0; i < 30 && getComputedStyle(el).strokeDashoffset === before; i++) {
+        await new Promise(requestAnimationFrame);
+      }
+      if (getComputedStyle(el).strokeDashoffset === before) throw new Error('Opening rim did not move');
+    });
+  }
+}
+
+async function assertFirstOpeningTouch(home, cdp) {
+  assert.equal(await home.locator('.nav-plasma--active').count(), 0);
+  const box = await home.boundingBox();
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+  });
+  await home.locator('.nav-plasma-touch--pointer.active').first().waitFor();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await home.locator('.nav-plasma--active').waitFor({ state: 'detached' });
+}
+
+await mkdir(out, { recursive: true });
+try {
+  const context = await browser.newContext({ serviceWorkers: 'block', hasTouch: true, reducedMotion: 'reduce' });
+  await context.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/api/admin/settings') {
+      if (route.request().method() === 'PATCH') {
+        const change = route.request().postDataJSON();
+        assert.equal(change.revision, snapshot.revision);
+        writes.push(change.matte);
+        snapshot.matte = change.matte;
+        snapshot.revision++;
+      }
+      return route.fulfill({ json: snapshot });
+    }
+    assert.equal(route.request().method(), 'GET');
+    if (url.pathname === '/admin') return route.fulfill({ contentType: 'text/html', body: renderAdminPage() });
+    const locale = url.pathname.split('/')[1];
+    if (url.pathname.endsWith('/onlayn-bronirovanie')) {
+      if (bookingOpen) return route.fulfill({ contentType: 'text/html', body: await readFile('./' + locale + '/onlayn-bronirovanie.html') });
+      const response = openingNotice(locale, level, 'GET', url, assetVersion);
+      return route.fulfill({ status: response.status, contentType: 'text/html', body: await response.text() });
+    }
+    if (url.pathname === '/config/booking-status.json') return route.fulfill({ json: { open: bookingOpen } });
+    if (url.pathname === '/ru/prays-list') {
+      return route.fulfill({ contentType: 'text/html', body: await readFile('./ru/prays-list.html') });
+    }
+    if (url.pathname === '/ru/') {
+      const html = (await readFile('./ru/index.html', 'utf8')).replace('data-opening-material>', 'data-opening-material style="--opening-matte:' + level + '">');
+      return route.fulfill({ contentType: 'text/html', body: html });
+    }
+    if (!url.pathname.startsWith('/assets/')) return route.abort();
+    if (url.searchParams.get('v') === assetVersion) versionedAssets.add(url.pathname);
+    const mime = { js: 'text/javascript', css: 'text/css', webp: 'image/webp' }[url.pathname.split('.').at(-1)];
+    if (!mime) return route.abort();
+    try {
+      return await route.fulfill({ contentType: mime, body: await readFile('.' + url.pathname) });
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return route.abort();
+    }
+  });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  for (const [width, height] of [[320, 568], [390, 844], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    for (const locale of ['de', 'ru', 'en', 'uk']) {
+      for (level of [0, 100]) {
+        await page.goto(origin + '/' + locale + '/onlayn-bronirovanie');
+        const dialog = page.locator('dialog:modal');
+        await dialog.waitFor();
+        assert.equal(await page.locator('dialog a:focus').count(), 1);
+        await assertOpeningLayout(dialog, width, height);
+        assert.deepEqual(await page.evaluate(() => document.getAnimations().map(a => [a.animationName, a.effect.target?.nodeName, a.effect.pseudoElement])), []);
+        if (width === 390 && locale === 'ru') await page.screenshot({ path: out + '/ru-' + level + '.png' });
+      }
+    }
+  }
+  await page.goto(origin + '/ru/onlayn-bronirovanie');
+  await page.keyboard.press('Escape');
+  await page.waitForURL(origin + '/ru/');
+  await page.goto(origin + '/ru/onlayn-bronirovanie');
+  await page.keyboard.press('Enter');
+  await page.waitForURL(origin + '/ru/');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  level = 0;
+  await page.goto(origin + '/ru/onlayn-bronirovanie');
+  const notice = page.locator('dialog');
+  await assertOpeningRims(notice);
+  for (const file of ['css/style.css', 'css/opening-material.css', 'js/opening-notice.js', 'js/nav-plasma.js']) {
+    assert.ok(versionedAssets.has('/assets/' + file), 'The notice requested a versioned ' + file);
+  }
+  const home = notice.locator('a');
+  await notice.locator('h1').tap();
+  await page.screenshot({ path: out + '/mobile-whole-photo.png' });
+  await assertFirstOpeningTouch(home, cdp);
+  await home.tap();
+  await page.waitForURL(origin + '/ru/');
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await page.goto(origin + '/ru/onlayn-bronirovanie');
+  await notice.locator('h1').click();
+  const box = await home.boundingBox();
+  await page.mouse.move(box.x + 4, box.y + box.height / 2);
+  await home.locator('.nav-plasma-touch--pointer.active').first().waitFor();
+  const before = await home.locator('.nav-plasma--active').evaluate(el => el.style.getPropertyValue('--plasma-x'));
+  await page.mouse.move(box.x + box.width - 8, box.y + box.height / 2, { steps: 6 });
+  assert.notEqual(await home.locator('.nav-plasma--active').evaluate(el => el.style.getPropertyValue('--plasma-x')), before);
+  await page.mouse.move(8, 8);
+  await home.locator('.nav-plasma--active').waitFor({ state: 'detached' });
+  const frames = out + '/hover-frames';
+  if (process.env.OPENING_RECORD) {
+    await mkdir(frames, { recursive: true });
+    await page.clock.install();
+    for (let i = 0; i < 128; i++) {
+      if (i >= 12 && i < 110) await page.mouse.move(box.x + box.width * (.50 + .40 * Math.sin((i - 12) / 14)), box.y + box.height * (.50 + .25 * Math.sin(i / 9)));
+      if (i === 110) await page.mouse.move(8, 8);
+      await page.clock.runFor(100);
+      await page.screenshot({ path: frames + '/' + String(i).padStart(3, '0') + '.png' });
+    }
+  }
+  await page.keyboard.press('Tab');
+  await notice.locator('a').focus();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await notice.locator('.opening-card > .opening-rim').waitFor({ state: 'hidden' });
+  await home.locator('.nav-plasma--active').waitFor({ state: 'detached' });
+  for (const background of ['white', 'black']) {
+    await page.evaluate(color => document.body.style.setProperty('background', color, 'important'), background);
+    assert.equal(await notice.locator('a').isVisible(), true);
+    if (process.env.OPENING_RECORD) {
+      const copy = notice.locator('p');
+      await copy.evaluate(el => { el.style.color = 'transparent'; });
+      await copy.screenshot({ path: out + '/background-' + background + '.png' });
+      await copy.evaluate(el => el.style.removeProperty('color'));
+    }
+    assert.equal(await notice.locator('a').evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
+    assert.equal(await notice.locator('.opening-card').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(8, 15, 13, 0.576)');
+  }
+  const tile = page.locator('.service-card[data-opening-material]');
+  for (level of [0, 100]) {
+    await page.goto(origin + '/ru/');
+    assert.equal(await tile.count(), 1);
+    assert.equal(await tile.evaluate(el => getComputedStyle(el).backdropFilter), 'blur(' + (6 + level * 0.22) + 'px)');
+  }
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+  await page.goto(origin + '/ru/onlayn-bronirovanie');
+  assert.equal(await page.locator('.opening-card').evaluate(el => getComputedStyle(el).backdropFilter), 'none');
+  await page.goto(origin + '/ru/prays-list');
+  await page.locator('[data-price-modal-booking]').dispatchEvent('click');
+  await page.locator('dialog.booking-opening-notice:modal').waitFor();
+  assert.equal(page.url(), origin + '/ru/prays-list');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+  for (const [width, height] of [[320, 568], [390, 844], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    const dialog = page.locator('dialog:modal');
+    await assertOpeningLayout(dialog, width, height);
+    assert.equal(await dialog.locator('summary').count(), 0);
+    const links = dialog.locator('.booking-opening-notice__actions > *, .booking-opening-notice__social a');
+    assert.ok(await links.count() > 3, 'Price, terms, Continue and social links are present');
+    for (const link of await links.all()) {
+      assert.equal(await link.isVisible(), true);
+      const bounds = await link.boundingBox();
+      assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= height, 'The control is reachable on the first screen');
+    }
+    const allSocials = dialog.locator('.booking-opening-notice__social :is(.social-link-primary, .social-link--primary)');
+    assert.equal(await allSocials.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      const label = element.ownerDocument.createRange();
+      label.selectNodeContents(element);
+      return [...label.getClientRects()].every(rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1);
+    }), true, 'The all-socials label fits in its own link');
+    await assertOpeningRims(dialog);
+    if (width === 390) {
+      const embeddedHome = dialog.locator('.opening-button-contour a');
+      await embeddedHome.locator('xpath=self::*[@data-nav-pill-bound="1"]').waitFor({ state: 'attached' });
+      await assertFirstOpeningTouch(embeddedHome, cdp);
+    }
+    if (width <= 640) {
+      const fitsViewport = await dialog.evaluate(element =>
+        element.scrollWidth === element.clientWidth && element.scrollHeight === element.clientHeight);
+      assert.equal(fitsViewport, true, 'The mobile dialog fits without overflow from the animated contour');
+    }
+    await page.screenshot({ path: out + '/entry-' + width + '.png' });
+  }
+  bookingOpen = true;
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const locale of ['ru', 'de', 'en', 'uk']) {
+      await page.goto(origin + '/' + locale + '/onlayn-bronirovanie');
+      const consent = page.locator('.cookie-consent button:visible').last();
+      if (await consent.count()) await consent.click();
+      await page.locator('#open-booking-btn').click();
+      await page.locator('#booking-modal[aria-hidden="false"]').waitFor();
+    }
+  }
+  await page.goto(origin + '/admin');
+  const slider = page.locator('#material-level');
+  await slider.focus();
+  await slider.press('End');
+  assert.equal(await page.locator('#material-value').textContent(), '100%');
+  assert.deepEqual(writes, []);
+  await page.locator('#material-save').click();
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Сохранено'));
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#material-level').value === '100');
+  await page.locator('#material-reset').click();
+  assert.deepEqual(writes, [100]);
+  await page.locator('#material-save').click();
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Сохранено'));
+  assert.deepEqual(writes, [100, 0]);
+  console.log('48 closed layouts, 8 open booking flows, price entry, reduced transparency, keyboard dismissal and owner preview/save/reset passed.');
+} finally {
+  await browser.close();
+}

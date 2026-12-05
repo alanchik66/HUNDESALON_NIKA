@@ -124,6 +124,16 @@
   --liquid-panel-stroke: #d8ebe01f;
   --liquid-panel-highlight: #f0fff629;
   --liquid-panel-shadow: 0 24px 60px rgb(0 0 0 / 52%);
+  --close-hit-size: 44px;
+  --close-glass-size: 30px;
+  --close-glass-radius: 10px;
+  --close-glass-transparency: 0.95;
+  --close-glass-matte: 0.15;
+  --close-glass-fill: rgb(255 246 220 / calc(1 - var(--close-glass-transparency)));
+  --close-glass-blur: blur(calc(16px * var(--close-glass-matte))) saturate(1.08);
+  --close-glass-focus: rgb(255 239 196 / 22%);
+  --close-glyph: #f5d992;
+  --photo-frame-radius: clamp(10px, 1.4vw, 16px);
   --photo-depth-border: rgb(255 231 174 / 24%);
   --photo-depth-shadow:
     0 34px 72px rgb(0 0 0 / 46%), 0 14px 28px rgb(0 0 0 / 32%), 0 3px 8px rgb(198 161 91 / 12%),
@@ -7106,6 +7116,7 @@ body.light .currency-inline {
   max-width: 680px;
   height: 100%;
   min-width: 0;
+  border-radius: var(--photo-frame-radius);
   display: flex;
   justify-content: flex-end;
   align-items: stretch;
@@ -7117,7 +7128,7 @@ body.light .currency-inline {
   height: 100%;
   isolation: isolate;
   background: transparent;
-  border-radius: 34px;
+  border-radius: inherit;
   border: 1px solid var(--photo-depth-border);
   box-shadow: var(--photo-depth-shadow);
   transition: var(--transition-smooth);
@@ -7134,7 +7145,7 @@ body.light .currency-inline {
   width: 100%;
   aspect-ratio: auto;
   height: 100%;
-  border-radius: 42px;
+  border-radius: inherit;
 
   /* top и height задаются через JS для избежания перекрытия шапки */
   z-index: -1;
@@ -7277,7 +7288,7 @@ body.light .hero-title {
   overflow: hidden;
   isolation: isolate;
   background: transparent;
-  border-radius: 34px;
+  border-radius: var(--photo-frame-radius);
   border: 1px solid var(--photo-depth-border);
   box-shadow: var(--photo-depth-shadow);
 }
@@ -7700,7 +7711,7 @@ body.light .review-card {
 .gallery-item {
   position: relative;
   padding-bottom: 70%;
-  border-radius: 28px;
+  border-radius: var(--photo-frame-radius);
   overflow: hidden;
   background-size: cover;
   background-position: center;
@@ -10952,6 +10963,11 @@ body.header-weather-expanded .site-scroll-root {
 
   .hero-right {
     overflow: hidden;
+    box-shadow: var(--photo-depth-shadow);
+  }
+
+  .hero-photo {
+    box-shadow: none;
   }
 
   .about-photo {
@@ -12993,8 +13009,6 @@ body.light .social-icons-toggle.is-open {
 
   .hero-photo {
     width: 100% !important;
-    border-radius: 24px;
-    box-shadow: var(--photo-depth-shadow);
   }
 
   .hero-left {
@@ -13333,55 +13347,80 @@ html.site-perf-lite body.light .section-title {
   pointer-events: none;
 }
 
-/* Shared, flat close control. Keep the hit area larger than the glyph. */
-body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not([data-booking-minimize]) {
+/* The glass face is smaller than the close button's hit area. */
+body :is(.modal-close, .booking-opening-notice__close, .social-reel-modal__close) {
   display: inline-grid !important;
   place-items: center;
-  top: 8px !important;
-  right: 8px !important;
-  width: 36px !important;
-  height: 36px !important;
-  min-width: 36px !important;
-  min-height: 36px !important;
+  box-sizing: border-box;
+  isolation: isolate;
+  width: var(--close-hit-size) !important;
+  height: var(--close-hit-size) !important;
+  min-width: var(--close-hit-size) !important;
+  min-height: var(--close-hit-size) !important;
   padding: 0 !important;
   margin: 0 !important;
   border: 0 !important;
-  border-radius: 8px !important;
+  border-radius: var(--close-glass-radius) !important;
   outline: none !important;
   background: transparent !important;
   box-shadow: none !important;
-  color: #c9a84c !important;
-  -webkit-text-fill-color: #c9a84c !important;
+  color: var(--close-glyph) !important;
+  -webkit-text-fill-color: currentColor !important;
   -webkit-text-stroke: 0 !important;
-  font: 400 26px/1 Arial, sans-serif !important;
-  text-shadow: none !important;
+  font: 400 23px/1 Arial, sans-serif !important;
+  text-shadow: 0 1px 2px rgb(23 16 6 / 55%) !important;
   filter: none !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   transform: none !important;
   cursor: pointer;
-  transition: background 160ms ease, opacity 160ms ease !important;
 }
 
-body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not([data-booking-minimize])::before,
-body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not([data-booking-minimize])::after {
+body :is(.modal-close:not(.booking-window-action, [data-cart-close]), .social-reel-modal__close) {
+  top: 8px !important;
+  right: 8px !important;
+}
+
+body .modal-close[data-cart-close] {
+  position: relative;
+}
+
+body :is(.modal-close, .booking-opening-notice__close, .social-reel-modal__close, .premium-burger.active)::before {
+  content: '' !important;
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  width: var(--close-glass-size);
+  height: var(--close-glass-size);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--close-glass-radius);
+  background-color: var(--close-glass-fill);
+  box-shadow: none;
+  -webkit-backdrop-filter: var(--close-glass-blur);
+  backdrop-filter: var(--close-glass-blur);
+  pointer-events: none;
+}
+
+body :is(.modal-close, .booking-opening-notice__close, .social-reel-modal__close)::after {
   content: none !important;
 }
 
-body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not([data-booking-minimize]):is(:hover, :focus-visible) {
-  background: rgb(201 168 76 / 0.12) !important;
+body :is(.modal-close, .booking-opening-notice__close, .social-reel-modal__close, .premium-burger.active):focus-visible {
+  --close-glass-fill: var(--close-glass-focus);
 }
 
-body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not([data-booking-minimize]):active {
-  background: rgb(201 168 76 / 0.22) !important;
-  opacity: 0.8;
+.header .premium-burger.active {
+  isolation: isolate;
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
 }
 
-@media (pointer: coarse), (max-width: 720px) {
-  body :is(.modal-close, .client-registration-modal__close, .social-reel-modal__close):not([data-booking-minimize]) {
-    width: 44px !important;
-    height: 44px !important;
-  }
+.header .premium-burger.active span:nth-child(odd) {
+  width: 18px;
 }
 
 @media (max-width: 720px) {

@@ -359,7 +359,6 @@
   mask-composite: intersect;
 }
 
-.weather-header-dropdown > .weather-sky-backdrop,
 #mobile-nav > .weather-sky-backdrop {
   position: absolute;
   z-index: -1;
@@ -1504,7 +1503,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   animation: weatherDropdownStarsTwinkleAlt 8.1s ease-in-out infinite;
 }
 
-.weather-header-dropdown__hero,
 .weather-header-dropdown__body,
 .weather-header-dropdown__forecast-list,
 .weather-header-dropdown__detail-card,
@@ -1547,43 +1545,46 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 }
 
 .weather-header-dropdown__hero {
-  overflow: hidden !important;
+  position: relative !important;
+  border-bottom: 0 !important;
+  isolation: auto !important;
+  overflow: visible !important;
+  flex: none;
   display: grid !important;
   grid-template-rows: auto auto !important;
   align-content: start !important;
   row-gap: 0 !important;
-  min-height: clamp(154px, 23vw, 184px) !important;
+  min-height: 0 !important;
 }
 
 .weather-header-dropdown__hero::after {
-  background:
-    linear-gradient(180deg, rgb(5 10 9 / 6%) 0%, rgb(5 10 9 / 0%) 24%, rgb(5 10 9 / 58%) 100%),
-    linear-gradient(90deg, rgb(5 10 9 / 34%) 0%, rgb(5 10 9 / 5%) 44%, rgb(5 10 9 / 26%) 100%) !important;
+  content: none !important;
 }
 
-/* Keep the WebGL weather effects behind the native weather content. */
-.weather-header-dropdown__hero .weather-header-dropdown__scene canvas:not(.weather-orb-overlay__canvas) {
-  opacity: 0.38 !important;
-  visibility: visible !important;
-  filter: saturate(0.92) brightness(0.78) contrast(1.02) !important;
+.weather-header-dropdown > :is(.weather-sky-backdrop, .weather-header-dropdown__scene, .weather-header-dropdown__stars-back) {
+  translate: 0 var(--weather-dropdown-scene-scroll, 0px);
 }
 
-.weather-header-dropdown__hero .weather-header-dropdown__scene {
+.weather-header-dropdown > :is(.weather-sky-backdrop, .weather-header-dropdown__scene) {
+  -webkit-mask-image: var(--weather-dropdown-edge-x), var(--weather-dropdown-edge-y);
+  mask-image: var(--weather-dropdown-edge-x), var(--weather-dropdown-edge-y);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+.weather-header-dropdown > .weather-sky-backdrop {
+  opacity: calc(var(--weather-sky-opacity, 0) * 0.62);
+}
+
+.weather-header-dropdown > .weather-header-dropdown__scene {
   position: absolute !important;
-  inset: auto !important;
-  left: 50% !important;
-  top: -8% !important;
-  width: 116% !important;
-  height: 112% !important;
-  transform: translateX(-50%) !important;
-  transform-origin: center top !important;
+  inset: 0 !important;
   z-index: 12 !important;
   isolation: isolate !important;
-  overflow: visible !important;
   pointer-events: none !important;
 }
 
-.weather-header-dropdown__hero .weather-header-dropdown__scene canvas {
+.weather-header-dropdown > .weather-header-dropdown__scene canvas:not([data-weather-layer]) {
   display: block !important;
   position: absolute !important;
   inset: 0 !important;
@@ -1591,7 +1592,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   height: 100% !important;
   min-height: 0 !important;
   max-height: none !important;
-  opacity: 1 !important;
+  opacity: 0.38 !important;
   visibility: visible !important;
   pointer-events: none !important;
 }
@@ -2011,19 +2012,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   --arrow-rotate: ${HEADER_WEATHER_TOGGLE_ARROW_OPEN};
 }
 
-@keyframes weatherHeaderToggleArrowSheen {
-  0%,
-  100% {
-    filter: drop-shadow(0 2px 4px rgb(0 0 0 / 18%)) contrast(1.04) brightness(0.98) saturate(1.04);
-    opacity: 0.97;
-  }
-
-  50% {
-    filter: drop-shadow(0 3px 6px rgb(0 0 0 / 22%)) contrast(1.08) brightness(1.08) saturate(1.1);
-    opacity: 1;
-  }
-}
-
 @keyframes siteArrowDirectionalBounce {
   0%,
   100% {
@@ -2048,38 +2036,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     transform: var(--arrow-rotate, rotate(0deg)) translateY(2.5px) scale(1.025);
     filter: drop-shadow(0 2px 5px rgb(0 0 0 / 28%)) drop-shadow(0 0 8px rgb(50 255 177 / 44%)) saturate(1.16);
     opacity: 0.98;
-  }
-}
-
-@keyframes iconArrowGlassBounce {
-  0%,
-  100% {
-    transform: var(--arrow-rotate, rotate(0deg)) translateX(var(--arrow-shift-x, 0px)) translateY(0) scale(1);
-  }
-
-  30% {
-    transform: var(--arrow-rotate, rotate(0deg)) translateX(var(--arrow-shift-x, 0px)) translateY(-3px) scale(1.05);
-  }
-
-  58% {
-    transform: var(--arrow-rotate, rotate(0deg)) translateX(var(--arrow-shift-x, 0px)) translateY(1px) scale(0.985);
-  }
-
-  76% {
-    transform: var(--arrow-rotate, rotate(0deg)) translateX(var(--arrow-shift-x, 0px)) translateY(-1px) scale(1.015);
-  }
-}
-
-@keyframes iconSurfaceRefraction {
-  0%,
-  100% {
-    filter: drop-shadow(0 2px 4px rgb(0 0 0 / 18%)) contrast(1.04) brightness(0.98) saturate(1.04);
-    opacity: 0.97;
-  }
-
-  50% {
-    filter: drop-shadow(0 3px 6px rgb(0 0 0 / 22%)) contrast(1.08) brightness(1.08) saturate(1.1);
-    opacity: 1;
   }
 }
 
@@ -2823,53 +2779,46 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  width: 32px !important;
-  height: 32px !important;
-  min-width: 32px !important;
-  min-height: 32px !important;
+  isolation: isolate;
+  width: var(--close-hit-size, 44px) !important;
+  height: var(--close-hit-size, 44px) !important;
+  min-width: var(--close-hit-size, 44px) !important;
+  min-height: var(--close-hit-size, 44px) !important;
   margin: 0 !important;
   padding: 0 !important;
   border: none !important;
   outline: none !important;
-  border-radius: 999px !important;
+  border-radius: var(--close-glass-radius, 10px) !important;
   cursor: pointer !important;
-  overflow: hidden !important;
-  color: transparent !important;
-  font-size: 0 !important;
-  line-height: 0 !important;
+  color: var(--close-glyph, #f5d992) !important;
+  font: 400 23px/1 Arial, sans-serif !important;
   letter-spacing: 0 !important;
+  text-shadow: 0 1px 2px rgb(23 16 6 / 55%) !important;
   -webkit-tap-highlight-color: transparent !important;
-  background: linear-gradient(
-    165deg,
-    rgb(14 22 26 / 44%) 0%,
-    rgb(8 14 18 / 30%) 100%
-  ) !important;
-  -webkit-backdrop-filter: blur(14px) saturate(1.06) !important;
-  backdrop-filter: blur(14px) saturate(1.06) !important;
-  box-shadow:
-    inset 0 1px 0 rgb(255 236 200 / 12%),
-    0 2px 10px rgb(4 10 14 / 18%) !important;
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
 }
 
-.weather-header-dropdown__close::before,
-.weather-header-dropdown__close::after {
+.weather-header-dropdown__close::before {
   content: '' !important;
   position: absolute !important;
-  left: 50% !important;
-  top: 50% !important;
-  width: 12px !important;
-  height: 1.5px !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  border: none !important;
-  border-radius: 999px !important;
-  background: rgb(255 244 228 / 90%) !important;
-  transform: translate(-50%, -50%) rotate(45deg) !important;
+  z-index: -1;
+  inset: 0;
+  width: var(--close-glass-size, 30px);
+  height: var(--close-glass-size, 30px);
+  margin: auto;
+  border: 0;
+  border-radius: var(--close-glass-radius, 10px);
+  background: var(--close-glass-fill, rgb(255 246 220 / 5%));
+  -webkit-backdrop-filter: var(--close-glass-blur, blur(2.4px) saturate(1.08));
+  backdrop-filter: var(--close-glass-blur, blur(2.4px) saturate(1.08));
   pointer-events: none !important;
 }
 
 .weather-header-dropdown__close::after {
-  transform: translate(-50%, -50%) rotate(-45deg) !important;
+  content: none !important;
 }
 
 .weather-header-dropdown__hero-bottom {
@@ -2902,7 +2851,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   justify-content: stretch !important;
   column-gap: 16px !important;
   row-gap: 1px !important;
-  padding: 0 18px 4px !important;
+  padding: 0 18px !important;
   width: 100% !important;
   flex-wrap: nowrap !important;
   margin-top: 0 !important;
@@ -3083,7 +3032,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
 :host([data-weather-variant='header']) .weather-header-dropdown__forecast-pill,
 :host([data-weather-variant='header']) .weather-header-dropdown__detail-card,
-:host([data-weather-variant='header']) .weather-header-dropdown__close,
 :host([data-weather-variant='header']) .weather-location-selector__suggestion {
   transition:
     transform 0.24s ease,
@@ -3100,36 +3048,18 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
 :host([data-weather-variant='header']) .weather-header-dropdown__close:hover {
   transform: none !important;
-  background: linear-gradient(
-    165deg,
-    rgb(18 28 32 / 52%) 0%,
-    rgb(10 18 22 / 38%) 100%
-  ) !important;
-  box-shadow:
-    inset 0 1px 0 rgb(255 236 200 / 16%),
-    0 3px 12px rgb(4 10 14 / 22%) !important;
 }
 
-:host([data-weather-variant='header']) .weather-header-dropdown__close:hover::before,
-:host([data-weather-variant='header']) .weather-header-dropdown__close:hover::after {
-  background: rgb(255 248 236 / 96%) !important;
-}
-
-:host([data-weather-variant='header']) .weather-header-dropdown__close:focus-visible {
-  outline: 2px solid rgb(255 216 160 / 72%) !important;
-  outline-offset: 2px !important;
-}
-
-:host([data-weather-variant='header']) .weather-header-dropdown__close:active::before,
-:host([data-weather-variant='header']) .weather-header-dropdown__close:active::after {
-  transform: translate(-50%, -50%) scale(0.94) rotate(45deg) !important;
-}
-
-:host([data-weather-variant='header']) .weather-header-dropdown__close:active::after {
-  transform: translate(-50%, -50%) scale(0.94) rotate(-45deg) !important;
+.weather-header-dropdown__close:focus-visible::before {
+  background-color: var(--close-glass-focus, rgb(255 239 196 / 22%));
 }
 
 .weather-header-dropdown {
+  --weather-dropdown-transparency: 0.08;
+  --weather-dropdown-matte: 0.05;
+  --weather-location-gap: 12px;
+  --weather-dropdown-edge-x: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+  --weather-dropdown-edge-y: linear-gradient(180deg, transparent, #000 9%, #000 88%, transparent);
   z-index: 10000 !important;
   position: absolute !important;
   left: 50% !important;
@@ -3138,8 +3068,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   transform: translateX(-50%) !important;
   overflow: hidden !important;
   isolation: isolate !important;
-  background-color: rgb(5 10 9) !important;
+  background-color: rgb(5 10 9 / calc(1 - var(--weather-dropdown-transparency))) !important;
   background-image: none !important;
+  -webkit-backdrop-filter: blur(calc(16px * var(--weather-dropdown-matte))) brightness(0.48) saturate(0.78) !important;
+  backdrop-filter: blur(calc(16px * var(--weather-dropdown-matte))) brightness(0.48) saturate(0.78) !important;
   width: min(
     calc(100vw - (var(--site-side-padding, 14px) * 2)),
     clamp(500px, 36vw, 620px)
@@ -3154,7 +3086,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   overflow-x: hidden !important;
   overflow-y: auto !important;
   overscroll-behavior: contain !important;
-  touch-action: pan-y !important;
+  touch-action: pan-x pan-y !important;
   -webkit-overflow-scrolling: touch !important;
   scrollbar-width: none !important;
   -ms-overflow-style: none !important;
@@ -3272,7 +3204,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   width: 100% !important;
   justify-content: stretch !important;
   align-items: stretch !important;
-  gap: 12px !important;
+  gap: var(--weather-location-gap, 12px) !important;
 }
 
 .weather-location-selector__form--compact {
@@ -3555,8 +3487,17 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 }
 
 .weather-header-dropdown__body {
+  z-index: 20 !important;
   padding: 14px !important;
   gap: 12px !important;
+}
+
+.weather-header-dropdown__hero ~ .weather-header-dropdown__body {
+  padding-block-start: var(--weather-location-gap) !important;
+}
+
+.weather-header-dropdown__hero ~ .weather-header-dropdown__body .weather-header-dropdown__section-title {
+  display: none !important;
 }
 
 .weather-header-dropdown__forecast-list,
@@ -4282,7 +4223,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     if (panelReady && root.querySelector('.weather-header-trigger')?.getAttribute('aria-expanded') === 'true') {
       const forecastOptions = { ...options, forecast: resolveHeaderWeatherSelectedForecast(host, weather, getHeaderWeatherNowMs()) };
       syncHeaderWeatherRainLayer(panel, { ...forecastOptions, surface: 'menu' });
-      syncHeaderWeatherRainLayer(panel.querySelector('.weather-header-dropdown__hero'), { ...forecastOptions, glassRegion: panel });
+      syncHeaderWeatherRainLayer(panel.querySelector('.weather-header-dropdown__scene'), { ...forecastOptions, glassRegion: panel });
     }
   }
 
@@ -5636,7 +5577,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   }
 
   function resolveHeaderWeatherConditionLabel(host) {
-    const conditionCode = getHeaderWeatherConditionCode(host);
+    const weather = host?.__weatherWidgetInstance?.getState?.()?.weather || host?.__weatherWidgetData;
+    const conditionCode = getHeaderWeatherConditionCode(host, weather);
     if (conditionCode === null) {
       return '';
     }
@@ -5645,6 +5587,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     const labels = {
       ru: {
         clear: 'Ясно',
+        mainlyClear: 'Преимущественно ясно',
         partly: 'Переменная облачность',
         cloudy: 'Облачно',
         overcast: 'Пасмурно',
@@ -5658,6 +5601,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       },
       uk: {
         clear: 'Ясно',
+        mainlyClear: 'Переважно ясно',
         partly: 'Мінлива хмарність',
         cloudy: 'Хмарно',
         overcast: 'Похмуро',
@@ -5671,6 +5615,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       },
       de: {
         clear: 'Klar',
+        mainlyClear: 'Meist klar',
         partly: 'Teilweise bewölkt',
         cloudy: 'Bewölkt',
         overcast: 'Bedeckt',
@@ -5684,6 +5629,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       },
       en: {
         clear: 'Clear',
+        mainlyClear: 'Mainly clear',
         partly: 'Partly cloudy',
         cloudy: 'Cloudy',
         overcast: 'Overcast',
@@ -5699,10 +5645,11 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     const dict = labels[lang] || labels.ru;
     const wmoCode = conditionCode <= 99 ? conditionCode : null;
+    const conditionText = String(weather?.current?.condition?.text || '').trim().toLowerCase();
 
     if (wmoCode !== null) {
       if (wmoCode === 0) return dict.clear;
-      if (wmoCode === 1) return dict.clear;
+      if (wmoCode === 1) return dict.mainlyClear;
       if (wmoCode === 2) return dict.partly;
       if (wmoCode === 3) return dict.overcast;
       if (wmoCode === 45 || wmoCode === 48) return dict.fog;
@@ -5715,24 +5662,18 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       return dict.cloudy;
     }
 
-    const isPartlyCloudyCode = conditionCode === 1003 || conditionCode === 2;
-    const isCloudyCode = conditionCode === 1006;
-    const isOvercastCode = conditionCode === 1009 || conditionCode === 3;
-    const isFogCode = conditionCode === 1030 || conditionCode === 45 || conditionCode === 48;
-    const isShowerCode = conditionCode === 1240 || (conditionCode >= 80 && conditionCode <= 82);
-    const isRainCode = [1153, 1183].includes(conditionCode) || (conditionCode >= 61 && conditionCode <= 67);
-    const isSnowCode = conditionCode === 1210 || (conditionCode >= 71 && conditionCode <= 77);
-    const isThunderCode = conditionCode === 1273 || conditionCode === 1276 || (conditionCode >= 95 && conditionCode <= 99);
-
-    if (isThunderCode && /hail|hagel|град/i.test(getHeaderWeatherConditionText(host))) return dict.hail;
-    if (isThunderCode) return dict.thunder;
-    if (isSnowCode) return dict.snow;
-    if (isShowerCode) return dict.showers;
-    if (isRainCode) return dict.rain;
-    if (isFogCode) return dict.fog;
-    if (isOvercastCode) return dict.overcast;
-    if (isCloudyCode) return dict.cloudy;
-    if (isPartlyCloudyCode) return dict.partly;
+    // WMO codes have already been handled above. These are WeatherAPI codes.
+    if (conditionCode === 1273 || conditionCode === 1276) {
+      return /hail|hagel|град/i.test(getHeaderWeatherConditionText(host)) ? dict.hail : dict.thunder;
+    }
+    if (conditionCode === 1210) return dict.snow;
+    if (conditionCode === 1240) return dict.showers;
+    if ([1153, 1183].includes(conditionCode)) return dict.rain;
+    if (conditionCode === 1030) return dict.fog;
+    if (conditionCode === 1009) return dict.overcast;
+    if (conditionCode === 1006) return dict.cloudy;
+    if (conditionCode === 1003) return dict.partly;
+    if (conditionCode === 1000 && /^(mainly clear|mostly clear|fair)$/.test(conditionText)) return dict.mainlyClear;
     return dict.clear;
   }
 
@@ -7052,16 +6993,19 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
   function resolveHeaderWeatherOrbAtmosphere(host, forecastDay = null,
     weather = host?.__weatherWidgetInstance?.getState?.()?.weather || host?.__weatherWidgetData) {
-    const conditionText = forecastDay ? String(forecastDay.condition?.text || '').toLowerCase()
-      : String(weather?.current?.condition?.text || getHeaderWeatherConditionText(host)).toLowerCase();
     const conditionCode = forecastDay ? getHeaderWeatherFiniteNumber(forecastDay.weatherCode ?? forecastDay.condition?.code)
       : getHeaderWeatherConditionCode(host, weather);
+    // A raw WMO 1 already distinguishes mainly clear from a stale condition label.
+    const conditionText = conditionCode === 1 ? '' : (forecastDay ? String(forecastDay.condition?.text || '')
+      : String(weather?.current?.condition?.text || getHeaderWeatherConditionText(host))).trim().toLowerCase();
     const cloudCover = forecastDay
       ? getHeaderWeatherFiniteNumber(forecastDay.cloud ?? forecastDay.cloud_cover ?? forecastDay.avgcloud)
       : getHeaderWeatherCloudCover(host, weather);
     const normalizedCloudCover = cloudCover === null ? null : clampHeaderWeatherValue(cloudCover / 100, 0, 1);
     const visibilityKm = getHeaderWeatherFiniteNumber(forecastDay ? forecastDay.avgvis_km : weather?.current?.vis_km);
-    const isClearCode = conditionCode === 1000 || conditionCode === 0 || conditionCode === 1;
+    const isMainlyClear = conditionCode === 1 || /^(mainly clear|mostly clear|fair)$/.test(conditionText);
+    // The compatibility code 1000 can also carry Open-Meteo's mainly-clear label.
+    const isClearCode = conditionCode === 0 || (conditionCode === 1000 && !isMainlyClear);
     const isPartlyCloudyCode = conditionCode === 1003 || conditionCode === 2;
     const isCloudyCode = conditionCode === 1006;
     const isOvercastCode = conditionCode === 1009 || conditionCode === 3;
@@ -7078,7 +7022,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       return { alpha: 0, sunTransmission: 1 };
     }
 
-    const isClearText = /(clear|sunny|mostly clear|mainly clear|ясно|солнеч|klar|sonnig|bezchmurn|безхмар)/.test(
+    const isClearText = /^(clear|clear sky|sunny|ясно|солнечно|klar|sonnig|bezchmurnie|безхмарно)$/.test(
       conditionText
     );
     const isPartlyCloudyText =
@@ -7093,8 +7037,12 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     const isCloudyText = /(cloud|облач|хмар|bewölkt)/.test(conditionText);
     const isFogText = /(fog|mist|туман|nebel)/.test(conditionText);
 
+    if (isClearCode || (isClearText && !isFogCode && !isPrecipitationCode)) {
+      return { clearSky: true, alpha: 0, starCloudCover: 0, sunTransmission: 1 };
+    }
+
     const inferredCloudCover = isPrecipitationCode || isFogCode || isOvercastCode ? 0.95
-      : isCloudyCode ? 0.8 : isPartlyCloudyCode ? 0.4 : isClearCode ? 0
+      : isCloudyCode ? 0.8 : isPartlyCloudyCode ? 0.4 : isMainlyClear ? 0.2
         : isPrecipitationText || isFogText || isOvercastText ? 0.95
           : isPartlyCloudyText ? 0.4 : isCloudyText ? 0.8 : isClearText ? 0 : 0.5;
     // Direct light follows the squared open-sky fraction, with a faint diffuse floor.
@@ -7104,14 +7052,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       ? Math.max(normalizedCloudCover ?? 0, inferredCloudCover)
       : normalizedCloudCover ?? inferredCloudCover;
     const sunTransmission = 0.015 + 0.985 * (1 - lightCloudCover) ** 2;
-
-    if (isClearCode || (!isFogCode && !isFogText && isClearText)) {
-      return {
-        alpha: normalizedCloudCover !== null ? clampHeaderWeatherValue(normalizedCloudCover * 0.05, 0, 0.06) : 0,
-        starCloudCover: lightCloudCover,
-        sunTransmission,
-      };
-    }
 
     let mode = 'cloudy';
     let alpha = normalizedCloudCover !== null ? 0.08 + normalizedCloudCover * 0.2 : 0.14;
@@ -7311,11 +7251,19 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
   function resolveHeaderWeatherSelectedForecast(host,
     forecastData = host?.__weatherWidgetInstance?.getState?.()?.weather || host?.__weatherWidgetData, nowMs) {
-    const active = host?.shadowRoot?.querySelector('.weather-header-dropdown__forecast-pill.is-active');
+    const root = host?.shadowRoot;
+    const active = root?.querySelector('.weather-header-dropdown__forecast-pill.is-active');
     const forecastDate = active?.disabled ? null : active?.dataset?.forecastDate;
-    if (!forecastDate) return null;
+    const forecastHour = root?.querySelector('.weather-header-dropdown[data-forecast-hour-time]')?.dataset.forecastHourTime;
+    if (!forecastDate && !forecastHour) return null;
     const widget = host.__weatherWidgetInstance;
-    const slot = widget?.getForecastSlots?.(forecastData, nowMs)?.find(day => day.date === forecastDate && day.available);
+    const slots = widget?.getForecastSlots?.(forecastData, nowMs) || [];
+    if (forecastHour) {
+      const hourlySlot = widget?.getForecastSlotForHour?.(slots, Number(forecastHour));
+      if (hourlySlot) return hourlySlot;
+    }
+    if (!forecastDate) return null;
+    const slot = slots.find(day => day.date === forecastDate && day.available);
     return widget?.getForecastSlotForPeriod?.(slot, active.dataset.forecastPeriod) ?? slot;
   }
 
@@ -12622,7 +12570,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       const displayedSun = host.__weatherSolarClock?.applySkyPositions?.(
         stack, moonPart, sunPart, resolveHeaderWeatherOrbFixedLayout, getHeaderWeatherPressureLang(host));
       if (stack.moon) syncHeaderWeatherSatelliteClouds(host, stack.moon, sceneContext.geoState, moonPart,
-        variantActive && moonPart?.active, moonPart?.daylight === undefined || lunarDaylight > 0);
+        variantActive && moonPart?.active && !atmosphere.clearSky, moonPart?.daylight === undefined || lunarDaylight > 0);
       if (stack.sun) host.__weatherSolarClock?.applySkyFog?.(stack.sun, sunPart, atmosphere, displayedSun);
     };
 
@@ -12674,7 +12622,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     const dropdownMenu = host.shadowRoot.querySelector('.weather-header-dropdown');
     const dropdownHero = dropdownMenu?.querySelector('.weather-header-dropdown__hero');
-    const dropdownMenuScene = dropdownHero?.querySelector('.weather-header-dropdown__scene');
+    const dropdownMenuScene = dropdownMenu?.querySelector('.weather-header-dropdown__scene');
     const dropdownContext = resolveHeaderWeatherDropdownSceneContext(host, presentation, geoState, weather);
     const dropdownAtmosphere = resolveHeaderWeatherDropdownAtmosphere(host, orbAtmosphere, dropdownContext.selected);
     const dropdownSky = dropdownContext.forecast ? projectSky(dropdownContext, dropdownAtmosphere) : currentSky;
@@ -12903,6 +12851,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         return;
       }
 
+      if (event.target === dropdown) {
+        const top = Math.max(0, Math.min(dropdown.scrollTop, dropdown.scrollHeight - dropdown.clientHeight));
+        dropdown.style.setProperty('--weather-dropdown-scene-scroll', `${top}px`);
+      }
       dropdown.classList.add('is-scrolling');
       if (host.__weatherDropdownScrollTimer) {
         window.clearTimeout(host.__weatherDropdownScrollTimer);
@@ -12934,6 +12886,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       return;
     }
 
+    let rulerGesture = null;
     const onWheel = event => {
       if (host.dataset.weatherExpanded !== 'true') {
         return;
@@ -12946,6 +12899,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         event.stopPropagation();
         return;
       }
+
+      if (target.closest('.weather-hour-ruler__viewport')) return;
 
       const scrollContainer = getHeaderWeatherScrollableDropdownContainer(target || dropdown);
       if (!scrollContainer) {
@@ -12960,6 +12915,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     };
 
     const onTouchStart = event => {
+      rulerGesture = null;
       if (host.dataset.weatherExpanded !== 'true') {
         host.__weatherTouchScrollLastY = null;
         return;
@@ -12967,6 +12923,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
       const touch = event.touches?.[0];
       host.__weatherTouchScrollLastY = touch ? touch.clientY : null;
+      if (touch && event.target instanceof Element && event.target.closest('.weather-hour-ruler__viewport')) {
+        rulerGesture = { x: touch.clientX, y: touch.clientY, horizontal: null };
+      }
     };
 
     const onTouchMove = event => {
@@ -12984,6 +12943,18 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       }
 
       const touch = event.touches?.[0];
+      if (touch && rulerGesture) {
+        if (rulerGesture.horizontal === null) {
+          const x = Math.abs(touch.clientX - rulerGesture.x);
+          const y = Math.abs(touch.clientY - rulerGesture.y);
+          if (Math.max(x, y) < 4) return;
+          rulerGesture.horizontal = x > y;
+        }
+        if (rulerGesture.horizontal) {
+          event.stopPropagation();
+          return;
+        }
+      }
       const lastY = host.__weatherTouchScrollLastY;
       const scrollContainer = getHeaderWeatherScrollableDropdownContainer(target || dropdown);
       if (!touch || !scrollContainer || !Number.isFinite(lastY)) {
@@ -12998,6 +12969,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     };
 
     const resetTouch = () => {
+      rulerGesture = null;
       host.__weatherTouchScrollLastY = null;
     };
 
@@ -13043,6 +13015,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       const shouldSyncForecast = mutations.some(mutation =>
         mutation.type === 'attributes' && (
           mutation.attributeName === 'class' && mutation.target?.matches?.('.weather-header-dropdown__forecast-pill') ||
+          mutation.attributeName === 'data-forecast-hour-time' && mutation.target?.matches?.('.weather-header-dropdown') ||
           mutation.attributeName === 'data-forecast-period' && mutation.target?.matches?.('.weather-header-dropdown__forecast-pill.is-active')
         )
       );
@@ -13077,7 +13050,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       childList: true,
       characterData: true,
       subtree: true,
-      attributeFilter: ['aria-expanded', 'class', 'data-weather-panel-scene', 'data-forecast-period'],
+      attributeFilter: ['aria-expanded', 'class', 'data-weather-panel-scene', 'data-forecast-period', 'data-forecast-hour-time'],
     });
 
     host.__weatherStateObserver = observer;
@@ -13577,7 +13550,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     root
       .querySelectorAll(
-        '.weather-app--header, .weather-app--header .weather-header-preview, .weather-app--header .weather-app__scene, .weather-app--header .weather-app__scene--header, .weather-app--header .weather-app__scene div, .weather-app--header .weather-app__scene--header div, .weather-header-dropdown__hero, .weather-header-dropdown__hero .weather-header-dropdown__scene'
+        '.weather-app--header, .weather-app--header .weather-header-preview, .weather-app--header .weather-app__scene, .weather-app--header .weather-app__scene--header, .weather-app--header .weather-app__scene div, .weather-app--header .weather-app__scene--header div, .weather-header-dropdown__hero, .weather-header-dropdown__scene'
       )
       .forEach(node => {
         if (node.closest?.('.weather-scene-recovery, .weather-orb-overlay.is-moon')) return;

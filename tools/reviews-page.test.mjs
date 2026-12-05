@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { COPY_ENTRIES } from './lib/production-build-inputs.mjs';
 
 const source = readFileSync(new URL('../assets/js/reviews-page.js', import.meta.url), 'utf8');
 
@@ -68,8 +69,7 @@ test('follow-up keeps smooth scrolling regardless of system motion preference', 
 });
 
 test('production build includes the universal review QR landing page', () => {
-  const buildSource = readFileSync(new URL('./build-production.js', import.meta.url), 'utf8');
-  assert.match(buildSource, /const copyEntries = \[[\s\S]*?'reviews\.html'/);
+  assert.ok(COPY_ENTRIES.includes('reviews.html'));
 });
 
 for (const locale of ['de', 'en', 'ru', 'uk']) {

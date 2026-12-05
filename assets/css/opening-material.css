@@ -1,0 +1,419 @@
+html.booking-opening-notice-open,
+html.booking-opening-notice-open :is(body, .site-scroll-root) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.booking-opening-notice {
+  --booking-notice-top: max(12px, env(safe-area-inset-top));
+  --booking-notice-right: max(12px, env(safe-area-inset-right));
+  --booking-notice-bottom: max(12px, env(safe-area-inset-bottom));
+  --booking-notice-left: max(12px, env(safe-area-inset-left));
+  --booking-notice-gold: #efcf89;
+  --booking-notice-border: rgb(229 197 127 / 34%);
+  --booking-notice-control: rgb(224 242 225 / 9%);
+  position: fixed;
+  inset: var(--booking-notice-top) var(--booking-notice-right) var(--booking-notice-bottom) var(--booking-notice-left);
+  box-sizing: border-box;
+  inline-size: min(32rem, calc(100% - var(--booking-notice-left) - var(--booking-notice-right)));
+  max-inline-size: none;
+  block-size: fit-content;
+  max-block-size: calc(100vh - var(--booking-notice-top) - var(--booking-notice-bottom));
+  max-block-size: calc(100dvh - var(--booking-notice-top) - var(--booking-notice-bottom));
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--booking-notice-border);
+  border-radius: 18px;
+  background: linear-gradient(145deg, rgb(29 59 44 / 97%), rgb(9 26 19 / 98%));
+  color: #f4ead1;
+  box-shadow: 0 16px 48px rgb(1 11 7 / 45%), inset 0 1px 0 rgb(244 241 220 / 12%);
+  font-family: var(--font-body, serif);
+}
+
+body.light .booking-opening-notice {
+  --booking-notice-gold: #684b19;
+  --booking-notice-border: rgb(110 79 31 / 34%);
+  --booking-notice-control: rgb(80 117 91 / 12%);
+  background: linear-gradient(145deg, rgb(249 250 235 / 99%), rgb(224 237 221 / 99%));
+  color: #20372a;
+}
+
+.booking-opening-notice::backdrop {
+  background: rgb(3 14 9 / 75%);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+}
+
+.booking-opening-notice__body {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: clamp(14px, 4vw, 22px);
+}
+
+.booking-opening-notice__title {
+  min-block-size: 32px;
+  margin: 0;
+  padding-inline-end: 48px;
+  color: var(--booking-notice-gold);
+  font: 600 clamp(1.25rem, 4.5vw, 1.65rem) / 1.16 var(--font-display, serif);
+  overflow-wrap: anywhere;
+}
+
+.booking-opening-notice__title:focus {
+  outline: none;
+}
+
+.booking-opening-notice__description {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.booking-opening-notice__close {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+}
+
+.booking-opening-notice .booking-opening-notice__actions {
+  display: grid;
+  grid-column: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  justify-self: stretch;
+  gap: 6px;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.booking-opening-notice .booking-opening-notice__actions > :is(a, button) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  margin: 0;
+  padding: 7px 9px;
+  color: var(--booking-notice-gold);
+  font-size: 0.875rem;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.booking-opening-notice__actions > button {
+  grid-column: 1 / -1;
+  border: 1px solid var(--booking-notice-border);
+  background: var(--booking-notice-control);
+}
+
+.booking-opening-notice :is(a, button):focus-visible {
+  outline: 2px solid var(--booking-notice-gold);
+  outline-offset: 2px;
+}
+
+.booking-opening-notice__social:empty {
+  display: none;
+}
+
+.booking-opening-notice__social > .footer-socials {
+  gap: 4px;
+  margin: 0;
+  padding: 4px 0 0;
+  border: 0;
+  border-block-start: 1px solid var(--booking-notice-border);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.booking-opening-notice__social .footer-socials .social-link {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+@media (max-width: 360px) {
+  .booking-opening-notice .booking-opening-notice__actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Shared only by explicitly marked surfaces. Keep the site's existing tile rim. */
+:is(.services-grid[data-service-glass] > .service-card, .opening-card, #material-preview)[data-opening-material] {
+  --opening-fill: #15201a;
+  --service-glass-fill: var(--opening-fill);
+  background: linear-gradient(142deg, rgb(236 205 138 / 7%), transparent 45%), var(--opening-fill);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :is(.services-grid[data-service-glass] > .service-card, .opening-card, #material-preview)[data-opening-material] {
+    --opening-fill: rgb(8 15 13 / calc(57.6% + var(--opening-matte, 0) * 0.384%));
+    --opening-blur: blur(calc(6px + var(--opening-matte, 0) * 0.22px));
+    -webkit-backdrop-filter: var(--opening-blur);
+    backdrop-filter: var(--opening-blur);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :is(.services-grid[data-service-glass] > .service-card, .opening-card, #material-preview)[data-opening-material] {
+    --opening-fill: #15201a;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+.material-sample {
+  background: linear-gradient(to top, rgb(8 15 13 / 82%), transparent), #18221c url('/assets/images/brand/hero-dog.webp') center / cover;
+}
+.material-sample { padding: 18px; }
+.material-sample > div { border: 0; border-radius: 16px; padding: 14px; color: #fff7e8; }
+.opening-page { margin: 0; min-height: 100svh; background: #272b23; font: 1rem/1.5 system-ui, sans-serif; }
+:is(.opening-page dialog, dialog.booking-opening-notice.opening-portrait) {
+  position: fixed; inset: 0; margin: 0; box-sizing: border-box; width: 100%; height: 100%;
+  max-width: none; max-height: none; overflow: auto; padding: 0; border: 0; color: #fff7e8;
+  background: radial-gradient(ellipse at 35% 35%, #d0c2a4, #918979 54%, #414438);
+}
+:is(.opening-page dialog, dialog.booking-opening-notice.opening-portrait)[open] {
+  --opening-gutter: clamp(12px, 2.5vmin, 36px);
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(18rem, 27vw, 23rem);
+  gap: clamp(14px, 2.5vw, 42px);
+  padding: max(var(--opening-gutter), env(safe-area-inset-top))
+    max(var(--opening-gutter), env(safe-area-inset-right))
+    max(var(--opening-gutter), env(safe-area-inset-bottom))
+    max(var(--opening-gutter), env(safe-area-inset-left));
+  isolation: isolate;
+}
+
+.opening-photo-frame {
+  display: grid;
+  place-items: center;
+  container-type: size;
+  min-width: 0;
+  min-height: 0;
+}
+
+.opening-photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--photo-frame-radius);
+  object-fit: contain;
+  object-position: center;
+}
+
+@supports (width: 1cqh) {
+  .opening-photo {
+    width: min(100cqw, 150cqh);
+    height: auto;
+  }
+}
+
+.opening-card {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  align-self: safe center;
+  border-radius: 22px;
+  box-shadow: 0 18px 64px #0006;
+}
+:is(.opening-page dialog, dialog.booking-opening-notice.opening-portrait)::backdrop { background: transparent; }
+
+:is(.opening-page h1, .opening-portrait .booking-opening-notice__title) {
+  margin: 0;
+  font: 400 clamp(1.55rem, 6vw, 2rem) / 1.1 var(--font-display, serif);
+  text-align: center;
+  text-wrap: balance;
+}
+
+:is(.opening-page, .opening-portrait) .opening-content > p {
+  margin: 12px 0 18px;
+  color: var(--gold-face-soft);
+  font: 500 var(--copy-font-size, 18px) / 1.35 var(--font-body, serif);
+  letter-spacing: 0.01em;
+  text-align: center;
+  text-wrap: balance;
+}
+
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  :is(.opening-page, .opening-portrait) .opening-content > p {
+    background: var(--liquid-gold);
+    background-size: var(--title-gradient-size);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+}
+
+.opening-content {
+  --opening-content-padding: clamp(17px, 4vw, 26px);
+  padding: var(--opening-content-padding);
+}
+.opening-button-contour { position: relative; border-radius: var(--nav-pill-radius); }
+:is(.opening-page, .opening-portrait) .opening-button-contour .nav-main { display: flex; padding: 0; margin: 0; width: 100%; max-width: none; justify-content: center; }
+:is(.opening-page, .opening-portrait) .opening-button-contour .nav-main > a { flex: 1; width: 100%; max-width: none; min-height: 46px; color: #fff7e8; }
+:is(.opening-page, .opening-portrait) .opening-button-contour .nav-main > a:focus-visible { outline: 3px solid #f7dfa2; outline-offset: 3px; }
+:is(.opening-page, .opening-portrait) .opening-button-contour .nav-main > a { -webkit-text-fill-color: currentColor; }
+.opening-page::before, .opening-page::after { content: none; }
+
+@media (max-width: 640px) {
+  :is(.opening-page dialog, dialog.booking-opening-notice.opening-portrait)[open] {
+    --opening-gutter: clamp(8px, 2.5vw, 14px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: safe center;
+    gap: clamp(6px, 2vw, 14px);
+    background: linear-gradient(150deg, #b7aa8d, #aba38e 45%, #535547 75%, #202c25);
+  }
+
+  .opening-photo-frame {
+    flex: 0 1 auto;
+    width: min(100%, 32rem);
+    aspect-ratio: var(--hero-photo-ratio);
+    min-height: 96px;
+  }
+
+  .opening-card {
+    flex: 0 0 auto;
+    width: min(100%, 27rem);
+    overflow: clip;
+    overflow-clip-margin: 6px;
+  }
+
+  .opening-content { --opening-content-padding: clamp(10px, 3.2vw, 16px); }
+
+  :is(.opening-page, .opening-portrait) .opening-content > p {
+    margin: 7px 0 9px;
+    font-size: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opening-page *, .opening-page *::before, .opening-page *::after { animation: none !important; transition: none !important; }
+}
+
+dialog.booking-opening-notice.opening-portrait { transform: none; animation: none; border-radius: 0; }
+dialog.booking-opening-notice.opening-portrait:not([open]) { display: none; }
+.opening-portrait .opening-content { position: relative; }
+.opening-portrait .booking-opening-notice__title { padding-inline: calc(52px - var(--opening-content-padding)); }
+.booking-opening-notice__links { margin-block-start: 8px; }
+.opening-portrait .booking-opening-notice__social { margin-block-start: 5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .opening-portrait .site-menu-contour { display: none !important; }
+  .opening-portrait *, .opening-portrait *::after, .opening-portrait *::before { animation: none !important; transition: none !important; }
+}
+
+dialog.booking-opening-notice.opening-portrait { font: 1rem/1.5 system-ui, sans-serif; }
+
+.opening-portrait .booking-opening-notice__actions {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-block: 4px;
+}
+
+.opening-portrait .booking-opening-notice__actions > :is(a, button) {
+  grid-column: auto;
+  inline-size: 100%;
+  padding: 4px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.opening-portrait .booking-opening-notice__social > .footer-socials {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+}
+
+.opening-portrait .booking-opening-notice__social .social-link {
+  flex: 0 0 44px;
+  margin: 0;
+}
+
+.opening-portrait .booking-opening-notice__social :is(.social-link-primary, .social-link--primary) {
+  flex: 0 0 auto;
+  inline-size: auto;
+  padding-inline: 0.625rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  dialog.booking-opening-notice.opening-portrait[open] {
+    display: grid;
+    grid-template: minmax(9rem, 1fr) auto / minmax(0, 1fr);
+    align-content: start;
+    justify-items: center;
+    gap: 4px;
+    padding-block: env(safe-area-inset-top) max(4px, env(safe-area-inset-bottom));
+  }
+
+  .opening-portrait .opening-photo-frame {
+    align-self: end;
+    block-size: 100%;
+    min-block-size: 0;
+  }
+
+  .opening-portrait .opening-card {
+    align-self: start;
+    inline-size: min(370px, 100%);
+  }
+
+  .opening-portrait .opening-content {
+    --opening-content-padding: 12px;
+    padding-block: 10px;
+  }
+
+  .opening-portrait .booking-opening-notice__title {
+    font-size: clamp(1.25rem, 5vw, 1.55rem);
+    padding-inline: 0 38px;
+  }
+
+  .opening-portrait .opening-content > .booking-opening-notice__description {
+    margin-block: 4px 8px;
+    font-size: 0.9375rem;
+    line-height: 1.35;
+  }
+}
+
+[data-opening-contour] > .opening-rim {
+  position: absolute;
+  inset: 2px;
+  z-index: 3;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.opening-rim rect {
+  stroke: #ff659a;
+  stroke-width: 3px;
+  animation: opening-rim-travel 6.4s linear infinite, opening-rim-color 12.8s linear infinite;
+}
+
+@keyframes opening-rim-travel {
+  to { stroke-dashoffset: -100; }
+}
+
+@keyframes opening-rim-color {
+  0%, 100% { stroke: #ff659a; }
+  17% { stroke: #ffcb61; }
+  33% { stroke: #b8ff70; }
+  50% { stroke: #61ffe2; }
+  67% { stroke: #69b3ff; }
+  83% { stroke: #ce85ff; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-opening-contour] > .opening-rim { display: none; }
+}

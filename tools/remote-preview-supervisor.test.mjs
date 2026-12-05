@@ -8,7 +8,7 @@ import { writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  superviseRemotePreview, spawnLoggedGateway, createPreviewStateWriter, verifyPublicPreview,
+  superviseRemotePreview, spawnLoggedGateway, createPreviewStateWriter, verifyPublicPreview, verifyGatewayProcess,
 } from './lib/remote-preview-supervisor.mjs';
 
 function harness(publish = () => {}, options = {}) {
@@ -440,4 +440,154 @@ test('stop cancels an in-flight probe and prevents late publication or restart',
   assert.throws(advance, /No pending restart/);
   assert.equal(tunnels.length, 1);
   assert.equal(tunnels[0].killCount, 1);
+});
+
+test('backend unavailability does not mistake the identified live tunnel for a broken connection', async () => {
+  const url = 'https://backend-unavailable.trycloudflare.com';
+  const health = { project: 'HUNDESALON_NIKA', role: 'remote-preview', pid: 123, backendReady: false };
+  const options = { expectedPid: 123, fetchImpl: async () => Response.json(health, { status: 503 }) };
+  assert.equal(await verifyPublicPreview(url, options), false, 'startup readiness still requires the backend');
+  assert.equal(await verifyPublicPreview(url, { ...options, allowBackendUnavailable: true }), true);
+  assert.equal(await verifyPublicPreview(url, { ...options, expectedPid: 456, allowBackendUnavailable: true }), false);
+  assert.equal(await verifyPublicPreview(url, {
+    ...options, allowBackendUnavailable: true,
+    fetchImpl: async () => Response.json({ ...health, backendReady: true }, { status: 503 }),
+  }), false, 'unrelated 503 responses cannot qualify as the backend-down contract');
+  assert.equal(await verifyPublicPreview(url, {
+    ...options, fetchImpl: async () => Response.json(health),
+  }), false, 'an explicit unready backend cannot pass startup readiness even with HTTP200');
+});
+
+test('the gateway watchdog probes only loopback and requires its own process identity even when backend is down', async () => {
+  const health = { project: 'HUNDESALON_NIKA', role: 'remote-preview', pid: 123, backendReady: false };
+  let calls = 0;
+  const fetchImpl = async (url, options) => {
+    calls++;
+    assert.equal(url, 'http://127.0.0.1:5514/__preview_health');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.credentials, 'omit');
+    assert.ok(options.signal instanceof AbortSignal);
+    return Response.json(health, { status: 503 });
+  };
+  assert.equal(await verifyGatewayProcess({ expectedPid: 123, fetchImpl }), true);
+  assert.equal(await verifyGatewayProcess({ expectedPid: 456, fetchImpl }), false);
+  for (const expectedPid of [undefined, 0, -1, '123']) {
+    assert.equal(await verifyGatewayProcess({ expectedPid, fetchImpl }), false);
+  }
+  assert.equal(calls, 2);
+  assert.equal(await verifyGatewayProcess({
+    expectedPid: 123, fetchImpl: async () => { throw new Error('ECONNREFUSED'); },
+  }), false);
+  const controller = new AbortController();
+  const pending = verifyGatewayProcess({
+    expectedPid: 123, signal: controller.signal,
+    fetchImpl: async (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    }),
+  });
+  controller.abort();
+  assert.equal(await pending, false, 'stopping cancels an unresponsive loopback request');
+});
+
+test('a healthy gateway with unavailable backend preserves its owned gateway and tunnel', async () => {
+  let backendReady = false;
+  const { controller, gateways, tunnels, advance } = harness(() => {}, {
+    publicOrigin: 'https://preview.hundesalon-nika.com',
+    probeGateway: async ({ expectedPid }) => expectedPid === gateways[0].pid,
+    probePublicUrl: async (_url, { expectedPid }) => verifyPublicPreview('https://preview.hundesalon-nika.com', {
+      expectedPid, allowedOrigin: 'https://preview.hundesalon-nika.com', allowBackendUnavailable: true,
+      fetchImpl: async () => Response.json({
+        project: 'HUNDESALON_NIKA', role: 'remote-preview', pid: gateways[0].pid, backendReady,
+      }, { status: backendReady ? 200 : 503 }),
+    }),
+  });
+  try {
+    gateways[0].emit('message', { type: 'ready' });
+    await flush();
+    for (let index = 0; index < 9; index++) { advance(); await flush(); }
+    assert.equal(gateways[0].killCount, 0);
+    assert.equal(tunnels[0].killCount, 0);
+    backendReady = true;
+    for (let index = 0; index < 9; index++) { advance(); await flush(); }
+    assert.equal(gateways.length, 1);
+    assert.equal(tunnels.length, 1);
+    assert.equal(controller.state().publicUrl, 'https://preview.hundesalon-nika.com');
+  } finally {
+    await controller.stop('test');
+  }
+});
+
+test('the watchdog restarts only its unresponsive gateway after consecutive failures and retains the tunnel', async () => {
+  let healthy = false;
+  const pids = [];
+  const { controller, gateways, tunnels, advance } = harness(() => {}, {
+    probeGateway: async ({ expectedPid }) => { pids.push(expectedPid); return healthy; },
+  });
+  try {
+    gateways[0].emit('message', { type: 'ready' });
+    tunnels[0].stdout.write('https://same-watchdog.trycloudflare.com\n');
+    for (let index = 0; index < 2; index++) { assert.equal(advance(), 10000); await flush(); }
+    assert.equal(gateways[0].killCount, 0);
+    healthy = true;
+    advance(); await flush();
+    healthy = false;
+    for (let index = 0; index < 2; index++) { advance(); await flush(); }
+    assert.equal(gateways[0].killCount, 0, 'a passing probe resets the failure count');
+    advance(); await flush();
+    assert.equal(gateways[0].killCount, 1);
+    assert.equal(tunnels[0].killCount, 0);
+    assert.ok(pids.every(pid => pid === gateways[0].pid), 'only the owned gateway PID is checked');
+    assert.equal(advance(), 3000);
+    assert.equal(gateways.length, 2);
+    healthy = true;
+    gateways[1].emit('message', { type: 'ready' });
+    advance(); await flush();
+    assert.equal(pids.at(-1), gateways[1].pid);
+    assert.equal(tunnels.length, 1);
+    assert.equal(gateways[1].killCount, 0);
+  } finally {
+    await controller.stop('test');
+  }
+});
+
+test('watchdog startup grace and stop cancellation preserve an initializing gateway', async () => {
+  const checks = [];
+  const { controller, gateways, advance } = harness(() => {}, {
+    probeGateway: options => new Promise(resolve => checks.push({ ...options, resolve })),
+  });
+  assert.equal(checks.length, 0);
+  assert.equal(advance(), 60000);
+  assert.equal(checks.length, 1);
+  const stopped = controller.stop('test');
+  assert.equal(checks[0].signal.aborted, true);
+  checks[0].resolve(false);
+  assert.equal(await stopped, 23);
+  await flush();
+  assert.equal(gateways[0].killCount, 1);
+  assert.throws(advance, /No pending restart/);
+});
+
+test('a late watchdog failure cannot affect a replacement gateway', async () => {
+  const checks = [];
+  const { controller, gateways, advance } = harness(() => {}, {
+    probeGateway: options => new Promise(resolve => checks.push({ ...options, resolve })),
+  });
+  try {
+    gateways[0].emit('message', { type: 'ready' });
+    advance();
+    gateways[0].exit(1);
+    assert.equal(checks[0].signal.aborted, true);
+    assert.equal(advance(), 3000);
+    gateways[1].emit('message', { type: 'ready' });
+    checks[0].resolve(false);
+    await flush();
+    assert.equal(gateways[1].killCount, 0);
+    assert.equal(advance(), 10000);
+    assert.equal(checks[1].expectedPid, gateways[1].pid);
+    checks[1].resolve(true);
+    await flush();
+    assert.equal(gateways[1].killCount, 0);
+  } finally {
+    await controller.stop('test');
+  }
 });

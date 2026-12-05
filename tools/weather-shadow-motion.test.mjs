@@ -194,7 +194,7 @@ test('night star fields are finite, nonrepeating, disjoint populations with vali
   assert.doesNotMatch(scene, /className:\s*`weather-app__stars-scene weather-app__stars-scene--header-panel`/u, 'CSS fields own header stars; a second header star canvas must not return');
 });
 
-test('dropdown foreground surfaces leave the stars visible above the opaque outer menu', async () => {
+test('dropdown foreground surfaces leave the stars visible over the readable glass backdrop', async () => {
   const root = await styles;
   for (const part of ['hero', 'body', 'forecast-list', 'detail-card', 'forecast-pill']) {
     const rules = matchingRules(root, selector => selector === `.weather-header-dropdown__${part}`);
@@ -203,7 +203,9 @@ test('dropdown foreground surfaces leave the stars visible above the opaque oute
     assert.equal(lastDeclaration(rules, 'background-image').value, 'none', part);
   }
   const menu = matchingRules(root, selector => selector === '.weather-header-dropdown');
-  assert.equal(lastDeclaration(menu, 'background-color').value, 'rgb(5 10 9)', 'the outer menu retains its readable opaque backdrop');
+  assert.equal(lastDeclaration(menu, '--weather-dropdown-transparency').value, '0.08');
+  assert.equal(lastDeclaration(menu, '--weather-dropdown-matte').value, '0.05');
+  assert.equal(lastDeclaration(menu, 'background-color').value, 'rgb(5 10 9 / calc(1 - var(--weather-dropdown-transparency)))');
 });
 
 test('the fine weather menu rim keeps its 12.8 second glint and animated properties unlocked', async () => {

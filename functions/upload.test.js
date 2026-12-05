@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { File } from 'node:buffer';
 import { createHash } from 'node:crypto';
 
-import { onRequest } from './upload.js';
+import { handleBookingUpload, onRequest } from './upload.js';
+import { bookingIsOpen } from './_lib/booking-status.js';
 import { oneDriveContentIdentity } from './_lib/onedrive.js';
 import { withResourceQuotaDatabase } from '../tools/lib/resource-quota-test-db.mjs';
 
@@ -23,8 +24,23 @@ const oneDriveEnv = {
 };
 
 async function handle(request, env = {}) {
-  return onRequest({ request, env });
+  return handleBookingUpload({ request, env }, { bookingOpen: true });
 }
+
+test('closed bookings block photo uploads before contacting OneDrive', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected OneDrive request'));
+  const submit = bookingIsOpen ? context => handleBookingUpload(context, { bookingOpen: false }) : onRequest;
+  const formData = new FormData();
+  formData.append('file', new File([Uint8Array.of(0xff, 0xd8, 0xff, 0xe0)], 'pet.jpg', { type: 'image/jpeg' }));
+  formData.append('upload_session_id', uploadSessionId);
+  const response = await submit({
+    request: new Request(`${origin}/upload`, { method: 'POST', headers: { Origin: origin }, body: formData }),
+    env: oneDriveEnv,
+  });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, 'booking_closed');
+  assert.equal(fetch.mock.callCount(), 0);
+});
 
 test('rejects the legacy direct-upload session contract', async () => {
   const response = await handle(

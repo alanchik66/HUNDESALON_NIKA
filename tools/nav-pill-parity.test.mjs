@@ -7,7 +7,7 @@ import { capsulePoint, contourHalfWidth, buildContourFrame, contourGradientStops
 const source = readFileSync(new URL('../assets/js/main.js', import.meta.url), 'utf8');
 
 test('price categories use the same plasma effect as gallery tabs', () => {
-  const effects = source.slice(source.indexOf('const mountActivePlasma ='), source.indexOf('const siteArrowActivationAnimations ='));
+  const effects = source.slice(source.indexOf('const isNavPillActive ='), source.indexOf('const siteArrowActivationAnimations ='));
   assert.ok(effects.includes('.filter-btn'));
   assert.ok(effects.includes("addEventListener('mouseenter'"));
   assert.ok(effects.includes("addEventListener('focus'"));
@@ -87,6 +87,26 @@ test('rounded rectangular contours follow actual menu corners and retain mirrore
   }
 });
 
+test('both ends of each visible ribbon and afterglow taper to points through the entire cycle', () => {
+  for (const [width, height, radius] of [[240, 44], [64, 64], [360, 420, 28]]) {
+    for (const phase of [.2, .3, .5, .82, .9, .95]) {
+      const { branches } = buildContourFrame(width, height, phase * MENU_CONTOUR_TIMING.cycleMs, MENU_CONTOUR_TIMING, 1, radius);
+      for (const points of branches.flatMap(({ polygon, trail }) => [polygon, trail])) {
+        if (!points.length) continue;
+        const widths = points.slice(0, points.length / 2).map(([x, y], index) => {
+          const [innerX, innerY] = points[points.length - 1 - index];
+          return Math.hypot(x - innerX, y - innerY);
+        });
+        const peak = Math.max(...widths);
+        assert.ok(peak > 0);
+        assert.equal(widths[0], 0);
+        assert.equal(widths.at(-1), 0);
+        assert.ok(widths[1] < peak * .16 && widths.at(-2) < peak * .16, 'each tip stays thin just inside its endpoint');
+      }
+    }
+  }
+});
+
 function events(target = {}) {
   const listeners = new Map();
   return Object.assign(target, {
@@ -160,7 +180,7 @@ function contourEnvironment({ count = 1, contextFailure = false, assistantWidth,
   document.querySelectorAll = selector => selector === '[data-price-breeds-toggle]' ? document.targets.filter(target => target.isConnected)
     : selector === '.header-weather-widget[data-weather-widget]' ? document.hosts.filter(host => host.isConnected)
       : selector === '#mobile-nav' ? document.nav?.isConnected ? [document.nav] : []
-      : assistant && selector === '#hundesalon-ai-chat .hn-ai-launcher-rim linearGradient stop'
+      : assistant && selector === '#hundesalon-ai-chat-rim-gradient stop'
         ? MENU_CONTOUR_COLORS.map(color => ({ getAttribute: () => color })) : [];
   class Observer {
     constructor(callback, type) { this.callback = callback; this.targets = new Set(); this.options = new Map(); observers[type].push(this); }
@@ -435,7 +455,11 @@ test('the exact assistant palette and computed periods feed the reusable contour
   assert.deepEqual(MENU_CONTOUR_COLORS, colors);
   const launcherHalfWidth = Number(assistant.match(/width = step === 0 \|\| step === 32 \? 0 : ([\d.]+) \* Math.sin/)?.[1]);
   const document = {
-    querySelectorAll: () => colors.map(color => ({ getAttribute: () => color })), querySelector: () => ({ hidden: true }),
+    querySelectorAll: selector => {
+      assert.equal(selector, '#hundesalon-ai-chat-rim-gradient stop', 'the SVG tip mask does not enter the colour palette');
+      return colors.map(color => ({ getAttribute: () => color }));
+    },
+    querySelector: () => ({ hidden: true }),
   };
   const reference = readContourReference(document, { getComputedStyle: () => ({ animationDuration: '6.4s, 12.8s' }) });
   assert.deepEqual(reference, { colors, cycleMs: 6400, hueMs: 12800,

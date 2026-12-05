@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { buildForecastSlots, forecastSlotForPeriod, hasCompleteForecast, renderWeatherForecastTile, createWeatherController, resolveForecastSceneMeta, parseWeatherCurrentTime, isCurrentWeatherFresh } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
+import { buildForecastSlots, forecastSlotForPeriod, buildForecastHourEntries, forecastSlotForHour, hasCompleteForecast, renderWeatherForecastTile, createWeatherController, resolveForecastSceneMeta, parseWeatherCurrentTime, isCurrentWeatherFresh } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
 
 const sourceDirectory = new URL('../3d-weather-codrops-main/src/', import.meta.url);
 const readSource = name => readFile(new URL(name, sourceDirectory), 'utf8');
@@ -236,20 +236,21 @@ test('a missing forecast period never presents whole-day details as nighttime or
 });
 
 for (const file of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs']) {
-  test(`${file} keeps explicit hail in all four locales without changing ordinary storm labels`, async () => {
+  test(`${file} keeps explicit hail and mainly clear labels in all four locales`, async () => {
     const source = await readSource(file);
     const translate = new Function('conditionCodeLabels', 'conditionTextLabels', `return (${binding(source, 'translateCondition', 'weatherForForecastDay')});`)(
       new Function(`return (${binding(source, 'conditionCodeLabels', 'conditionTextLabels')});`)(),
       new Function(`return (${binding(source, 'conditionTextLabels', 'localeTags')});`)()
     );
-    for (const [locale, hail, storm] of [
-      ['ru', 'Гроза с градом', 'Гроза'], ['uk', 'Гроза з градом', 'Гроза'],
-      ['de', 'Gewitter mit Hagel', 'Gewitter'], ['en', 'Thunderstorm with hail', 'Thunderstorm'],
+    for (const [locale, hail, storm, mainlyClear] of [
+      ['ru', 'Гроза с градом', 'Гроза', 'Преимущественно ясно'], ['uk', 'Гроза з градом', 'Гроза', 'Переважно ясно'],
+      ['de', 'Gewitter mit Hagel', 'Gewitter', 'Meist klar'], ['en', 'Thunderstorm with hail', 'Thunderstorm', 'Mainly clear'],
     ]) {
       for (const code of [1273, 1276, null]) {
         assert.equal(translate({ code, text: '  Thunderstorm WITH Hail  ' }, locale), hail);
       }
       assert.equal(translate({ code: 1273, text: 'Thunderstorm' }, locale), storm);
+      assert.equal(translate({ code: 1000, text: 'Mainly clear' }, locale), mainlyClear);
       assert.equal(translate(null, locale), '');
     }
   });
@@ -454,10 +455,12 @@ function clickForecastButton(button) {
 for (const filename of ['widget.mjs', 'header-preview.mjs', 'header-dropdown.mjs']) {
   test(`${filename}: the fourth forecast tile selects its own date and weather`, async () => {
     const source = await readSource(filename);
-    const selection = source.match(/\bae = [^\n]+,\r?\n\s+selectedIndex = [^\n]+,\r?\n\s+B = [^\n]+,\r?\n\s+Q = [^\n]+,/);
+    const selection = source.match(/\bae = [\s\S]*?\r?\n    Q = [^\n]+,/);
     assert.ok(selection, 'forecast selection must resolve the stored calendar date');
-    const select = new Function('buildForecastSlots', 'forecastSlotForPeriod', 'd', 'forecastDate', 'renderTimeMs', 'forecastPeriods',
-      `const now = () => renderTimeMs; const ${selection[0].slice(0, -1)}; return { days: ae, selected: Q };`).bind(null, buildForecastSlots, forecastSlotForPeriod);
+    const select = new Function('buildForecastSlots', 'forecastSlotForPeriod', 'buildForecastHourEntries', 'forecastSlotForHour', 'React',
+      'd', 'forecastDate', 'renderTimeMs', 'forecastPeriods', 'forecastHourTime',
+      `const now = () => renderTimeMs; const ${selection[0].slice(0, -1)}; return { days: ae, selected: Q };`)
+      .bind(null, buildForecastSlots, forecastSlotForPeriod, buildForecastHourEntries, forecastSlotForHour, { useMemo: callback => callback() });
     const forecastDay = new Function('resolveForecastSceneMeta',
       `return (${binding(source, 'weatherForForecastDay', 'weatherStatistics')});`)(resolveForecastSceneMeta);
     const dates = ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07'];

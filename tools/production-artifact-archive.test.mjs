@@ -80,13 +80,25 @@ test('matching archive SHA does not excuse a bad CRC or uncompressed length', t 
   }
 });
 
-test('extraction requires fresh real paths and rejects symlinks and oversized archives', t => {
+test('extraction rejects a symbolic link to the archive', t => {
   const f = fixture(t, [{ name: 'file', content: 'safe' }]);
   const archiveLink = path.join(f.root, 'archive-link');
-  const directoryLink = path.join(f.root, 'directory-link');
-  symlinkSync(f.archivePath, archiveLink);
-  symlinkSync(f.directory, directoryLink, 'dir');
+  try {
+    symlinkSync(f.archivePath, archiveLink, 'file');
+  } catch (error) {
+    if (process.platform === 'win32' && error.code === 'EPERM') {
+      t.skip('Windows does not grant this process file-symlink creation privileges.');
+      return;
+    }
+    throw error;
+  }
   assert.throws(() => extractProductionArtifact({ ...f, archivePath: archiveLink }), /regular bounded archive/u);
+});
+
+test('extraction requires a fresh physical destination and rejects oversized archives', t => {
+  const f = fixture(t, [{ name: 'file', content: 'safe' }]);
+  const directoryLink = path.join(f.root, 'directory-link');
+  symlinkSync(f.directory, directoryLink, process.platform === 'win32' ? 'junction' : 'dir');
   assert.throws(() => extractProductionArtifact({ ...f, directory: directoryLink }), /fresh destination/u);
   assert.throws(() => extractProductionArtifact({ ...f, archivePath: 'relative.zip' }), /absolute paths/u);
   writeFileSync(path.join(f.directory, 'existing'), 'preserve');

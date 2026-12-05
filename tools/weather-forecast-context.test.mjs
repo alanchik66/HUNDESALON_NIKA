@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parse } from 'espree';
-import { buildForecastSlots, resolveForecastCloudCover, resolveForecastNoonMs, resolveForecastSceneMeta, resolveForecastTileWeather, forecastTileSceneProps, buildForecastSceneContext, formatWeatherObservationTime, forecastPeriodLabel, forecastSlotForPeriod, renderWeatherForecastTile } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
+import {
+  buildForecastSlots, resolveForecastCloudCover, resolveForecastNoonMs, resolveForecastSceneMeta, resolveForecastTileWeather,
+  forecastTileSceneProps, buildForecastSceneContext, formatWeatherObservationTime, forecastPeriodLabel, forecastSlotForPeriod,
+  renderWeatherForecastTile, buildForecastHourEntries, forecastSlotForHour, formatWeatherForecastHour,
+} from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
 import { resolveCloudAppearance, cloudWind } from '../assets/js/weather-cloud-motion.js';
 import { solarPosition } from '../assets/js/weather-solar-time.js';
 
@@ -62,7 +66,7 @@ async function harness(filename) {
   assert.ok(observedTime, 'observation time binding must be present');
   const locationHeading = source.match(/locationHeading = (.+),\r?\n/)?.[1];
   assert.ok(locationHeading, 'the selected forecast source must have a heading');
-  const render = new Function('Q', '$', 'u', 'U', 'B', 'de', 'ce', 'jsxRuntime', 'formatForecastDate', 'formatLocalTime', 'formatWeatherObservationTime', 'localeTags', 'salonForecast', 'forecastPeriodLabel',
+  const render = new Function('Q', '$', 'u', 'U', 'B', 'de', 'ce', 'jsxRuntime', 'formatForecastDate', 'formatLocalTime', 'formatWeatherObservationTime', 'localeTags', 'salonForecast', 'forecastPeriodLabel', 'hourlySlot', 'forecastTimeZone', 'formatWeatherForecastHour',
     `const controller = { getState: () => ({}) };
     const observedTime = (${observedTime}), locationHeading = (${locationHeading}); return { title: (${title}), condition: (${condition}) };`);
   const jsx = (type, props, key) => ({ type, props, key });
@@ -71,7 +75,8 @@ async function harness(filename) {
     render(data, selected, locale, salonForecast = false) {
       const weather = project(data, selected);
       return render(selected, weather, locale, copy[locale], selected ? 3 : null, 'Region', weather.current.condition.text,
-        { jsx, jsxs: jsx, Fragment: 'Fragment' }, formatDate, formatTime, formatWeatherObservationTime, localeTags, salonForecast, forecastPeriodLabel);
+        { jsx, jsxs: jsx, Fragment: 'Fragment' }, formatDate, formatTime, formatWeatherObservationTime, localeTags, salonForecast, forecastPeriodLabel,
+        selected?.forecastHour ? selected : null, weather.location.tz_id || weather.location.timezone, formatWeatherForecastHour);
     },
   };
 }
@@ -153,9 +158,10 @@ for (const filename of filenames) {
     const end = h.source.indexOf('    return (mountedWidgets.set', start);
     assert.ok(mount >= 0 && start > mount && end > start, 'mounted API must be present');
     const renderTimeMs = Date.parse('2026-11-04T21:39:00Z');
-    const api = new Function('n', 'c', 'runtimeController', 'resolveForecastCloudCover', 'resolveForecastNoonMs', 'buildForecastSceneContext', 'buildForecastSlots', 'weatherForForecastDay', 'formatWeatherObservationTime', 'mountedWidgets', 'syncClock', 'now', 'weatherService', 'forecastSlotForPeriod',
+    const api = new Function('n', 'c', 'runtimeController', 'resolveForecastCloudCover', 'resolveForecastNoonMs', 'buildForecastSceneContext', 'buildForecastSlots', 'weatherForForecastDay', 'formatWeatherObservationTime', 'mountedWidgets', 'syncClock', 'now', 'weatherService', 'forecastSlotForPeriod', 'buildForecastHourEntries', 'forecastSlotForHour',
       `${h.source.slice(start, end)}; return l;`)(
-      { shadowRoot: {}, dataset: {} }, {}, {}, resolveForecastCloudCover, resolveForecastNoonMs, buildForecastSceneContext, buildForecastSlots, h.project, formatWeatherObservationTime, new WeakMap(), () => {}, () => renderTimeMs, {}, forecastSlotForPeriod
+      { shadowRoot: {}, dataset: {} }, {}, {}, resolveForecastCloudCover, resolveForecastNoonMs, buildForecastSceneContext, buildForecastSlots, h.project, formatWeatherObservationTime, new WeakMap(), () => {}, () => renderTimeMs, {}, forecastSlotForPeriod,
+      buildForecastHourEntries, forecastSlotForHour
     );
     assert.equal(api.getForecastWeather, h.project);
     assert.equal(api.getForecastSlotForPeriod, forecastSlotForPeriod);
@@ -173,6 +179,10 @@ for (const filename of filenames) {
     assert.equal(api.getForecastWeather(data, null), data);
     assert.equal(api.getForecastWeather(data, { date: selected.date, available: false }), data);
     assert.equal(data.current.condition.text, 'Current clear');
+    const exactTime = Date.parse('2026-11-07T04:00:00Z');
+    const withHour = [{ ...selected, hour: [{ appearanceTimeMs: exactTime, temp_c: 3, is_day: 0 }] }];
+    assert.deepEqual(api.getForecastSlotForHour(withHour, exactTime), forecastSlotForHour(buildForecastHourEntries(withHour), exactTime));
+    assert.equal(api.getForecastSlotForHour(withHour, exactTime + 3600000), null, 'a missing hour must not show a neighboring forecast');
   });
 
   test(`${filename}: missing observation time stays hidden instead of presenting the fetch or current clock`, async () => {
@@ -297,6 +307,45 @@ test('all entry variants expose the same forecast calendar and hero text', async
   }
 });
 
+test('weather menu routes wheel events to the hour ruler and contains vertical scrolling elsewhere', async () => {
+  const source = await readFile(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
+  const bind = source.match(/  function bindHeaderWeatherScrollContainment\(host\) \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(bind);
+  const handlers = new Map();
+  const panel = { scrollTop: 0 };
+  class Target {
+    constructor(inRuler = true) { this.inRuler = inRuler; }
+    closest(selector) {
+      return selector === '.weather-header-dropdown' || this.inRuler && selector === '.weather-hour-ruler__viewport' ? this : null;
+    }
+  }
+  const host = { dataset: { weatherExpanded: 'true' }, shadowRoot: { addEventListener: (name, callback) => handlers.set(name, callback) } };
+  new Function('host', 'Element', 'getHeaderWeatherScrollableDropdownContainer', `${bind}; bindHeaderWeatherScrollContainment(host);`)(
+    host, Target, () => panel);
+  const send = (type, options) => {
+    const event = {
+      target: new Target(), ...options,
+      preventDefault() { this.prevented = true; },
+      stopPropagation() { this.stopped = true; },
+    };
+    handlers.get(type)(event);
+    return event;
+  };
+  const touch = (type, clientX, clientY) => send(type, { touches: [{ clientX, clientY }] });
+  assert.equal(send('wheel', { deltaX: 45, deltaY: 3 }).prevented, undefined);
+  assert.equal(send('wheel', { deltaX: 0, deltaY: 15 }).prevented, undefined);
+  assert.equal(panel.scrollTop, 0);
+  assert.equal(send('wheel', { deltaX: 0, deltaY: 15, target: new Target(false) }).prevented, true);
+  assert.equal(panel.scrollTop, 15);
+  touch('touchstart', 100, 100);
+  assert.equal(touch('touchmove', 80, 98).prevented, undefined);
+  assert.equal(touch('touchmove', 60, 75).prevented, undefined);
+  send('touchend', {});
+  touch('touchstart', 100, 100);
+  assert.equal(touch('touchmove', 99, 85).prevented, true);
+  assert.equal(panel.scrollTop, 30);
+});
+
 test('forecast art follows the daily condition and stays neutral when the condition is unknown', () => {
   const visual = (condition, available = true) => resolveForecastTileWeather({
     available, day: { condition, avgcloud: 100, weatherCode: 0 },
@@ -306,6 +355,8 @@ test('forecast art follows the daily condition and stays neutral when the condit
   assert.equal(visual({ code: 1273, text: 'Thunderstorm with hail' }), 'storm');
   assert.equal(visual({ code: 1003, text: 'Переменная облачность' }), 'partly-cloudy');
   assert.equal(visual({ text: 'Mainly clear' }), 'partly-cloudy');
+  assert.equal(visual({ code: 1000, text: 'Mainly clear' }), 'partly-cloudy');
+  assert.equal(visual({ code: 1000, text: 'Clear sky' }), 'clear');
   assert.equal(visual({ text: 'Drizzle' }), 'rain');
   assert.equal(visual({ code: null, text: '' }), undefined);
   assert.equal(visual({ code: 1000 }, false), undefined);
@@ -826,4 +877,43 @@ test('night projection uses the same local calendar date and measured period whe
   assert.equal(context.presentation.moon.active, true);
   assert.equal(context.presentation.sun.active, false);
   assert.equal(buildForecastSceneContext(projected, night.date, {}, {}, 'Invalid/Timezone').forecast, false);
+});
+
+test('hourly forecast keeps real UTC instants across repeated local hours and leaves gaps unfilled', async () => {
+  const firstTime = Date.parse('2026-10-25T00:00:00Z');
+  const repeatedTime = Date.parse('2026-10-25T01:00:00Z');
+  const laterTime = Date.parse('2026-10-25T06:00:00Z');
+  const later = { appearanceTimeMs: laterTime, temp_c: 10, is_day: 1, condition: { code: 1000, text: 'Clear' } };
+  const repeated = {
+    appearanceTimeMs: repeatedTime, time: '2026-10-25 02:00', temp_c: 6, is_day: 0,
+    humidity: 84, wind_kph: 12, cloud: 91, precip_mm: 2, precipitationRateMmPerHour: 2,
+    precipitationKind: 'rain', condition: { code: 1183, text: 'Rain' },
+  };
+  const entries = buildForecastHourEntries([{
+    date: '2026-10-25', available: true,
+    hour: [later, repeated, { ...repeated, appearanceTimeMs: undefined, time_epoch: firstTime / 1000 }, repeated],
+  }]);
+  assert.deepEqual(entries.map(hour => hour.timeMs), [firstTime, repeatedTime, laterTime]);
+  assert.deepEqual(entries.slice(0, 2).map(hour => formatWeatherForecastHour(hour, 'ru', 'Europe/Berlin')), ['02:00', '02:00']);
+  assert.equal(forecastSlotForHour(entries, repeatedTime + 3600000), null);
+  const selected = forecastSlotForHour(entries, repeatedTime);
+  assert.equal(selected.period, 'night');
+  assert.equal(selected.day.temp_c, 6);
+  assert.equal(selected.day.avghumidity, 84);
+  assert.equal(selected.day.totalprecip_mm, 2);
+
+  for (const filename of filenames) {
+    const h = await harness(filename);
+    const source = weather();
+    const projected = h.project(source, selected);
+    assert.equal(projected.weatherMeta.appearanceTimeMs, repeatedTime);
+    assert.equal(projected.weatherMeta.precipitationRateMmPerHour, 2);
+    assert.equal(projected.current.condition.text, 'Rain');
+    assert.equal(projected.current.wind_kph, 12);
+    assert.equal(source.current.condition.text, 'Current clear');
+    assert.equal(buildForecastSceneContext(projected, selected.date, {}, {}, 'Europe/Berlin').geoState.appearanceTimeMs, repeatedTime);
+    const { title, condition } = h.render(source, selected, 'ru');
+    assert.match(text(title.props.children[2]), /· 02:00$/u);
+    assert.equal(condition.props.children[1].props.hidden, true, 'a forecast hour is not a new weather observation');
+  }
 });

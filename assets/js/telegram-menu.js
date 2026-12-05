@@ -1,4 +1,5 @@
 import { TELEGRAM_MENU_COPY as COPY } from './telegram-menu-copy.js';
+import { preopeningTelegramCopy } from './preopening-copy.js';
 
 const ROUTES = Object.freeze({
   de: {
@@ -71,6 +72,7 @@ function pageCopy(language) {
     const key = field.dataset.telegramText;
     if (Object.hasOwn(copy, key)) copy[key] = field.textContent;
   }
+  if (document.documentElement.hasAttribute('data-preopening')) Object.assign(copy, preopeningTelegramCopy(language));
   return copy;
 }
 
@@ -121,7 +123,9 @@ function openRoute(route) {
 
   const target = ROUTES[activeLanguage][route];
   if (!target) return;
-  const targetUrl = new URL(target, window.location.origin).href;
+  const url = new URL(target, window.location.origin);
+  if (route === 'contact' && document.documentElement.hasAttribute('data-preopening')) url.hash = 'contact-form';
+  const targetUrl = url.href;
   if (telegramWebApp?.openLink) {
     telegramWebApp.openLink(targetUrl);
   } else {

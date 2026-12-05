@@ -1,3 +1,6 @@
+import { bookingIsOpen } from './booking-status.js';
+import { openingNotice, readOpeningAssetVersion } from './opening-notice.js';
+import { applyPreopeningCopy } from './preopening-copy.js';
 import { enforceRateLimit, readFormDataBody, readJsonBody, isRequestBodyTooLarge } from './http-security.js';
 import { MANAGED_LANGS, disabledSlugs, readSiteSettings, sectionForPath } from './site-settings.js';
 import { applyPageCopy, escapeCopy, PAGE_LABELS, validLocale } from './page-copy.js';
@@ -153,10 +156,14 @@ function transformHTML(response, state, url, path, privateReturn, paymentStatusO
     .map(([key]) => key);
   const rewriter = new HTMLRewriter().on('html', {
     element(el) {
+      el.setAttribute('style', (el.getAttribute('style') || '') + ';--opening-matte:' + state.matte);
       el.setAttribute('data-disabled-sections', disabled.join(' '));
       el.setAttribute('data-disabled-paths', disabledSlugs(state).join(' '));
     },
   });
+  if (!privateReturn && (!bookingIsOpen || !state.sections.booking)) {
+    applyPreopeningCopy(rewriter, path, TELEGRAM_MENU.test(path));
+  }
   if (privateReturn) protectPaymentReturn(rewriter, url);
   if (paymentStatusOnly) {
     rewriter
@@ -325,9 +332,16 @@ export async function managedSiteResponse(context, url) {
       }
     }
     const disabled = section && state.sections[section] === false;
+    const closedBookingPage =
+      !bookingIsOpen && document && section === 'booking' && ['GET', 'HEAD'].includes(request.method);
     const privateReturn = PAYMENT_RETURN_PATH.test(url.pathname) && url.searchParams.has('order') && url.searchParams.has('token');
-    const paymentStatusOnly = disabled && section === 'booking' && privateReturn && await canViewPaymentReturn(env, request, url);
+    const paymentStatusOnly = section === 'booking' && (disabled || closedBookingPage) && privateReturn &&
+      await canViewPaymentReturn(env, request, url);
     if (disabled && !paymentStatusOnly) return publicError(404, request.method, !document);
+    if (closedBookingPage && !paymentStatusOnly) {
+      const assetVersion = request.method === 'HEAD' ? '' : await readOpeningAssetVersion(env.ASSETS, url);
+      return openingNotice(path.split('/')[1], state.matte, request.method, url, assetVersion);
+    }
     if (!document && !sitemap) return null;
     const response = uncacheable(await sourceRequest(context), privateReturn);
     if (!response.ok || request.method === 'HEAD') return response;

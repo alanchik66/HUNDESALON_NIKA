@@ -26,6 +26,7 @@ const MIME_TYPES = {
 const PUBLIC_DIRECTORIES = new Set(['assets', 'config', 'data', 'de', 'en', 'ru', 'uk', '.well-known']);
 const PUBLIC_ROOT_FILES = new Set([
   'index.html',
+  '__preview_build_refresh.js',
   '404.html',
   'reviews.html',
   'telegram-menu.html',

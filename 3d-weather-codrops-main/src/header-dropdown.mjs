@@ -13,10 +13,12 @@ import {
   resolveForecastNoonMs, resolveForecastSceneMeta, buildForecastSceneContext, buildForecastSlots,
   forecastSlotForPeriod, forecastPeriodLabel, renderWeatherForecastTile, createForecastTileSceneRef,
   formatWeatherObservationTime, useHeaderWeatherPanelPresence,
-  resolveWeatherSearchSelection,
+  resolveWeatherSearchSelection, buildForecastHourEntries, forecastSlotForHour,
+  formatWeatherForecastHour, forecastHourAnchor, forecastHourUnavailableLabel, createWeatherHourRuler,
 } from './weather-lifecycle.mjs?v=20261201-weather-live-v1';
 var React = toInteropDefault(getReact()),
   jsxRuntime = getJsxRuntime(),
+  HourRuler = createWeatherHourRuler(React, jsxRuntime),
   LocationSearch = ({
     onLocationChange: e,
     currentLocation: t,
@@ -123,168 +125,168 @@ var React = toInteropDefault(getReact()),
       z = async e => {
         await L(e);
       };
+    const searchForm = (0, jsxRuntime.jsx)(`form`, {
+      onSubmit: R,
+      className: P,
+      children: (0, jsxRuntime.jsxs)(`div`, {
+        className: `weather-location-selector__search-wrap`,
+        children: [
+          (0, jsxRuntime.jsxs)(`div`, {
+            className: `weather-location-selector__search`,
+            children: [
+              (0, jsxRuntime.jsx)(`input`, {
+                type: `text`,
+                value: d,
+                onChange: e => {
+                  const query = e.target.value;
+                  (S.current += 1, (resultQuery.current = ``), v([]), f(query), g(query.trim().length >= 2), b(query.trim().length >= 2));
+                },
+                onKeyDown: event => { if (event.key === 'Escape') b(!1); },
+                onFocus: () => {
+                  (_.length || d.trim().length >= 2) && b(!0);
+                },
+                placeholder: C,
+                className: `weather-location-selector__input bg-transparent px-3 py-1 ${M} ${r ? `text-white placeholder-white/40` : `text-black placeholder-black/40`} text-sm md:text-base font-light focus:outline-none tracking-wide`,
+                disabled: n || p,
+                autoComplete: `off`,
+              }),
+              (0, jsxRuntime.jsx)(`button`, {
+                type: `submit`,
+                className: `p-1 ${r ? `text-white/60 hover:text-white` : `text-black/60 hover:text-black`} transition-colors disabled:opacity-40`,
+                disabled: !d.trim() || n || p,
+                children:
+                  p && !n
+                    ? (0, jsxRuntime.jsx)(`div`, {
+                        className: `w-3 h-3 border ${r ? `border-white/30 border-t-white` : `border-black/30 border-t-black`} rounded-full animate-spin`,
+                      })
+                    : (0, jsxRuntime.jsx)(`svg`, {
+                        className: `w-3 h-3`,
+                        fill: `none`,
+                        stroke: `currentColor`,
+                        viewBox: `0 0 24 24`,
+                        children: (0, jsxRuntime.jsx)(`path`, {
+                          strokeLinecap: `round`,
+                          strokeLinejoin: `round`,
+                          strokeWidth: 1.5,
+                          d: `M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z`,
+                        }),
+                      }),
+              }),
+            ],
+          }),
+          y &&
+            (0, jsxRuntime.jsxs)(`div`, {
+              className: `weather-location-selector__suggestions${r ? ` is-night` : ``}`,
+              children: [
+                (0, jsxRuntime.jsx)(`div`, {
+                  className: `weather-location-selector__suggestions-label`,
+                  children: T,
+                }),
+                h
+                  ? (0, jsxRuntime.jsx)(`div`, {
+                      className: `weather-location-selector__suggestion weather-location-selector__suggestion--status`,
+                      children: `...`,
+                    })
+                  : _.length
+                    ? _.map(e =>
+                        (0, jsxRuntime.jsxs)(
+                          `button`,
+                          {
+                            type: `button`,
+                            className: `weather-location-selector__suggestion`,
+                            'data-latitude': e.latitude,
+                            'data-longitude': e.longitude,
+                            onClick: () => z(e),
+                            children: [
+                              (0, jsxRuntime.jsx)(`strong`, { children: e.name }),
+                              (0, jsxRuntime.jsx)(`span`, {
+                                children: [e.region, e.country].filter(Boolean).join(`, `),
+                              }),
+                            ],
+                          },
+                          e.id
+                        )
+                      )
+                    : (0, jsxRuntime.jsx)(`div`, {
+                        className: `weather-location-selector__suggestion weather-location-selector__suggestion--status`,
+                        children: w,
+                      }),
+              ],
+            }),
+        ],
+      }),
+    });
+    const geolocationButton = (0, jsxRuntime.jsxs)(`button`, {
+      type: `button`,
+      onClick: async () => {
+        if (!n) {
+          const revision = ++selectionRevision.current;
+          m(!0);
+          try {
+            if (!navigator.geolocation) throw Error(D);
+            if (!window.isSecureContext) throw Error(A);
+            let { latitude: t, longitude: n } = (
+              await new Promise((e, t) => {
+                navigator.geolocation.getCurrentPosition(e, t, {
+                  enableHighAccuracy: !0,
+                  timeout: 1e4,
+                  maximumAge: 0,
+                });
+              })
+            ).coords;
+            if (mounted.current && revision === selectionRevision.current) await e({ latitude: t, longitude: n });
+          } catch (e) {
+            if (!mounted.current || revision !== selectionRevision.current) return;
+            console.error(`Error getting current location:`, e);
+            e?.code === 1 ? l?.(O) : e?.code === 3 ? l?.(k) : window.isSecureContext ? l?.(D) : l?.(A);
+          } finally {
+            if (mounted.current && revision === selectionRevision.current) m(!1);
+          }
+        }
+      },
+      className: `${F} ${r ? `text-white/60 hover:text-white` : `text-black/60 hover:text-black`} text-xs md:text-sm transition-colors disabled:opacity-40 flex items-center space-x-1`,
+      disabled: n || p,
+      children: c ? (0, jsxRuntime.jsxs)(`span`, {
+        className: `weather-location-selector__pill`,
+        children: [
+          (0, jsxRuntime.jsx)(`img`, {
+            className: `weather-location-selector__pin`,
+            src: `/assets/images/icons/locate.png`,
+            alt: ``,
+            width: 26,
+            height: 26,
+            decoding: `async`,
+          }),
+          (0, jsxRuntime.jsx)(`span`, { children: E }),
+        ],
+      }) : [
+        (0, jsxRuntime.jsxs)(`svg`, {
+          className: `w-3 h-3`,
+          fill: `none`,
+          stroke: `currentColor`,
+          viewBox: `0 0 24 24`,
+          children: [
+            (0, jsxRuntime.jsx)(`path`, {
+              strokeLinecap: `round`,
+              strokeLinejoin: `round`,
+              strokeWidth: 1.5,
+              d: `M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z`,
+            }),
+            (0, jsxRuntime.jsx)(`path`, {
+              strokeLinecap: `round`,
+              strokeLinejoin: `round`,
+              strokeWidth: 1.5,
+              d: `M15 11a3 3 0 11-6 0 3 3 0 016 0z`,
+            }),
+          ],
+        }),
+        (0, jsxRuntime.jsx)(`span`, { children: E }),
+      ],
+    });
     return (0, jsxRuntime.jsxs)(`div`, {
       ref: x,
       className: N,
-      children: [
-        (0, jsxRuntime.jsx)(`form`, {
-          onSubmit: R,
-          className: P,
-          children: (0, jsxRuntime.jsxs)(`div`, {
-            className: `weather-location-selector__search-wrap`,
-            children: [
-              (0, jsxRuntime.jsxs)(`div`, {
-                className: `weather-location-selector__search`,
-                children: [
-                  (0, jsxRuntime.jsx)(`input`, {
-                    type: `text`,
-                    value: d,
-                    onChange: e => {
-                      const query = e.target.value;
-                      (S.current += 1, (resultQuery.current = ``), v([]), f(query), g(query.trim().length >= 2), b(query.trim().length >= 2));
-                    },
-                    onKeyDown: event => { if (event.key === 'Escape') b(!1); },
-                    onFocus: () => {
-                      (_.length || d.trim().length >= 2) && b(!0);
-                    },
-                    placeholder: C,
-                    className: `weather-location-selector__input bg-transparent px-3 py-1 ${M} ${r ? `text-white placeholder-white/40` : `text-black placeholder-black/40`} text-sm md:text-base font-light focus:outline-none tracking-wide`,
-                    disabled: n || p,
-                    autoComplete: `off`,
-                  }),
-                  (0, jsxRuntime.jsx)(`button`, {
-                    type: `submit`,
-                    className: `p-1 ${r ? `text-white/60 hover:text-white` : `text-black/60 hover:text-black`} transition-colors disabled:opacity-40`,
-                    disabled: !d.trim() || n || p,
-                    children:
-                      p && !n
-                        ? (0, jsxRuntime.jsx)(`div`, {
-                            className: `w-3 h-3 border ${r ? `border-white/30 border-t-white` : `border-black/30 border-t-black`} rounded-full animate-spin`,
-                          })
-                        : (0, jsxRuntime.jsx)(`svg`, {
-                            className: `w-3 h-3`,
-                            fill: `none`,
-                            stroke: `currentColor`,
-                            viewBox: `0 0 24 24`,
-                            children: (0, jsxRuntime.jsx)(`path`, {
-                              strokeLinecap: `round`,
-                              strokeLinejoin: `round`,
-                              strokeWidth: 1.5,
-                              d: `M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z`,
-                            }),
-                          }),
-                  }),
-                ],
-              }),
-              y &&
-                (0, jsxRuntime.jsxs)(`div`, {
-                  className: `weather-location-selector__suggestions${r ? ` is-night` : ``}`,
-                  children: [
-                    (0, jsxRuntime.jsx)(`div`, {
-                      className: `weather-location-selector__suggestions-label`,
-                      children: T,
-                    }),
-                    h
-                      ? (0, jsxRuntime.jsx)(`div`, {
-                          className: `weather-location-selector__suggestion weather-location-selector__suggestion--status`,
-                          children: `...`,
-                        })
-                      : _.length
-                        ? _.map(e =>
-                            (0, jsxRuntime.jsxs)(
-                              `button`,
-                              {
-                                type: `button`,
-                                className: `weather-location-selector__suggestion`,
-                                'data-latitude': e.latitude,
-                                'data-longitude': e.longitude,
-                                onClick: () => z(e),
-                                children: [
-                                  (0, jsxRuntime.jsx)(`strong`, { children: e.name }),
-                                  (0, jsxRuntime.jsx)(`span`, {
-                                    children: [e.region, e.country].filter(Boolean).join(`, `),
-                                  }),
-                                ],
-                              },
-                              e.id
-                            )
-                          )
-                        : (0, jsxRuntime.jsx)(`div`, {
-                            className: `weather-location-selector__suggestion weather-location-selector__suggestion--status`,
-                            children: w,
-                          }),
-                  ],
-                }),
-            ],
-          }),
-        }),
-        (0, jsxRuntime.jsxs)(`button`, {
-          onClick: async () => {
-            if (!n) {
-              const revision = ++selectionRevision.current;
-              m(!0);
-              try {
-                if (!navigator.geolocation) throw Error(D);
-                if (!window.isSecureContext) throw Error(A);
-                let { latitude: t, longitude: n } = (
-                  await new Promise((e, t) => {
-                    navigator.geolocation.getCurrentPosition(e, t, {
-                      enableHighAccuracy: !0,
-                      timeout: 1e4,
-                      maximumAge: 0,
-                    });
-                  })
-                ).coords;
-                if (mounted.current && revision === selectionRevision.current) await e({ latitude: t, longitude: n });
-              } catch (e) {
-                if (!mounted.current || revision !== selectionRevision.current) return;
-                console.error(`Error getting current location:`, e);
-                e?.code === 1 ? l?.(O) : e?.code === 3 ? l?.(k) : window.isSecureContext ? l?.(D) : l?.(A);
-              } finally {
-                if (mounted.current && revision === selectionRevision.current) m(!1);
-              }
-            }
-          },
-          className: `${F} ${r ? `text-white/60 hover:text-white` : `text-black/60 hover:text-black`} text-xs md:text-sm transition-colors disabled:opacity-40 flex items-center space-x-1`,
-          disabled: n || p,
-          children: c ? (0, jsxRuntime.jsxs)(`span`, {
-            className: `weather-location-selector__pill`,
-            children: [
-              (0, jsxRuntime.jsx)(`img`, {
-                className: `weather-location-selector__pin`,
-                src: `/assets/images/icons/locate.png`,
-                alt: ``,
-                width: 26,
-                height: 26,
-                decoding: `async`,
-              }),
-              (0, jsxRuntime.jsx)(`span`, { children: E }),
-            ],
-          }) : [
-            (0, jsxRuntime.jsxs)(`svg`, {
-              className: `w-3 h-3`,
-              fill: `none`,
-              stroke: `currentColor`,
-              viewBox: `0 0 24 24`,
-              children: [
-                (0, jsxRuntime.jsx)(`path`, {
-                  strokeLinecap: `round`,
-                  strokeLinejoin: `round`,
-                  strokeWidth: 1.5,
-                  d: `M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z`,
-                }),
-                (0, jsxRuntime.jsx)(`path`, {
-                  strokeLinecap: `round`,
-                  strokeLinejoin: `round`,
-                  strokeWidth: 1.5,
-                  d: `M15 11a3 3 0 11-6 0 3 3 0 016 0z`,
-                }),
-              ],
-            }),
-            (0, jsxRuntime.jsx)(`span`, { children: E }),
-          ],
-        }),
-      ],
+      children: c ? [geolocationButton, searchForm] : [searchForm, geolocationButton],
     });
   },
   installModulePreloadPolyfill = (function () {
@@ -589,17 +591,16 @@ var React = toInteropDefault(getReact()),
       ? { weekday: `long`, day: `numeric`, month: `long`, year: `numeric` }
       : { weekday: `long` }).format(a);
   },
-  translateCondition = (e, t) =>
-    (e &&
-      ((String(e.text || ``).trim().toLowerCase() === 'thunderstorm with hail' && conditionTextLabels['thunderstorm with hail']?.[t]) ||
-        (e.code == null ? `` : conditionCodeLabels[e.code]?.[t]) ||
-        conditionTextLabels[
-          String(e.text || ``)
-            .trim()
-            .toLowerCase()
-        ]?.[t] ||
-        e.text)) ||
-    ``,
+  translateCondition = (condition, language) => {
+    if (!condition) return '';
+    const text = String(condition.text || '').trim().toLowerCase();
+    if (Number(condition.code) === 1 || /^(mainly clear|mostly clear|fair)$/.test(text)) {
+      return conditionTextLabels['mainly clear']?.[language] || condition.text || '';
+    }
+    const textLabel = conditionTextLabels[text]?.[language];
+    return (text === 'thunderstorm with hail' && textLabel) ||
+      conditionCodeLabels[condition.code]?.[language] || textLabel || condition.text || '';
+  },
   weatherForForecastDay = (e, t) => {
     if (!e || !t || t.available === false) return e;
     const night = t.period === 'night';
@@ -633,7 +634,7 @@ var React = toInteropDefault(getReact()),
         cloud: forecastMeta.cloudCover,
         is_day: night ? 0 : 1,
       },
-      location: { ...e.location, localtime: `${t.date} ${night ? '00' : '12'}:00` },
+      location: { ...e.location, localtime: t.forecastHour?.time ?? `${t.date} ${night ? '00' : '12'}:00` },
       weatherMeta: forecastMeta,
     };
   },
@@ -676,8 +677,13 @@ function WeatherApp({
     [P, F] = (0, React.useState)(null),
     [I, L] = (0, React.useState)(``),
     [R, z] = (0, React.useState)(!1),
-    [forecastDate, V] = (0, React.useState)(null),
+    [forecastDate, setForecastDate] = (0, React.useState)(null),
     [forecastPeriods, setForecastPeriods] = (0, React.useState)({}),
+    [forecastHourTime, setForecastHourTime] = (0, React.useState)(null),
+    V = next => {
+      setForecastHourTime(null);
+      setForecastDate(next);
+    },
     forecastTilesRef = (0, React.useMemo)(createForecastTileSceneRef, []),
     ee = (0, React.useRef)(null),
     te = (0, React.useRef)(null),
@@ -792,15 +798,19 @@ function WeatherApp({
       }),
     }),
     ae = buildForecastSlots(d, now()),
-    selectedIndex = ae.findIndex(day => day.date === forecastDate && day.available),
+    hourEntries = (0, React.useMemo)(() => buildForecastHourEntries(ae), [d, ae[0]?.date]),
+    hourlySlot = forecastSlotForHour(hourEntries, forecastHourTime),
+    forecastTimeZone = d?.location?.tz_id || d?.location?.timezone,
+    selectedIndex = ae.findIndex(day => day.date === (hourlySlot?.date ?? forecastDate) && day.available),
     B = selectedIndex < 0 ? null : selectedIndex,
-    Q = B === null ? null : forecastSlotForPeriod(ae[B], forecastPeriods[forecastDate]),
+    Q = hourlySlot ?? (B === null ? null : forecastSlotForPeriod(ae[B], forecastPeriods[forecastDate])),
     $ = (0, React.useMemo)(() => weatherForForecastDay(d, Q), [d, Q]),
+    hourAnchor = Q && forecastHourAnchor(hourEntries, Q.date, $?.weatherMeta?.appearanceTimeMs ?? now()),
     oe = $ ? weatherStatistics($, U) : [],
     currentStatistics = d ? weatherStatistics(d, U) : [],
     displayStatistics = J ? weatherStatistics(J, U, true) : [],
     se = d ? translateCondition(d.current.condition, u) : ``,
-    ce = $ ? translateCondition($.current.condition, u) : ``,
+    ce = $ ? translateCondition($.current.condition, u) || (hourlySlot ? U.dataUnavailable : ``) : ``,
     observedTime = !Q && $ ? formatWeatherObservationTime($, localeTags[u] || localeTags.en) : null,
     le = J ? translateCondition(J.current.condition, u) : ``,
     ue = d ? formatRegion(d.location, u) : ``,
@@ -986,32 +996,35 @@ function WeatherApp({
               id: `weatherHeaderDropdown`,
               className: `weather-header-dropdown`,
               role: `dialog`,
+              'data-forecast-hour-time': hourlySlot?.forecastHour.timeMs,
               'data-weather-panel-scene': panelSceneReady ? '' : undefined,
               'aria-label': locationHeading,
               'aria-hidden': R ? undefined : true,
               inert: !R,
               children: [
+                $ && panelSceneReady && (0, jsxRuntime.jsx)(`div`, {
+                  className: `weather-header-dropdown__scene`,
+                  'aria-hidden': true,
+                  style: { zIndex: -1, pointerEvents: 'none' },
+                  children: (0, jsxRuntime.jsx)(React.Suspense, {
+                    fallback: Z,
+                    children: (0, jsxRuntime.jsx)(Scene3D, {
+                      fallback: Z,
+                      weatherData: $,
+                      now,
+                      getSolarPhase,
+                      isLoading: _,
+                      embedded: !0,
+                      variant: `header-panel`,
+                      onPortalModeChange: j,
+                      onSetExitPortalFunction: N,
+                      onPortalWeatherDataChange: F,
+                    }),
+                  }),
+                }),
                 $ && (0, jsxRuntime.jsxs)(`div`, {
                   className: `weather-header-dropdown__hero`,
                   children: [
-                    panelSceneReady && (0, jsxRuntime.jsx)(`div`, {
-                      className: `weather-header-dropdown__scene`,
-                      children: (0, jsxRuntime.jsx)(React.Suspense, {
-                        fallback: Z,
-                        children: (0, jsxRuntime.jsx)(Scene3D, {
-                    fallback: Z,
-                          weatherData: $,
-                          now,
-                          getSolarPhase,
-                          isLoading: _,
-                          embedded: !0,
-                          variant: `header-panel`,
-                          onPortalModeChange: j,
-                          onSetExitPortalFunction: N,
-                          onPortalWeatherDataChange: F,
-                        }),
-                      }),
-                    }),
                     (0, jsxRuntime.jsxs)(`div`, {
                       className: `weather-header-dropdown__hero-top`,
                       children: [
@@ -1027,7 +1040,9 @@ function WeatherApp({
                             (0, jsxRuntime.jsxs)(`span`, {
                               className: `weather-header-dropdown__hero-meta`,
                               children: [
-                                Q ? `${formatForecastDate(Q.date, u, !0)} · ${forecastPeriodLabel(u, Q.period)}` : formatLocalTime($.location.localtime, u),
+                                Q ? `${formatForecastDate(Q.date, u, !0)} · ${hourlySlot
+                                  ? formatWeatherForecastHour(hourlySlot.forecastHour, u, forecastTimeZone)
+                                  : forecastPeriodLabel(u, Q.period)}` : formatLocalTime($.location.localtime, u),
                                 !Q && de && (0, jsxRuntime.jsxs)(jsxRuntime.Fragment, { children: [` `, `· `, de] }),
                               ],
                             }),
@@ -1117,6 +1132,25 @@ function WeatherApp({
                         className: `weather-header-dropdown__notice`,
                         children: y,
                       }),
+                    Q && (hourAnchor === null ? (0, jsxRuntime.jsx)(`p`, {
+                      className: `weather-header-dropdown__notice`,
+                      children: forecastHourUnavailableLabel(u),
+                    }) : (0, jsxRuntime.jsx)(HourRuler, {
+                      entries: hourEntries,
+                      selectedTimeMs: hourlySlot?.forecastHour.timeMs,
+                      initialTimeMs: hourAnchor,
+                      locale: u,
+                      timeZone: forecastTimeZone,
+                      conditionLabel: entry => translateCondition(entry.condition, u),
+                      onSelect: entry => {
+                        setForecastDate(null);
+                        setForecastHourTime(entry.timeMs);
+                      },
+                      onReset: () => {
+                        H.current?.querySelector('.weather-header-dropdown__forecast-pill.is-active')?.focus({ preventScroll: true });
+                        V(null);
+                      },
+                    })),
                     d && (0, jsxRuntime.jsxs)(`div`, {
                       className: `weather-header-dropdown__forecast-list`,
                       ref: panelSceneReady ? forecastTilesRef : null,
@@ -1548,6 +1582,7 @@ var ReactDOM = toInteropDefault(getReactDOM()),
       getForecastSceneContext: buildForecastSceneContext,
       getForecastSlots: buildForecastSlots,
       getForecastSlotForPeriod: forecastSlotForPeriod,
+      getForecastSlotForHour: (slots, timeMs) => forecastSlotForHour(buildForecastHourEntries(slots), timeMs),
       getForecastWeather: weatherForForecastDay,
       setLocationStatus: runtimeController.setLocationStatus,
       unmount: () => {

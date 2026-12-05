@@ -2,18 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { onRequest as checkout } from './payment.js';
+import { handlePaymentRequest, onRequest as configuredCheckout } from './payment.js';
 import { onRequest as webhook } from './payment-webhook.js';
 import { onRequest as orderStatus } from './payment-status.js';
-import { onRequest as sendmail } from './sendmail.js';
+import { handleSubmission } from './sendmail.js';
 import { onRequest as confirmBooking } from './api/booking-confirm.js';
 import { buildBookingConfirmationUrl } from './_lib/booking-confirmation.js';
 import { getPaymentOrder } from './_lib/payment-orders.js';
 import { createPaymentStatusToken } from './_lib/payment-config.js';
 import { onRequest as middleware } from './_middleware.js';
+import { bookingIsOpen } from './_lib/booking-status.js';
 
 const ORIGIN = 'https://hundesalon-nika.com';
 const ORDER_ID = '11111111-1111-4111-8111-111111111111';
+const checkout = context => handlePaymentRequest(context, { bookingOpen: true });
+const closedCheckout = bookingIsOpen
+  ? context => handlePaymentRequest(context, { bookingOpen: false })
+  : configuredCheckout;
 
 function fixture(t, options = {}) {
   const sqlite = new DatabaseSync(':memory:');
@@ -176,7 +181,7 @@ function booking(overrides = {}) {
   };
 }
 
-async function postCheckout(env, body) {
+async function postCheckout(env, body, handler = checkout) {
   const context = {
     env,
     request: new Request(ORIGIN + '/payment', {
@@ -185,7 +190,7 @@ async function postCheckout(env, body) {
       body: JSON.stringify(body),
     }),
   };
-  return middleware({ ...context, next: () => checkout(context) });
+  return middleware({ ...context, next: () => handler(context) });
 }
 
 async function status(env, orderId, token) {
@@ -250,6 +255,18 @@ test('default production rejects test keys, and configuration GET has no network
   assert.equal(calls.stripe.length, 0);
 });
 
+test('closed bookings disable new deposits without contacting providers or saving an order', async t => {
+  const { env, calls, sqlite } = fixture(t);
+  const configuration = await configuredCheckout({ env, request: new Request(ORIGIN + '/payment') });
+  assert.equal((await configuration.json()).onlineEnabled, bookingIsOpen);
+  const response = await postCheckout(env, booking(), closedCheckout);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, 'booking_closed');
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.equal(calls.stripe.length, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM payment_orders').get().count, 0);
+});
+
 test('durable Checkout validates consents and busy slots before contacting Stripe', async t => {
   const { env, calls } = fixture(t, { busy: true });
   assert.equal((await postCheckout(env, booking({ privacy_consent: '' }))).status, 400);
@@ -279,11 +296,11 @@ test('Checkout retries require the order token and immutable data; reload can re
     resume: true,
   });
   assert.equal(denied.status, 409);
-  const resumed = await postCheckout(env, {
-    request_id: fields.request_id,
-    statusToken: fields.statusToken,
-    resume: true,
-  });
+  const resumed = await postCheckout(
+    env,
+    { request_id: fields.request_id, statusToken: fields.statusToken, resume: true },
+    closedCheckout
+  );
   assert.equal(resumed.status, 200);
   assert.equal((await resumed.json()).orderId, fields.request_id);
   assert.equal(calls.stripe.length, 2);
@@ -359,14 +376,17 @@ test('payment to webhook to staff confirmation works once without a browser retu
   assert.equal(paid.bookingStatus, 'requested');
   assert.equal(Object.hasOwn(paid, 'checkoutUrl'), false);
   assert.equal(JSON.stringify(paid).includes('client@example.test'), false);
-  const replayForm = await sendmail({
-    env,
-    request: new Request(ORIGIN + '/sendmail', {
-      method: 'POST',
-      headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...fields, stripe_session_id: 'cs_test_fixture' }),
-    }),
-  });
+  const replayForm = await handleSubmission(
+    {
+      env,
+      request: new Request(ORIGIN + '/sendmail', {
+        method: 'POST',
+        headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...fields, stripe_session_id: 'cs_test_fixture' }),
+      }),
+    },
+    { bookingOpen: true }
+  );
   assert.equal(replayForm.status, 400);
   assert.equal(calls.sheets.filter(call => call.sheetName === 'bookings').length, 1);
   const confirmation = new URL(await buildBookingConfirmationUrl(env, ORIGIN, fields.request_id));

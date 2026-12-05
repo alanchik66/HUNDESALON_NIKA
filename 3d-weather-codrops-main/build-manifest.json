@@ -12,7 +12,7 @@
       "source": "src/scene.mjs",
       "output": "Scene3D-Cdhk74W6.mjs",
       "baselineSha256": "2bd48be805f56933124942a8164d7708543dccb268b5eccbd6525601e6fae09d",
-      "canonicalSha256": "5c2ab857ee09f2cded2729e8eb2ab6b50aeaddc5d58dbf00613f03672df11853",
+      "canonicalSha256": "f12dcbd722879f3c9e450af59d2524c12e4a2829d534db7e878221dfb08136ba",
       "recoveredNames": {
         "e": "toInteropDefault",
         "t": "getJsxRuntime",
@@ -50,7 +50,7 @@
       "source": "src/weather-service.mjs",
       "output": "weatherService-iG8lrujy.mjs",
       "baselineSha256": "4e1172083c348cf56f9bdd659495b1b81dec38872815cfe549763192504a1310",
-      "canonicalSha256": "ec572ec98c7623d61445d33189fd495cd329c0f6cf2e67f25ac104ad6c6f447e",
+      "canonicalSha256": "48a381564707132213f7cfc8dc025761642fc0759fb7c933598a766b38d84c14",
       "recoveredNames": {
         "Xn": "weatherService",
         "Qn": "isPartlyCloudy",
@@ -66,7 +66,7 @@
       "source": "src/widget.mjs",
       "output": "weather-widget.es.js",
       "baselineSha256": "11a30d167a9b9a21724da59e07a94ddfcc2dff2186c7946af7294c1bb3609cf7",
-      "canonicalSha256": "e0eb577f168b34ec963effccb2f5ff37ba44cdd1de55ead84e7e04dd1a1c9519",
+      "canonicalSha256": "c49c8eca21ac78fce1065dc22b49719d1ae3fae773b111b209b66fd25081c0ab",
       "recoveredNames": {
         "e": "toInteropDefault",
         "t": "getJsxRuntime",
@@ -110,7 +110,7 @@
       "source": "src/header-preview.mjs",
       "output": "weather-widget.header-panel-preview.es.js",
       "baselineSha256": "b850b368a2d72b4110c329fed9440dd4c70bea7f6287da6e872986271bb360c2",
-      "canonicalSha256": "995d3e4c90c84a6ee665bcddb90304c93a9c894ab86b1cc82426e9e8af82a7eb",
+      "canonicalSha256": "ccb0c0efa6c9d22a39981ea246e3fd63e2bbc953b2bdf8bb2c7d448fdd95f618",
       "recoveredNames": {
         "e": "toInteropDefault",
         "t": "getJsxRuntime",
@@ -154,7 +154,7 @@
       "source": "src/header-dropdown.mjs",
       "output": "weather-widget.header-panel-dropdown-scene.es.js",
       "baselineSha256": "6336c75ab083aafd574ec0ae1344ac7ac515782231d1658dfe950e2a032175f7",
-      "canonicalSha256": "d84c38c4af70edade9861aee620e47b6f6df3735479ad5400553b51463061f80",
+      "canonicalSha256": "0431bcc1698aadffd78f322cf8b87e18544ea7bd6391d5a62096314d3dc6e83a",
       "recoveredNames": {
         "e": "toInteropDefault",
         "t": "getJsxRuntime",
@@ -206,7 +206,7 @@
       "source": "src/weather-lifecycle.mjs",
       "output": "weather-lifecycle.mjs",
       "baselineSha256": null,
-      "canonicalSha256": "eea476b3260617c811c1a66e624cfa0880a2f15ddf61b1022440472a5d00020f",
+      "canonicalSha256": "b6410a18ed2bce56588ad295941859e5db93c61839a61adf84768b7d0c705382",
       "recoveredNames": {},
       "initialEquivalent": false
     }

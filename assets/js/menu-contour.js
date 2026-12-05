@@ -15,8 +15,10 @@ const FALLBACK_SCALE = 0.325 / 0.48;
 const RIBBON_HALF_WIDTH = 0.32;
 const FALLBACK_HALF_WIDTH = RIBBON_HALF_WIDTH * FALLBACK_SCALE;
 const TRAIL_SIGMA = 0.86;
+const VISIBLE_TIP_LENGTH = 0.18;
 const WEATHER_HOST = '.header-weather-widget[data-weather-widget]';
-const isContourTarget = target => target.id === 'mobile-nav' ||
+const isOpeningContour = target => target.getAttribute('data-opening-contour') !== null;
+const isContourTarget = target => isOpeningContour(target) || target.id === 'mobile-nav' ||
   target.getAttribute('data-price-breeds-toggle') !== null ||
   target.classList.contains('weather-header-card__toggle');
 const instances = new WeakMap();
@@ -58,7 +60,7 @@ export function capsulePoint(width, height, fraction, side = -1, cornerRadius) {
 }
 
 export function contourHalfWidth(progress, halfWidth = FALLBACK_HALF_WIDTH) {
-  return progress <= 0 || progress >= 1 ? 0 : halfWidth * Math.sin(progress * Math.PI) ** 1.5;
+  return progress <= 0 || progress >= 1 ? 0 : halfWidth * Math.sin(progress * Math.PI) ** 2;
 }
 
 function ease(value) {
@@ -93,9 +95,12 @@ function ribbon(shape, head, side, halfWidth) {
   if (first >= last) return [];
   const outer = [], inner = [];
   for (let index = 0; index <= 32; index += 1) {
-    const progress = first + (last - first) * index / 32;
+    const visibleProgress = index / 32;
+    const progress = first + (last - first) * visibleProgress;
     const point = pointOnCapsule(shape, head - TAIL + TAIL * progress, side);
-    const width = contourHalfWidth(progress, halfWidth);
+    // Close the visible fragment at a point even when it starts or ends inside the full ribbon.
+    const taper = clamp(Math.min(visibleProgress, 1 - visibleProgress) / VISIBLE_TIP_LENGTH);
+    const width = contourHalfWidth(progress, halfWidth) * taper ** 2 * (3 - 2 * taper);
     outer.push([point.x + point.nx * width, point.y + point.ny * width]);
     inner.push([point.x - point.nx * width, point.y - point.ny * width]);
   }
@@ -125,7 +130,7 @@ function milliseconds(value, fallback) {
 }
 
 export function readContourReference(document, window) {
-  const stops = [...(document.querySelectorAll('#hundesalon-ai-chat .hn-ai-launcher-rim linearGradient stop') || [])];
+  const stops = [...(document.querySelectorAll('#hundesalon-ai-chat-rim-gradient stop') || [])];
   const colors = stops.map(stop => stop.getAttribute('stop-color'));
   const trace = document.querySelector('#hundesalon-ai-chat .hn-ai-launcher-rim-trace');
   const durations = trace && String(window.getComputedStyle(trace).animationDuration || '').split(',');
@@ -271,7 +276,7 @@ function draw(record, elapsed, reference) {
 
 export const MENU_CONTOUR_STYLES = `
 :is([data-price-breeds-toggle], .weather-header-card__toggle)[data-menu-contour] { position:relative; overflow:visible!important; isolation:isolate; border-radius:999px!important; }
-:is(#mobile-nav, [data-price-breeds-toggle], .weather-header-card__toggle)[data-menu-contour] > canvas.site-menu-contour,
+:is([data-opening-contour], #mobile-nav, [data-price-breeds-toggle], .weather-header-card__toggle)[data-menu-contour] > canvas.site-menu-contour,
 .weather-header-preview :is([data-price-breeds-toggle], .weather-header-card__toggle)[data-menu-contour] > canvas.site-menu-contour {
   position:absolute!important; inset:auto!important; display:block!important;
   min-width:0!important; min-height:0!important; max-width:none!important; max-height:none!important;
@@ -319,7 +324,7 @@ export function initMenuContours(environment = globalThis) {
     record.width = width; record.height = height; record.ratio = ratio;
     record.timing = { cycleMs: milliseconds(style.getPropertyValue('--menu-contour-cycle'), reference.cycleMs), hueMs: reference.hueMs };
     record.halfWidth = positive(Number.parseFloat(style.getPropertyValue('--menu-contour-half-width')), record.panel ? .17 : reference.halfWidth);
-    record.cornerRadius = record.panel ? Math.max(0, (Number.parseFloat(style.borderTopLeftRadius) || 0) - 0.5) : undefined;
+    record.cornerRadius = record.panel || isOpeningContour(record.target) ? Math.max(0, (Number.parseFloat(style.borderTopLeftRadius) || 0) - 0.5) : undefined;
     record.canvas.width = Math.ceil((width + PAD * 2) * ratio);
     record.canvas.height = Math.ceil((height + PAD * 2) * ratio);
     record.canvas.style.setProperty('--menu-contour-filter', reference.filter);
@@ -381,6 +386,7 @@ export function initMenuContours(environment = globalThis) {
   });
   const bind = target => {
     if (bindings.has(target) || failed.has(target) || !target.isConnected || !isContourTarget(target)) return;
+    if (isOpeningContour(target) && target.querySelector(':scope > .opening-rim')) return;
     const canvas = document.createElement('canvas');
     let context;
     try { context = canvas.getContext?.('2d'); } catch { failed.add(target); return; }
@@ -428,6 +434,7 @@ export function initMenuContours(environment = globalThis) {
     for (const [root, entry] of roots) if (!entry.host.isConnected || entry.host.shadowRoot !== root) { entry.observer?.disconnect(); roots.delete(root); }
     document.querySelectorAll('[data-price-breeds-toggle]').forEach(bind);
     document.querySelectorAll('#mobile-nav').forEach(bind);
+    document.querySelectorAll('[data-opening-contour]').forEach(bind);
     document.querySelectorAll(WEATHER_HOST).forEach(host => {
       const root = host.shadowRoot;
       if (!root) return;

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createServer } from 'node:http';
 import { Script, runInNewContext } from 'node:vm';
 import { createRemoteGateway, isPreviewPublicUrl } from './dev-remote-preview.mjs';
+import { PREVIEW_BUILD_REFRESH_PATH, PREVIEW_BUILD_REFRESH_SCRIPT } from './lib/preview-build-refresh.js';
 import { PREVIEW_MOTION_SCRIPT, sanitizeMotionDiagnostic, createMotionDiagnosticRecorder } from './lib/preview-motion-diagnostics.mjs';
 
 test('named preview IPC accepts only the configured project origin and never a replacement host', () => {
@@ -291,6 +292,63 @@ test('read-only phone preview keeps local assets and maps while bridging only pu
       url: `https://hundesalon-nika.com${endpoint}?latitude=51`, method,
       headers: { 'Accept-Encoding': 'identity' }, redirect: 'manual',
     }))));
+  } finally {
+    await gateway?.close();
+    upstream.closeAllConnections();
+    await new Promise(resolve => upstream.close(resolve));
+  }
+});
+
+test('named visitor preview reads the hourly weather contract from loopback only', async t => {
+  const request = globalThis.fetch;
+  const forwarded = [], localCalls = [];
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (!url.startsWith('https://hundesalon-nika.com/')) return request(url, options);
+    forwarded.push({ url, method: options.method });
+    return Promise.resolve(new Response('{"publicWeather":true}', {
+      headers: { 'Content-Type': 'application/json' },
+    }));
+  });
+  const upstream = createServer((incoming, response) => {
+    localCalls.push({ url: incoming.url, method: incoming.method, headers: incoming.headers });
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(incoming.method === 'HEAD' ? undefined : '{"hourlyWeather":true}');
+  });
+  await new Promise((resolve, reject) => {
+    upstream.once('error', reject);
+    upstream.listen(0, '127.0.0.1', resolve);
+  });
+  let gateway;
+  try {
+    gateway = await createRemoteGateway({
+      root: fileURLToPath(new URL('../', import.meta.url)), key: 'h'.repeat(43), publicReadOnly: true,
+      liveVisitorActions: true, websiteOrigin: `http://127.0.0.1:${upstream.address().port}`,
+    });
+    const hourly = '/api/weather?location=Leipzig&forecast_contract=four-day-v3';
+    const headers = { Cookie: 'preview=fixture', Authorization: 'Bearer fixture' };
+    const get = await request(`${gateway.baseUrl}${hourly}&__preview_key=fixture`, { headers });
+    assert.equal(get.status, 200);
+    assert.equal(get.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await get.json(), { hourlyWeather: true });
+    const head = await request(`${gateway.baseUrl}${hourly}`, { method: 'HEAD', headers });
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), '');
+
+    const legacy = '/api/weather?location=Leipzig&forecast_contract=four-day-v2';
+    const reverse = '/reverse-geocode?latitude=51&forecast_contract=four-day-v3';
+    for (const route of [legacy, reverse]) {
+      assert.deepEqual(await (await request(`${gateway.baseUrl}${route}`)).json(), { publicWeather: true });
+    }
+
+    assert.equal((await request(`${gateway.baseUrl}${hourly}`, { method: 'POST', body: 'test' })).status, 405);
+    assert.equal((await request(`${gateway.baseUrl}/api/weather/private?forecast_contract=four-day-v3`)).status, 403);
+    assert.deepEqual(localCalls.map(call => ({ url: call.url, method: call.method })), [
+      { url: hourly, method: 'GET' }, { url: hourly, method: 'HEAD' },
+    ]);
+    assert.ok(localCalls.every(call => call.headers.cookie === undefined && call.headers.authorization === undefined));
+    assert.deepEqual(forwarded, [legacy, reverse].map(route => ({
+      url: `https://hundesalon-nika.com${route}`, method: 'GET',
+    })));
   } finally {
     await gateway?.close();
     upstream.closeAllConnections();
@@ -855,5 +913,189 @@ test('an asynchronous request failure cannot terminate the preview gateway', asy
     assert.equal((await fetch(`${gateway.baseUrl}/ru/`)).status, 200, 'later requests still reach the same live server');
   } finally {
     await gateway.close();
+  }
+});
+
+test('preview health verifies its static backend and retains gateway identity', async () => {
+  const gateway = await createRemoteGateway({
+    root: fileURLToPath(new URL('../', import.meta.url)), key: 'h'.repeat(43), publicReadOnly: true,
+  });
+  try {
+    const response = await fetch(`${gateway.baseUrl}/__preview_health`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await response.json(), {
+      project: 'HUNDESALON_NIKA', role: 'remote-preview', pid: process.pid, backendReady: true,
+    });
+    assert.equal((await fetch(gateway.baseUrl + PREVIEW_BUILD_REFRESH_PATH)).status, 403);
+  } finally {
+    await gateway.close();
+  }
+});
+
+test('named Pages gateway publishes a fresh local stamp and serves the exact refresh asset', async () => {
+  const firstVersion = '20261203-prod-abcdef123456-10000001';
+  const nextVersion = '20261203-prod-abcdef123456-10000002';
+  let version = firstVersion;
+  let ready = true;
+  let embedded = false;
+  let followedRedirect = false;
+  const scriptTag = `<script defer src="${PREVIEW_BUILD_REFRESH_PATH}"></script>`;
+  const upstream = createServer((request, response) => {
+    if (request.url === '/config/deploy-asset-version.txt') {
+      assert.equal(request.method, 'GET');
+      assert.equal(request.headers.cookie, undefined);
+      assert.equal(request.headers.authorization, undefined);
+      if (version === 'redirect') return response.writeHead(302, { Location: '/wrong-stamp' }).end();
+      if (version === 'oversized') return response.writeHead(200, { 'Content-Type': 'text/plain' }).end('x'.repeat(129));
+      return response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(version + '\n');
+    }
+    if (request.url === '/wrong-stamp') followedRedirect = true;
+    if (request.url !== '/ru/') return response.writeHead(404).end();
+    return response.writeHead(ready ? 200 : 503, { 'Content-Type': 'text/html' })
+      .end(request.method === 'HEAD' ? undefined : `<html><head>${embedded ? scriptTag : ''}</head><body></body></html>`);
+  });
+  await new Promise((resolve, reject) => {
+    upstream.once('error', reject);
+    upstream.listen(0, '127.0.0.1', resolve);
+  });
+  let gateway;
+  try {
+    gateway = await createRemoteGateway({
+      root: fileURLToPath(new URL('../', import.meta.url)), key: 'r'.repeat(43),
+      websiteOrigin: `http://127.0.0.1:${upstream.address().port}`, publicReadOnly: true, liveVisitorActions: true,
+      getState: () => ({ publicReadOnly: false, version: 'untrusted-state-version' }),
+    });
+    const request = (pathname, options) => fetch(gateway.baseUrl + pathname, options);
+    const status = options => request('/__preview_health', options);
+    const first = await status({ headers: { Cookie: 'private=fixture', Authorization: 'Bearer fixture' } });
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await first.json(), {
+      project: 'HUNDESALON_NIKA', role: 'remote-preview', pid: process.pid,
+      backendReady: true, publicReadOnly: true, version: firstVersion,
+    });
+    const headHealth = await status({ method: 'HEAD' });
+    assert.equal(headHealth.status, 200);
+    assert.equal(await headHealth.text(), '');
+    version = nextVersion;
+    assert.equal((await (await status()).json()).version, nextVersion);
+    for (version of ['invalid', 'oversized', 'redirect']) {
+      assert.equal((await (await status()).json()).version, undefined);
+    }
+    assert.equal(followedRedirect, false);
+    version = nextVersion;
+    ready = false;
+    const unavailable = await status();
+    assert.equal(unavailable.status, 503);
+    assert.equal((await unavailable.json()).version, undefined);
+    ready = true;
+
+    const script = await request(PREVIEW_BUILD_REFRESH_PATH);
+    assert.equal(script.status, 200);
+    assert.equal(script.headers.get('content-type'), 'text/javascript; charset=utf-8');
+    assert.equal(script.headers.get('cache-control'), 'private, no-store');
+    assert.equal(await script.text(), PREVIEW_BUILD_REFRESH_SCRIPT);
+    const head = await request(PREVIEW_BUILD_REFRESH_PATH, { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(Number(head.headers.get('content-length')), Buffer.byteLength(PREVIEW_BUILD_REFRESH_SCRIPT));
+    assert.equal(await head.text(), '');
+    assert.equal((await request(PREVIEW_BUILD_REFRESH_PATH, { method: 'POST' })).status, 405);
+    assert.equal((await request(PREVIEW_BUILD_REFRESH_PATH + '/')).status, 403);
+    assert.equal((await request(PREVIEW_BUILD_REFRESH_PATH.replace('/__', '/%5f_'))).status, 403);
+    assert.equal((await request('/api/admin/settings')).status, 403);
+    for (embedded of [false, true]) {
+      const html = await (await request('/ru/')).text();
+      assert.equal(html.split(scriptTag).length, 2);
+    }
+  } finally {
+    await gateway?.close();
+    upstream.closeAllConnections();
+    await new Promise(resolve => upstream.close(resolve));
+  }
+});
+
+test('browser refresh accepts trusted hosted and remote preview health roles', async () => {
+  const version = '20261203-prod-abcdef123456-10000001';
+  const nextVersion = '20261203-prod-abcdef123456-10000002';
+  for (const [role, shouldReload] of [['hosted-preview', true], ['remote-preview', true], ['unknown', false]]) {
+    let reloads = 0;
+    const sessionStorage = new Map();
+    const window = {
+      location: { hostname: 'preview.hundesalon-nika.com', reload: () => { reloads++; } },
+      sessionStorage: { getItem: key => sessionStorage.get(key), setItem: (key, value) => sessionStorage.set(key, value) },
+      setTimeout: () => 1, clearTimeout() {}, setInterval() {}, addEventListener() {},
+    };
+    const document = {
+      querySelector: selector => selector.startsWith('meta') ? { content: version } : null,
+      addEventListener() {},
+    };
+    const endpoints = [];
+    runInNewContext(PREVIEW_BUILD_REFRESH_SCRIPT, {
+      window, document, AbortController,
+      fetch: async endpoint => {
+        endpoints.push(endpoint);
+        if (endpoint === '/config/deploy-asset-version.txt') return new Response(nextVersion);
+        return Response.json({ project: 'HUNDESALON_NIKA', role, backendReady: true, publicReadOnly: true,
+          version: role === 'remote-preview' ? version : nextVersion });
+      },
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(endpoints, role === 'remote-preview'
+      ? ['/__preview_health', '/config/deploy-asset-version.txt']
+      : ['/__preview_health']);
+    assert.equal(reloads, Number(shouldReload), role);
+  }
+});
+
+test('preview health reports backend failures, times out a hung backend and recovers on the same gateway', async () => {
+  let mode = 'ready';
+  const upstream = createServer((request, response) => {
+    assert.equal(request.method, 'HEAD');
+    assert.equal(request.url, '/ru/');
+    if (mode === 'hung') return;
+    if (mode === 'redirect') {
+      response.writeHead(302, { Location: 'https://example.invalid/' }).end();
+      return;
+    }
+    response.writeHead(mode === 'unavailable' ? 503 : 200, {
+      'Content-Type': mode === 'invalid' ? 'application/json' : 'text/html; charset=utf-8',
+    }).end();
+  });
+  const listen = port => new Promise((resolve, reject) => {
+    upstream.once('error', reject);
+    upstream.listen(port, '127.0.0.1', resolve);
+  });
+  await listen(0);
+  const port = upstream.address().port;
+  const gateway = await createRemoteGateway({
+    root: fileURLToPath(new URL('../', import.meta.url)), key: 'j'.repeat(43), publicReadOnly: true,
+    websiteOrigin: `http://127.0.0.1:${port}`, backendProbeTimeoutMs: 100,
+  });
+  const check = async ready => {
+    const response = await fetch(`${gateway.baseUrl}/__preview_health`);
+    assert.equal(response.status, ready ? 200 : 503);
+    assert.deepEqual(await response.json(), {
+      project: 'HUNDESALON_NIKA', role: 'remote-preview', pid: process.pid, backendReady: ready,
+    });
+  };
+  try {
+    await check(true);
+    for (mode of ['unavailable', 'invalid', 'redirect']) await check(false);
+    mode = 'hung';
+    const started = Date.now();
+    await check(false);
+    assert.ok(Date.now() - started < 1500, 'backend health cannot leave the gateway health request hanging');
+    mode = 'ready';
+    await check(true);
+    upstream.closeAllConnections();
+    await new Promise(resolve => upstream.close(resolve));
+    await check(false);
+    await listen(port);
+    await check(true);
+  } finally {
+    await gateway.close();
+    upstream.closeAllConnections();
+    if (upstream.listening) await new Promise(resolve => upstream.close(resolve));
   }
 });

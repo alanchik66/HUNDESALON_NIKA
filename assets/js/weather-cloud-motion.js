@@ -47,7 +47,8 @@ export function resolveCloudAppearance(weather) {
   const percent = value => !(typeof value === 'number' || typeof value === 'string' && value.trim()) || !Number.isFinite(Number(value))
     ? null : clamp(Number(value), 0, 100);
   const current = weather?.current || {}, meta = weather?.weatherMeta || {};
-  const code = Number(current.condition?.code), text = String(current.condition?.text || '').toLowerCase();
+  const code = Number(String(current.condition?.code ?? '').trim() || NaN);
+  const text = String(current.condition?.text || '').trim().toLowerCase();
   const storm = [1087, 1273, 1276, 1279, 1282].includes(code) || /thunder|storm/.test(text);
   const snow = /snow|sleet|blizzard|ice pellet/.test(text) ||
     [1066, 1069, 1114, 1117, 1204, 1207, 1210, 1213, 1216, 1219, 1222, 1225, 1237, 1249, 1252, 1255, 1258, 1261, 1264].includes(code);
@@ -55,8 +56,11 @@ export function resolveCloudAppearance(weather) {
     [1063, 1066, 1069, 1072, 1114, 1117, 1150, 1153, 1168, 1171, 1180, 1183, 1186, 1189, 1192, 1195, 1198, 1201, 1204, 1207, 1210, 1213, 1216, 1219, 1222, 1225, 1237, 1240, 1243, 1246, 1249, 1252, 1255, 1258, 1261, 1264].includes(code);
   const fog = [1030, 1135, 1147].includes(code) || /fog|mist/.test(text);
   const measured = percent(current.cloud) ?? percent(meta.cloudCover);
-  const inferred = code === 1000 || /sunny|clear/.test(text) ? 0 : code === 1003 || /partly|scattered|few clouds/.test(text) ? 40 : 75;
-  const coverage = measured ?? inferred;
+  const mainlyClear = Number(meta.weatherCode) === 1 || code === 1 || /^(mainly clear|mostly clear|fair)$/.test(text);
+  const clearSky = !precipitation && !fog && !mainlyClear &&
+    (code === 0 || code === 1000 || /^(sunny|clear|clear sky|ясно|солнечно|klar|sonnig|bezchmurnie|безхмарно)$/.test(text));
+  const inferred = mainlyClear ? 20 : code === 1003 || /partly|scattered|few clouds/.test(text) ? 40 : 75;
+  const coverage = clearSky ? 0 : measured ?? inferred;
   const layers = Number.isFinite(meta.appearanceTimeMs) ? null : meta.cloudLayers;
   const low = percent(layers?.low), mid = percent(layers?.mid), high = percent(layers?.high);
   const bandCoverage = [low, mid, high];
@@ -64,7 +68,7 @@ export function resolveCloudAppearance(weather) {
   // A nearly clear forecast cannot describe the layers of substantially
   // heavier measured cloud. Keep the existing neutral deck proportions.
   const modelNearlyClear = measured >= 25 && modelTotal !== null && modelTotal < measured * .4;
-  const validBands = layers?.source === 'met-norway-locationforecast' && Number.isFinite(Date.parse(layers.validTime)) &&
+  const validBands = !clearSky && layers?.source === 'met-norway-locationforecast' && Number.isFinite(Date.parse(layers.validTime)) &&
     !modelNearlyClear && bandCoverage.some(amount => amount > 0);
   const layerEvidence = validBands && bandCoverage.every(amount => amount !== null);
   const weight = layerEvidence ? low + mid + high : 1;
@@ -74,8 +78,8 @@ export function resolveCloudAppearance(weather) {
   const amount = coverage === 0 ? 0 : .12 + .88 * Math.sqrt(coverage / 100);
   const opacity = precipitation || fog ? Math.max(storm ? .85 : .65, amount * strength) : amount * strength;
   const condition = storm ? 'storm' : snow ? 'snow' : precipitation ? 'rain' : fog ? 'fog'
-    : code === 1009 || /overcast/.test(text) ? 'overcast' : 'broken';
-  return { coverage, measured: measured !== null, layerEvidence, profile: precipitation ? 'precipitation' : fog ? 'fog' : layerEvidence ? 'layered' : 'neutral',
+    : code === 1009 || code === 3 || /overcast|covered sky|пасмур|похмур|bedeckt/.test(text) ? 'overcast' : 'broken';
+  return { coverage, clearSky, measured: measured !== null, layerEvidence, profile: precipitation ? 'precipitation' : fog ? 'fog' : layerEvidence ? 'layered' : 'neutral',
     bandCoverage: validBands ? bandCoverage : null, condition,
     opacity, flattenY: precipitation || fog ? 1 : flattenY, spreadX: precipitation || fog ? 1 : 1 + (1 - flattenY) * .2, lift: 0 };
 }
@@ -221,17 +225,16 @@ export function sampleCloudPuff(flow, seed, index, output = {}) {
 /** Native counterpart for the existing three fallback cloud spans. */
 export function createFallbackCloudMotion(container, weather) {
   const document = container.ownerDocument, view = document.defaultView || globalThis;
-  const nodes = [...container.children], scope = container.closest('.weather-header-preview,.weather-header-dropdown__hero,.weather-app') || container;
+  const nodes = [...container.children], scope = container.closest('.weather-header-preview,.weather-header-dropdown > .weather-header-dropdown__scene,.weather-app') || container;
   const flow = sharedCloudFlow(scope, cloudMotionNow(view)), wind = cloudWind(weather), poses = nodes.map(() => ({}));
   const appearance = resolveCloudAppearance(weather);
   const targets = nodes.map((_, index) => resolveCloudBandAppearance(appearance, index));
-  const overcastDeck = container.classList?.contains('weather-scene-recovery__clouds--overcast');
   const screenClouds = container.parentElement?.hasAttribute('data-weather-cloud-field');
   const broken = appearance.condition === 'broken';
   const offsets = screenClouds
     ? broken ? [[-.12, .13], [.28, -.13], [.68, .10]] : [[-.19, .035], [.22, -.075], [.56, -.03]]
-    : overcastDeck ? [[-.06, .15], [.28, .075], [.59, .015]] : [[-.16, 0], [.24, .08], [.62, -.08]];
-  const opacity = screenClouds ? [.72, .80, .66] : overcastDeck ? [.60, .72, .40] : [.5, .45, .4];
+    : [[-.16, 0], [.24, .08], [.62, -.08]];
+  const opacity = screenClouds ? [.72, .80, .66] : [.5, .45, .4];
   const bandStates = flow.bands ||= [];
   const motion = view.matchMedia?.('(prefers-reduced-motion: reduce)');
   let disposed = false, raf = 0, last = null, width = 0, height = 0, visible = true;
@@ -249,8 +252,7 @@ export function createFallbackCloudMotion(container, weather) {
       node.style.setProperty('top', '0', 'important');
       const [x, y] = offsets[index];
       const lift = y + pose.y - appearance.lift;
-      const flatten = screenClouds ? Math.max(.58, appearance.flattenY * 1.26)
-        : overcastDeck ? Math.max(.32, appearance.flattenY * 1.26) : appearance.flattenY;
+      const flatten = screenClouds ? Math.max(.58, appearance.flattenY * 1.26) : appearance.flattenY;
       const density = screenClouds && broken ? Math.sqrt(appearance.opacity) : appearance.opacity;
       node.style.setProperty('transform', `translate3d(${((x + pose.x) * width).toFixed(2)}px,${(lift * height).toFixed(2)}px,0) scale(${(pose.scaleX * appearance.spreadX).toFixed(4)},${(pose.scaleY * flatten).toFixed(4)})`, 'important');
       node.style.setProperty('opacity', (pose.opacity * opacity[index] * density).toFixed(4), 'important');

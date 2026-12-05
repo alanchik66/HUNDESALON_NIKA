@@ -44,6 +44,7 @@ try {
         }
         return route.fallback();
       });
+      if (server) await page.route(base + '/config/booking-status.json', route => route.fulfill({ json: { open: true } }));
       let flowStarted = false;
       let unexpectedNavigations = 0;
       page.on('framenavigated', frame => {

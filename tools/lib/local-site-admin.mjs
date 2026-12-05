@@ -1,11 +1,19 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { access, mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readPreviewConfig, resolvePreviewSource } from './preview-source.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const instance = path.join(root, 'output', 'local-site-admin');
-const runtime = path.join(instance, 'runtime');
+const { sourceRoot: selection } = await readPreviewConfig(root);
+const sourceRoot = await resolvePreviewSource(root, selection);
+const sourceInstance = path.relative(root, sourceRoot)
+  ? path.join(instance, 'worktrees', createHash('sha256').update(sourceRoot).digest('hex').slice(0, 16))
+  : instance;
+const runtime = path.join(sourceInstance, 'runtime');
+const site = path.join(root, 'output', 'local-preview', 'site');
 const cli = path.join(root, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 const db = 'f5c3ffe4-824a-4c24-838b-282349991f70';
 const host = '127.0.0.1';
@@ -13,12 +21,12 @@ const port = '8796';
 
 // The isolated Pages configuration has no remote bindings or account credentials.
 async function prepare() {
-  await access(path.join(root, 'dist', 'index.html'));
+  await access(path.join(site, 'index.html'));
   await mkdir(runtime, { recursive: true });
   // Pages finds the nearest package.json when choosing where to load its runtime configuration.
   await writeFile(path.join(runtime, 'package.json'), '{"private":true}\n');
   for (const name of ['functions', 'migrations']) {
-    const target = path.join(root, name);
+    const target = path.join(sourceRoot, name);
     const junction = path.join(runtime, name);
     try {
       await symlink(target, junction, 'junction');
@@ -31,7 +39,7 @@ async function prepare() {
     `database_id = "${db}"`, `preview_database_id = "${db}"`,
   ].join('\n');
   await writeFile(path.join(runtime, 'wrangler.toml'), [
-    'name = "nika-owner-offline"', 'pages_build_output_dir = "../../../dist"',
+    'name = "nika-owner-offline"', `pages_build_output_dir = ${JSON.stringify(path.relative(runtime, site).split(path.sep).join('/'))}`,
     'compatibility_date = "2026-08-08"', 'compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]',
     '[[d1_databases]]', binding, '[[env.preview.d1_databases]]', binding,
     '[env.preview.vars]', 'PAYMENTS_ONLINE_ENABLED = "false"', '',
@@ -63,13 +71,13 @@ try {
   env.WRANGLER_LOG = 'error';
   env.WRANGLER_LOG_SANITIZE = 'true';
   env.WRANGLER_LOG_PATH = path.join(instance, 'logs');
-  const state = ['--persist-to', path.join(instance, 'd1')];
+  const state = ['--persist-to', path.join(sourceInstance, 'd1')];
   stage = 'migration';
   await run(['d1', 'migrations', 'apply', 'CHAT_DB', '--local', ...state], env);
   stage = 'serve';
   // Wrangler reads this value as a secret from the child environment, never from a CLI argument.
   await run([
-    'pages', 'dev', path.join(root, 'dist'), '--d1', 'CHAT_DB=' + db,
+    'pages', 'dev', site, '--d1', 'CHAT_DB=' + db,
     '--ip', host, '--port', port, '--inspector-port', '0', ...state, '--log-level', 'error',
   ], { ...env, CLOUDFLARE_INCLUDE_PROCESS_ENV: 'true', SITE_ADMIN_KEY: key });
 } catch {

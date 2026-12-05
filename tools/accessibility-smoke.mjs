@@ -23,6 +23,9 @@ try {
       reducedMotion: 'reduce',
       serviceWorkers: 'block',
     });
+    // Exercise the accessible booking form with an isolated open-salon fixture.
+    await context.route(server.baseUrl + '/config/booking-status.json', route =>
+      route.fulfill({ json: { open: true } }));
     const page = await context.newPage();
     const pageErrors = [];
     const failedRequests = [];

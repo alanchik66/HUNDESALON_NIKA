@@ -13,6 +13,415 @@ export const weatherSceneSolarReady = import(solarClockUrl.href).then(module => 
 
 export const WEATHER_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
+const WEATHER_HOUR_COPY = {
+  de: { title: 'Stündliche Vorhersage', now: 'Jetzt', previous: 'Vorherige Prognosezeit', next: 'Nächste Prognosezeit', unavailable: 'Keine Stundenprognose für diesen Tag.' },
+  en: { title: 'Hourly forecast', now: 'Now', previous: 'Previous forecast time', next: 'Next forecast time', unavailable: 'No hourly forecast for this day.' },
+  ru: { title: 'Почасовой прогноз', now: 'Сейчас', previous: 'Предыдущее время прогноза', next: 'Следующее время прогноза', unavailable: 'Для этого дня нет почасового прогноза.' },
+  uk: { title: 'Погодинний прогноз', now: 'Зараз', previous: 'Попередній час прогнозу', next: 'Наступний час прогнозу', unavailable: 'На цей день немає погодинного прогнозу.' },
+};
+
+export function forecastHourUnavailableLabel(locale) {
+  return (Object.hasOwn(WEATHER_HOUR_COPY, locale) ? WEATHER_HOUR_COPY[locale] : WEATHER_HOUR_COPY.en).unavailable;
+}
+
+const WEATHER_HOUR_RULER_STYLES = `
+.weather-hour-ruler {
+  --hour-slot-width: clamp(50px, 14vw, 62px);
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-rows: auto 44px auto;
+  align-items: center;
+  min-width: 0;
+  margin: 0 0 8px;
+  padding-block: 3px 4px;
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgb(29 76 57 / 43%), rgb(9 26 21 / 67%) 62%, rgb(21 46 36 / 42%));
+  box-shadow: inset 0 1px 0 rgb(235 213 157 / 12%);
+  color: #f3e5c4;
+  font-variant-numeric: tabular-nums;
+}
+
+.weather-hour-ruler__header {
+  grid-area: 1 / 1 / 2 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+  padding-inline: 11px 8px;
+}
+
+.weather-hour-ruler__navigation {
+  display: contents;
+}
+
+.weather-hour-ruler__heading {
+  margin: 0;
+  color: #f4e3ba;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.028em;
+}
+
+.weather-hour-ruler__summary {
+  grid-area: 3 / 1 / 4 / -1;
+  color: #e7d2a5;
+  text-align: center;
+  font-size: 10px;
+  line-height: 12px;
+}
+
+.weather-hour-ruler__button {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 20px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: #efdbac;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.weather-hour-ruler__button[data-hour-adjust] {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
+}
+
+.weather-hour-ruler__button[data-hour-adjust='previous'] {
+  grid-area: 2 / 1;
+  --arrow-rotate: rotate(90deg);
+}
+
+.weather-hour-ruler__button[data-hour-adjust='next'] {
+  grid-area: 2 / 3;
+  --arrow-rotate: rotate(-90deg);
+}
+
+.weather-hour-ruler__arrow {
+  inline-size: 19px;
+  block-size: 19px;
+  background: url('/assets/images/icons/chevron-down.png') center / contain no-repeat;
+  transform: var(--arrow-rotate);
+  filter: drop-shadow(0 1px 3px rgb(34 206 146 / 38%));
+}
+
+.weather-hour-ruler__button[data-hour-adjust]:not(:disabled) .weather-hour-ruler__arrow {
+  animation: siteArrowDirectionalBounce 2.35s ease-in-out infinite;
+}
+
+.weather-hour-ruler__button:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.weather-hour-ruler__button[data-hour-reset]:hover {
+  color: #fff3cd;
+  text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weather-hour-ruler__button[data-hour-adjust]:not(:disabled) .weather-hour-ruler__arrow {
+    animation: none;
+  }
+}
+
+.weather-hour-ruler__viewport {
+  grid-area: 2 / 2;
+  min-width: 0;
+  overflow: auto hidden;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 14%, #000 86%, transparent);
+}
+
+.weather-hour-ruler__viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.weather-hour-ruler__track {
+  display: flex;
+  box-sizing: content-box;
+  width: max-content;
+  padding-inline: calc((100% - var(--hour-slot-width)) / 2);
+}
+
+.weather-hour-ruler__hour {
+  --hour-tick: rgb(217 186 121 / 68%);
+  display: grid;
+  grid-template-rows: 9px 13px 8px 12px;
+  place-items: center;
+  flex: 0 0 var(--hour-slot-width);
+  box-sizing: border-box;
+  width: var(--hour-slot-width);
+  min-height: 42px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #e9dcbf;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  scroll-snap-align: center;
+  cursor: pointer;
+}
+
+.weather-hour-ruler__hour[data-hour-anchor='true'] {
+  --hour-tick: #f4d791;
+  color: #ffe8ad;
+}
+
+.weather-hour-ruler__hour[aria-pressed='true'] {
+  background: radial-gradient(ellipse at 50% 65%, rgb(55 142 101 / 30%), transparent 75%);
+}
+
+.weather-hour-ruler__hour:focus-visible,
+.weather-hour-ruler__button:focus-visible {
+  outline: 2px solid #e6c982;
+  outline-offset: -2px;
+}
+
+.weather-hour-ruler__date {
+  color: #c1be9e;
+  font-size: 8px;
+  white-space: nowrap;
+}
+
+.weather-hour-ruler__time {
+  font-weight: 650;
+}
+
+.weather-hour-ruler__tick {
+  align-self: stretch;
+  width: 100%;
+  background:
+    linear-gradient(var(--hour-tick), var(--hour-tick)) 50% 100% / 2px 8px no-repeat,
+    linear-gradient(rgb(177 156 112 / 35%), rgb(177 156 112 / 35%)) 18% 100% / 1px 4px no-repeat,
+    linear-gradient(rgb(177 156 112 / 35%), rgb(177 156 112 / 35%)) 82% 100% / 1px 4px no-repeat;
+}
+
+.weather-hour-ruler__temperature {
+  color: #d6d3bc;
+  font-size: 11px;
+}
+
+.weather-hour-ruler__hour[aria-pressed='true'] .weather-hour-ruler__temperature {
+  color: #f9e3ac;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .weather-hour-ruler {
+    background: #10251c;
+  }
+}
+`;
+
+function formatWeatherHours(entries, locale, timeZone) {
+  const createFormats = zone => ({
+    time: new Intl.DateTimeFormat(locale, { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+    date: new Intl.DateTimeFormat(locale, { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }),
+    offset: new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName: 'short' }),
+  });
+  let formats;
+  try {
+    if (timeZone) formats = createFormats(timeZone);
+  } catch {
+    // Unknown zone: use the weather provider's wall time where available.
+  }
+  const utc = createFormats('UTC');
+  const hours = entries.filter(entry => Number.isFinite(entry?.timeMs)).map(entry => {
+    const instant = new Date(entry.timeMs);
+    const wallTime = /(?:^|[T ])(\d{2}:\d{2})/.exec(entry.time || '')?.[1];
+    const civilDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.date || '') ? new Date(entry.date + 'T12:00:00Z') : instant;
+    const timeLabel = formats?.time.format(instant) || wallTime || utc.time.format(instant);
+    const dateLabel = formats?.date.format(instant) || utc.date.format(civilDate);
+    const offsetLabel = formats?.offset.formatToParts(instant).find(part => part.type === 'timeZoneName')?.value;
+    const temperature = Number.isFinite(entry.temp_c) ? Math.round(entry.temp_c) + '°' : '—';
+    return { entry, timeLabel, dateLabel, offsetLabel, temperature };
+  });
+  return hours.map((hour, index) => {
+    const repeatedWallTime = [hours[index - 1], hours[index + 1]].some(other =>
+      other?.entry.date === hour.entry.date && other?.timeLabel === hour.timeLabel);
+    const dateChip = hours[index - 1]?.entry.date !== hour.entry.date && hour.entry.date ? hour.dateLabel : '';
+    const timeSummary = [hour.dateLabel, hour.timeLabel, repeatedWallTime && hour.offsetLabel, hour.temperature]
+      .filter(Boolean).join(' · ');
+    return { ...hour, dateChip: repeatedWallTime && hour.offsetLabel ? hour.offsetLabel : dateChip, timeSummary };
+  });
+}
+
+function findWeatherHourIndex(hours, timeMs) {
+  if (!Number.isFinite(timeMs)) return 0;
+  let bestIndex = 0;
+  for (let index = 1; index < hours.length; index += 1) {
+    if (Math.abs(hours[index].entry.timeMs - timeMs) < Math.abs(hours[bestIndex].entry.timeMs - timeMs)) bestIndex = index;
+  }
+  return bestIndex;
+}
+
+export function createWeatherHourRuler(React, { jsx, jsxs }) {
+  return function WeatherHourRuler({ entries, selectedTimeMs, initialTimeMs, locale, timeZone, conditionLabel, onSelect, onReset }) {
+    const language = Object.hasOwn(WEATHER_HOUR_COPY, locale) ? locale : 'en';
+    const copy = WEATHER_HOUR_COPY[language];
+    const hours = React.useMemo(() => formatWeatherHours(entries || [], language, timeZone), [entries, language, timeZone]);
+    const anchorIndex = findWeatherHourIndex(hours, selectedTimeMs ?? initialTimeMs);
+    const viewport = React.useRef(null);
+    const settledIndex = React.useRef(anchorIndex);
+    const scrollTimer = React.useRef(undefined);
+    const headingId = React.useId();
+
+    function centerHour(index) {
+      const scroller = viewport.current;
+      const slot = scroller?.firstElementChild?.children[index];
+      if (!slot || !scroller.clientWidth) return;
+      const desired = index * slot.getBoundingClientRect().width;
+      if (Math.abs(scroller.scrollLeft - desired) > 1) scroller.scrollLeft = desired;
+    }
+
+    React.useLayoutEffect(() => {
+      clearTimeout(scrollTimer.current);
+      settledIndex.current = anchorIndex;
+      centerHour(anchorIndex);
+    }, [anchorIndex, hours.length]);
+
+    React.useEffect(() => {
+      const scroller = viewport.current;
+      const ResizeObserver = scroller?.ownerDocument.defaultView?.ResizeObserver;
+      const observer = ResizeObserver && new ResizeObserver(() => centerHour(settledIndex.current));
+      if (observer) observer.observe(scroller);
+      return () => {
+        observer?.disconnect();
+        clearTimeout(scrollTimer.current);
+      };
+    }, [hours.length]);
+
+    React.useEffect(() => {
+      const scroller = viewport.current;
+      if (!scroller) return;
+      let wheelDistance = 0;
+      function handleWheel(event) {
+        event.stopPropagation();
+        if (event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+        event.preventDefault();
+        const unit = event.deltaMode === 1 ? 36 : event.deltaMode === 2 ? scroller.clientHeight : 1;
+        if (Math.sign(event.deltaY) !== Math.sign(wheelDistance)) wheelDistance = 0;
+        wheelDistance += event.deltaY * unit;
+        if (Math.abs(wheelDistance) >= 32) {
+          selectHour(settledIndex.current + Math.sign(wheelDistance));
+          wheelDistance = 0;
+        }
+      }
+      scroller.addEventListener('wheel', handleWheel, { passive: false });
+      return () => scroller.removeEventListener('wheel', handleWheel);
+    });
+
+    if (!hours.length) return null;
+
+    function selectHour(index, focus = false) {
+      const bounded = Math.min(hours.length - 1, Math.max(0, index));
+      clearTimeout(scrollTimer.current);
+      settledIndex.current = bounded;
+      centerHour(bounded);
+      if (focus) viewport.current?.firstElementChild?.children[bounded]?.focus({ preventScroll: true });
+      onSelect(hours[bounded].entry);
+    }
+
+    function handleScroll() {
+      clearTimeout(scrollTimer.current);
+      scrollTimer.current = setTimeout(() => {
+        const scroller = viewport.current;
+        const tickWidth = scroller?.firstElementChild?.firstElementChild?.getBoundingClientRect().width;
+        if (!tickWidth) return;
+        const index = Math.min(hours.length - 1, Math.max(0, Math.round(scroller.scrollLeft / tickWidth)));
+        if (index !== settledIndex.current) selectHour(index);
+      }, 140);
+    }
+
+    function handleHourKey(event) {
+      const destination = {
+        ArrowLeft: anchorIndex - 1,
+        ArrowRight: anchorIndex + 1,
+        Home: 0,
+        End: hours.length - 1,
+      }[event.key];
+      if (!Number.isFinite(destination)) return;
+      event.preventDefault();
+      selectHour(destination, true);
+    }
+
+    return jsxs('section', {
+      className: 'weather-hour-ruler',
+      'aria-labelledby': headingId,
+      children: [
+        jsx('style', { children: WEATHER_HOUR_RULER_STYLES }),
+        jsxs('div', {
+          className: 'weather-hour-ruler__header',
+          children: [
+            jsx('h3', { className: 'weather-hour-ruler__heading', id: headingId, children: copy.title }),
+            onReset && jsx('button', {
+              type: 'button', className: 'weather-hour-ruler__button',
+              'data-hour-reset': '',
+              onClick: onReset,
+              children: copy.now,
+            }),
+          ],
+        }),
+        jsx('div', {
+          className: 'weather-hour-ruler__viewport', ref: viewport, onScroll: handleScroll,
+          children: jsx('div', {
+            className: 'weather-hour-ruler__track',
+            children: hours.map(({ entry, dateChip, temperature, timeLabel, timeSummary }, index) => jsxs('button', {
+              type: 'button',
+              className: 'weather-hour-ruler__hour',
+              'data-forecast-hour': entry.timeMs,
+              'data-hour-anchor': String(index === anchorIndex),
+              'aria-label': [timeSummary, conditionLabel?.(entry)].filter(Boolean).join(', '),
+              'aria-pressed': entry.timeMs === selectedTimeMs,
+              tabIndex: index === anchorIndex ? 0 : -1,
+              onClick: () => selectHour(index),
+              onKeyDown: handleHourKey,
+              children: [
+                jsx('span', { className: 'weather-hour-ruler__date', children: dateChip }),
+                jsx('span', { className: 'weather-hour-ruler__time', children: timeLabel }),
+                jsx('span', { className: 'weather-hour-ruler__tick', 'aria-hidden': 'true' }),
+                jsx('span', { className: 'weather-hour-ruler__temperature', children: temperature }),
+              ],
+            }, entry.timeMs)),
+          }),
+        }),
+        jsxs('div', {
+          className: 'weather-hour-ruler__navigation',
+          children: [
+            jsx('button', {
+              type: 'button', className: 'weather-hour-ruler__button', 'data-hour-adjust': 'previous',
+              'aria-label': copy.previous, disabled: anchorIndex === 0, onClick: () => selectHour(anchorIndex - 1),
+              children: jsx('span', { className: 'weather-hour-ruler__arrow', 'aria-hidden': true }),
+            }),
+            jsx('output', {
+              className: 'weather-hour-ruler__summary', 'aria-live': 'polite',
+              children: hours[anchorIndex].timeSummary,
+            }),
+            jsx('button', {
+              type: 'button', className: 'weather-hour-ruler__button', 'data-hour-adjust': 'next',
+              'aria-label': copy.next, disabled: anchorIndex === hours.length - 1, onClick: () => selectHour(anchorIndex + 1),
+              children: jsx('span', { className: 'weather-hour-ruler__arrow', 'aria-hidden': true }),
+            }),
+          ],
+        }),
+      ],
+    });
+  };
+}
+
 export function useHeaderWeatherPanelPresence(React, expanded, panelRef) {
   const [retained, setRetained] = React.useState(false);
   const [sceneReady, setSceneReady] = React.useState(false);
@@ -159,6 +568,68 @@ export function hasCompleteForecast(data, nowMs = Date.now()) {
   return slots.length === 4 && slots.every(day => day.available);
 }
 
+function hourlyNumber(value) {
+  return (typeof value === 'number' || typeof value === 'string' && value.trim()) && Number.isFinite(Number(value))
+    ? Number(value) : null;
+}
+
+export function buildForecastHourEntries(slots) {
+  const entries = new Map();
+  for (const slot of slots) {
+    if (!slot.available || !Array.isArray(slot.hour)) continue;
+    for (const hour of slot.hour) {
+      const epoch = hourlyNumber(hour?.time_epoch);
+      const timeMs = hourlyNumber(hour?.appearanceTimeMs) ?? (epoch === null ? null : epoch * 1000);
+      const temperature = hourlyNumber(hour?.temp_c);
+      if (timeMs === null || !Number.isSafeInteger(timeMs) || !Number.isFinite(new Date(timeMs).getTime()) ||
+          temperature === null || entries.has(timeMs)) continue;
+      entries.set(timeMs, { ...hour, timeMs, date: slot.date, temp_c: temperature });
+    }
+  }
+  return [...entries.values()].sort((first, second) => first.timeMs - second.timeMs);
+}
+
+export function forecastSlotForHour(entries, timeMs) {
+  if (!Number.isFinite(timeMs)) return null;
+  const hour = entries.find(entry => entry.timeMs === timeMs);
+  if (!hour) return null;
+  return {
+    date: hour.date,
+    available: true,
+    period: hourlyNumber(hour.is_day) === 0 ? 'night' : 'day',
+    forecastHour: hour,
+    day: {
+      ...hour,
+      avghumidity: hour.humidity,
+      maxwind_kph: hour.wind_kph,
+      maxwind_mph: hour.wind_mph,
+      avgvis_km: hour.vis_km,
+      avgvis_miles: hour.vis_miles,
+      totalprecip_mm: hour.precip_mm,
+      totalprecip_in: hour.precip_in,
+    },
+  };
+}
+
+export function forecastHourAnchor(entries, date, preferredTimeMs) {
+  let closest = null;
+  for (const entry of entries) {
+    if (entry.date !== date) continue;
+    if (!closest || Math.abs(entry.timeMs - preferredTimeMs) < Math.abs(closest.timeMs - preferredTimeMs)) closest = entry;
+  }
+  return closest?.timeMs ?? null;
+}
+
+export function formatWeatherForecastHour(hour, locale, timeZone) {
+  if (timeZone) {
+    try {
+      return new Intl.DateTimeFormat(locale, { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(hour.timeMs);
+    } catch { /* The provider's local time remains available when the timezone is unknown. */ }
+  }
+  return String(hour.time || '').match(/[T ](\d{2}:\d{2})/)?.[1] ||
+    new Date(hour.timeMs).toISOString().slice(11, 16) + ' UTC';
+}
+
 function resolveWeatherHazard(code, text) {
   if ([1087, 1273, 1276, 1279, 1282].includes(code) || /thunder|storm/.test(text)) return 'stormy';
   if ([1066, 1069, 1114, 1117, 1204, 1207, 1210, 1213, 1216, 1219, 1222, 1225, 1237, 1249, 1252, 1255, 1258, 1261, 1264].includes(code) || /snow|sleet|blizzard|ice pellet/.test(text)) return 'snowy';
@@ -177,22 +648,26 @@ const forecastPrecipitationForms = {
 
 export function resolveForecastTileWeather(slot) {
   if (!slot?.available) return undefined;
-  const condition = slot.day?.condition;
-  const code = Number(condition?.code), text = String(condition?.text || '').trim().toLowerCase();
+  const { condition, weatherCode } = slot.day ?? {};
+  const code = hourlyNumber(condition?.code), text = String(condition?.text || '').trim().toLowerCase();
   if (text === 'thunderstorm with hail') return 'storm';
+  if (Number(weatherCode) === 1 || code === 1 || /^(mainly clear|mostly clear|fair)$/.test(text)) return 'partly-cloudy';
   const knownVisual = forecastSkyVisual[code] || forecastHazardVisual[resolveWeatherHazard(code, '')];
   if (knownVisual) return knownVisual;
   const hazard = resolveWeatherHazard(null, text);
   if (hazard) return forecastHazardVisual[hazard];
   if (/overcast|covered sky/.test(text)) return 'overcast';
-  if (/partly cloudy|mainly clear|fair/.test(text)) return 'partly-cloudy';
+  if (/partly cloudy|scattered|few clouds|broken clouds/.test(text)) return 'partly-cloudy';
   if (/cloudy/.test(text)) return 'cloudy';
-  if (/sunny|clear/.test(text)) return 'clear';
+  if (code === 0 ||
+    /^(sunny|clear|clear sky|ясно|солнечно|klar|sonnig|bezchmurnie|безхмарно)$/.test(text)) return 'clear';
   return undefined;
 }
 
 export const FORECAST_TILE_STYLES = `
 .weather-forecast-card {
+  --forecast-controls-height: 44px;
+
   position: relative;
   min-inline-size: 0;
   display: grid;
@@ -200,7 +675,6 @@ export const FORECAST_TILE_STYLES = `
 }
 
 .weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date] {
-  --forecast-controls-height: 36px;
   inline-size: 100%;
   min-block-size: 107px;
   padding: 8px 9px calc(var(--forecast-controls-height) + 10px) !important;
@@ -211,6 +685,23 @@ export const FORECAST_TILE_STYLES = `
 
 .weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-period='night'] {
   background: linear-gradient(135deg, #0b1720, #263445) !important;
+}
+
+.weather-header-dropdown__forecast-pill[data-forecast-date][data-forecast-weather='overcast'] {
+  --forecast-overcast-light: 151 162 169;
+  --forecast-overcast-shade: 36 46 57;
+  --forecast-overcast-base: #4c5964;
+
+  background:
+    radial-gradient(ellipse 103% 116% at 72% -16%, rgb(var(--forecast-overcast-light) / 32%), transparent),
+    radial-gradient(ellipse 114% 120% at -17% 81%, rgb(var(--forecast-overcast-shade) / 26%), transparent),
+    var(--forecast-overcast-base) !important;
+}
+
+.weather-header-dropdown__forecast-pill[data-forecast-weather='overcast'][data-forecast-period='night'] {
+  --forecast-overcast-light: 75 89 101;
+  --forecast-overcast-shade: 19 26 36;
+  --forecast-overcast-base: #26313d;
 }
 
 .weather-forecast-card .weather-forecast-card__weekday {
@@ -235,21 +726,22 @@ export const FORECAST_TILE_STYLES = `
   z-index: 4;
   inset-inline: 8px;
   inset-block-end: 6px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
 }
 
 .weather-forecast-card__period {
-  --forecast-glass-opacity: 20%;
-  --forecast-glass-light: 183 211 205;
-  --forecast-glass-tint: 98 137 130;
-  --forecast-glass-depth: 34 67 66;
+  --forecast-glass-opacity: 14%;
 
+  position: relative;
+  isolation: isolate;
   appearance: none;
   box-sizing: border-box;
-  min-inline-size: 0;
-  min-block-size: 36px;
+  flex: 0 1 clamp(44px, 36%, 58px);
+  min-inline-size: min(44px, calc((100% - 6px) / 2));
+  min-block-size: var(--forecast-controls-height);
   padding: 3px 2px;
   display: grid;
   place-content: center;
@@ -258,23 +750,48 @@ export const FORECAST_TILE_STYLES = `
   border: 0;
   border-radius: 10px;
   outline: none;
+  background: transparent;
+  text-shadow:
+    0 1px 2px rgb(3 12 10 / 94%),
+    0 0 3px rgb(3 12 10 / 82%),
+    0 0 7px rgb(3 12 10 / 48%);
+  cursor: pointer;
+  pointer-events: auto;
+  text-align: center;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.weather-forecast-card__period[data-forecast-period-choice='day'] {
+  --forecast-glass-light: 255 221 159;
+  --forecast-glass-tint: 171 121 63;
+  --forecast-glass-depth: 84 61 39;
+
+  color: #fff0cf;
+}
+
+.weather-forecast-card__period[data-forecast-period-choice='night'] {
+  --forecast-glass-light: 169 205 242;
+  --forecast-glass-tint: 77 122 163;
+  --forecast-glass-depth: 42 64 92;
+
+  color: #e1efff;
+}
+
+.weather-forecast-card__period-glass {
+  position: absolute;
+  inset: 5px 1px;
+  z-index: -1;
+  border-radius: inherit;
   background: radial-gradient(
-    ellipse 96% 120% at 24% 4%,
+    ellipse 96% 120% at 30% 0%,
     rgb(var(--forecast-glass-light) / var(--forecast-glass-opacity)),
     rgb(var(--forecast-glass-tint) / var(--forecast-glass-opacity)) 60%,
     rgb(var(--forecast-glass-depth) / var(--forecast-glass-opacity))
   );
   -webkit-backdrop-filter: blur(3px) saturate(1.1);
   backdrop-filter: blur(3px) saturate(1.1);
-  color: #f0ede4;
-  text-shadow:
-    0 1px 2px rgb(3 12 10 / 94%),
-    0 0 3px rgb(3 12 10 / 82%),
-    0 0 7px rgb(3 12 10 / 48%);
-  cursor: pointer;
-  text-align: center;
-  white-space: nowrap;
-  line-height: 1;
+  pointer-events: none;
 }
 
 /* Keep a little contrast under the text while the weather shows through the glass. */
@@ -287,14 +804,14 @@ export const FORECAST_TILE_STYLES = `
 }
 
 .weather-forecast-card__period[aria-pressed='true'] {
-  --forecast-glass-light: 255 233 187;
-  --forecast-glass-tint: 176 135 73;
-  --forecast-glass-depth: 80 66 40;
-
-  color: #ffe9b7;
+  --forecast-glass-opacity: 20%;
 }
 
-.weather-forecast-card__period:focus-visible > span {
+.weather-forecast-card__period[aria-pressed='true'] > .weather-forecast-card__period-label {
+  font-weight: 700;
+}
+
+.weather-forecast-card__period:focus-visible > .weather-forecast-card__period-label {
   text-decoration: underline;
   text-underline-offset: .22em;
 }
@@ -311,7 +828,7 @@ export const FORECAST_TILE_STYLES = `
   font-variant-numeric: tabular-nums;
 }
 
-.weather-forecast-card__period span {
+.weather-forecast-card__period-label {
   font-size: 10px;
   line-height: 1.05;
   letter-spacing: .015em;
@@ -320,16 +837,25 @@ export const FORECAST_TILE_STYLES = `
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .weather-forecast-card__period {
     --forecast-glass-opacity: 78%;
-    --forecast-glass-light: 38 63 58;
-    --forecast-glass-tint: 13 32 29;
+  }
 
+  .weather-forecast-card__period-glass {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 
+  .weather-forecast-card__period[data-forecast-period-choice='day'] {
+    --forecast-glass-light: 94 71 42;
+    --forecast-glass-tint: 56 41 27;
+  }
+
+  .weather-forecast-card__period[data-forecast-period-choice='night'] {
+    --forecast-glass-light: 57 77 104;
+    --forecast-glass-tint: 25 38 56;
+  }
+
   .weather-forecast-card__period[aria-pressed='true'] {
-    --forecast-glass-light: 93 71 44;
-    --forecast-glass-tint: 63 48 31;
+    --forecast-glass-opacity: 94%;
   }
 }
 
@@ -577,7 +1103,11 @@ export function renderWeatherForecastTile({ jsx, jsxs }, {
             'aria-label': `${label}, ${temperature}`,
             disabled: !slot.available,
             onClick: () => onPeriodChange(option),
-            children: [jsx('strong', { children: temperature }), jsx('span', { children: label })],
+            children: [
+              jsx('strong', { children: temperature }),
+              jsx('span', { className: 'weather-forecast-card__period-label', children: label }),
+              jsx('span', { className: 'weather-forecast-card__period-glass', 'aria-hidden': true }),
+            ],
           }, option);
         }),
       }),
@@ -630,17 +1160,28 @@ export function resolveForecastNoonMs(date, timeZone) {
 
 export function resolveForecastSceneMeta(weatherMeta, forecastDay, timeZone) {
   const { observedAt, validAt, time, fetchedAt, latitude, longitude, timezone } = weatherMeta ?? {};
+  const hour = forecastDay?.forecastHour;
   return {
     observedAt, validAt, time, fetchedAt, latitude, longitude, timezone,
     cloudCover: resolveForecastCloudCover(forecastDay),
     cloudLayers: null,
-    appearanceTimeMs: resolveForecastPeriodMs(forecastDay?.date, timeZone, forecastDay?.period),
+    appearanceTimeMs: hour?.timeMs ?? resolveForecastPeriodMs(forecastDay?.date, timeZone, forecastDay?.period),
     ...(forecastDay?.period ? { forecastPeriod: forecastDay.period } : {}),
+    ...(hour ? {
+      forecastHour: true,
+      validAt: hour.timeMs,
+      precipitation: hourlyNumber(hour.precip_mm),
+      precipitationRateMmPerHour: hourlyNumber(hour.precipitationRateMmPerHour),
+      precipitationKind: hour.precipitationKind,
+      weatherCode: hour.weatherCode ?? hour.condition?.code,
+    } : {}),
   };
 }
 
 export function buildForecastSceneContext(projected, date, presentation, geoState, timeZone) {
-  const appearanceTimeMs = projected ? resolveForecastPeriodMs(date, timeZone, projected.weatherMeta?.forecastPeriod) : null;
+  const meta = projected?.weatherMeta;
+  const appearanceTimeMs = meta?.forecastHour ? meta.appearanceTimeMs
+    : projected ? resolveForecastPeriodMs(date, timeZone, meta?.forecastPeriod) : null;
   if (!Number.isFinite(appearanceTimeMs)) return { presentation, geoState, forecast: false };
   const isDay = projected.current?.is_day === 1;
   return {
@@ -697,8 +1238,7 @@ export const HEADER_WEATHER_RECOVERY_STYLES = `
 }
 .weather-scene-recovery__cloud:nth-child(2) { left: 24%; top: 8%; opacity: .45; }
 .weather-scene-recovery__cloud:nth-child(3) { left: 62%; top: -8%; opacity: .4; filter: brightness(1.12) saturate(.72); }
-.weather-scene-recovery:is(.weather-scene-recovery--rainy,.weather-scene-recovery--snowy,.weather-scene-recovery--foggy) .weather-scene-recovery__cloud,
-.weather-scene-recovery__clouds--overcast .weather-scene-recovery__cloud {
+.weather-scene-recovery:is(.weather-scene-recovery--rainy,.weather-scene-recovery--snowy,.weather-scene-recovery--foggy) .weather-scene-recovery__cloud {
   background-image: url('/assets/images/weather/cloud-deck-hd.webp');
 }
 .weather-scene-recovery:is(.weather-scene-recovery--rainy,.weather-scene-recovery--stormy) .weather-scene-recovery__cloud {
@@ -710,26 +1250,30 @@ export const HEADER_WEATHER_RECOVERY_STYLES = `
 }
 .weather-scene-recovery--unknown .weather-scene-recovery__cloud { filter: brightness(.65) saturate(.4); }
 .weather-scene-recovery--foggy .weather-scene-recovery__clouds { inset: 14% -13% -17%; opacity: .58; filter: blur(3px); }
-.weather-scene-recovery__clouds--overcast { inset: -11% -7% -4%; }
-.weather-scene-recovery__clouds--overcast .weather-scene-recovery__cloud {
-  width: 65%; height: 99%; left: -7%; top: 13%; opacity: .53;
-  transform-origin: 50% 32%; transform: scale(1.02, .87);
-  filter: brightness(.92) saturate(.66);
+.weather-scene-recovery__overcast-surface {
+  --overcast-light: 195 204 213;
+  --overcast-mid: 117 128 140;
+  --overcast-dark: 35 46 58;
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 70% 26%, rgb(var(--overcast-light) / 17%), transparent 72%),
+    radial-gradient(ellipse at 8% 68%, rgb(var(--overcast-dark) / 15%), transparent 72%),
+    linear-gradient(164deg, rgb(var(--overcast-mid) / 14%), rgb(var(--overcast-mid) / 23%));
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 23% 72%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 23% 72%, transparent);
 }
-.weather-scene-recovery__clouds--overcast .weather-scene-recovery__cloud:nth-child(2) {
-  left: 25%; top: 6%; width: 63%; opacity: .49; transform: scale(1.11, .77);
-  filter: brightness(1.1) saturate(.72);
+.weather-scene-recovery--night .weather-scene-recovery__overcast-surface {
+  --overcast-light: 89 105 121;
+  --overcast-mid: 55 66 82;
+  --overcast-dark: 14 21 32;
 }
-.weather-scene-recovery__clouds--overcast .weather-scene-recovery__cloud:nth-child(3) {
-  left: 63%; top: 18%; width: 57%; opacity: .24; transform: scale(1.1, .61);
-  filter: brightness(.86) saturate(.62);
+.weather-scene-recovery--unknown .weather-scene-recovery__overcast-surface {
+  --overcast-light: 127 139 150;
+  --overcast-mid: 80 93 105;
 }
-.weather-scene-recovery--night .weather-scene-recovery__clouds--overcast .weather-scene-recovery__cloud:nth-child(n),
 .weather-scene-recovery--night:is(.weather-scene-recovery--rainy,.weather-scene-recovery--snowy,.weather-scene-recovery--stormy) .weather-scene-recovery__cloud:nth-child(n) {
   filter: brightness(.39) sepia(.25) saturate(.9) hue-rotate(156deg);
-}
-.weather-scene-recovery--unknown .weather-scene-recovery__clouds--overcast .weather-scene-recovery__cloud:nth-child(n) {
-  filter: brightness(.61) saturate(.55);
 }
 [data-weather-cloud-field][data-weather-cloud-appearance='broken'] .weather-scene-recovery__cloud {
   width: 52%; height: 118%; transform-origin: 50% 33%;
@@ -789,8 +1333,6 @@ export function resolveWeatherSceneFallback(weather, { getSolarPhase, now = Date
   const current = weather.current;
   const code = Number(current.condition?.code);
   const text = String(current.condition?.text || '').toLowerCase();
-  const cover = [current.cloud, weather.weatherMeta?.cloudCover].find(value =>
-    (typeof value === 'number' || typeof value === 'string' && value.trim()) && Number.isFinite(Number(value)));
   let phase;
   const appearanceTime = weather.weatherMeta?.appearanceTimeMs;
   try {
@@ -810,9 +1352,15 @@ export function resolveWeatherSceneFallback(weather, { getSolarPhase, now = Date
   const night = astronomical ? Number.isFinite(phase.starOpacity) ? phase.starOpacity > .02 : phase.phase === 'night'
     : Number.isFinite(appearanceTime) ? null
       : current.is_day === 0 || current.is_day === '0' ? true : current.is_day === 1 || current.is_day === '1' ? false : null;
-  const kind = resolveWeatherHazard(code, text) || (code === 1000 || /sunny|clear/.test(text) ? 'clear' : 'cloudy');
-  const overcast = kind === 'cloudy' && (code === 1009 || /overcast/.test(text));
-  return { kind, night, overcast, clouds: resolveCloudAppearance ? resolveCloudAppearance(weather).opacity > 0 : kind !== 'clear' || Number(cover) > 0, orb: kind === 'clear' || code === 1003 || /partly/.test(text), precipitation: ['rainy', 'snowy', 'stormy'].includes(kind) };
+  const sky = resolveForecastTileWeather({ available: true, day: { condition: current.condition, weatherCode: weather.weatherMeta?.weatherCode } });
+  const kind = resolveWeatherHazard(code, text) || (sky === 'clear' ? 'clear' : 'cloudy');
+  const overcast = kind === 'cloudy' && (code === 1009 || code === 3 || /overcast|covered sky|пасмур|похмур|bedeckt/.test(text));
+  const clouds = kind !== 'clear' && !overcast && (!resolveCloudAppearance || resolveCloudAppearance(weather).opacity > 0);
+  return {
+    kind, night, overcast, clouds,
+    orb: !overcast && (kind === 'clear' || kind === 'cloudy' && sky === 'partly-cloudy'),
+    precipitation: ['rainy', 'snowy', 'stormy'].includes(kind),
+  };
 }
 
 let fallbackCloudModule;
@@ -839,11 +1387,14 @@ export function renderWeatherSceneFallback(jsx, { weatherData, embedded, variant
   const children = [];
   // The header panel's Sun and Moon are shared shell overlays, not duplicate icons.
   if (layer !== 'clouds' && model.orb && !(embedded && variant === 'header-panel')) children.push(jsx('span', { className: 'weather-scene-recovery__orb' }, 'orb'));
-  const overcastDeck = model.overcast && model.clouds;
-  const cloudAppearance = !model.clouds ? undefined : overcastDeck ? 'overcast'
-    : model.kind === 'clear' || model.kind === 'cloudy' ? 'broken' : model.kind;
+  const overcastDeck = model.overcast;
+  const cloudAppearance = overcastDeck ? 'overcast' : !model.clouds ? undefined
+    : model.kind === 'cloudy' ? 'broken' : model.kind;
+  if (layer !== 'effects' && overcastDeck) children.push(jsx('div', {
+    className: 'weather-scene-recovery__overcast-surface',
+  }, 'overcast'));
   if (layer !== 'effects' && model.clouds) children.push(jsx('div', {
-    className: `weather-scene-recovery__clouds${overcastDeck ? ' weather-scene-recovery__clouds--overcast' : ''}`,
+    className: 'weather-scene-recovery__clouds',
     ref: cloudRef || fallbackCloudRef(weatherData),
     children: [0, 1, 2].map(key => jsx('span', { className: 'weather-scene-recovery__cloud' }, key)),
   }, 'clouds'));
@@ -1125,12 +1676,12 @@ export function createRecoverableScene(React, jsx, load, environment = globalThi
       const primaryVisible = this.state.generationReady && !recovering;
       const header = props.embedded && props.variant === 'header-panel';
       const overcastDeck = visualFallback?.props?.['data-weather-overcast-deck'] !== undefined;
-      const screenClouds = props.embedded && ['header', 'header-panel'].includes(props.variant) &&
+      const screenClouds = overcastDeck || props.embedded && ['header', 'header-panel'].includes(props.variant) &&
         Boolean(visualFallback?.props?.['data-weather-cloud-appearance']);
-      // The cloud deck occupies a stable screen layer across WebGL startup and
-      // recovery. The primary renderer still paints precipitation and light.
+      // The field stays on screen across WebGL startup and recovery.
+      // The primary renderer still paints precipitation and light.
       const cloudField = screenClouds
-        ? renderWeatherSceneFallback(jsx, { ...props, layer: 'clouds', cloudRef: this.screenCloudRef(props.weatherData) }) : null;
+        ? renderWeatherSceneFallback(jsx, { ...props, layer: 'clouds', cloudRef: overcastDeck ? undefined : this.screenCloudRef(props.weatherData) }) : null;
       const showFallback = Boolean(visualFallback && (recovering || !primaryVisible && (!header || overcastDeck)));
       const recovery = showFallback || this.state.error
         ? screenClouds ? renderWeatherSceneFallback(jsx, { ...props, layer: 'effects' }, fallback) : visualFallback

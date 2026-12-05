@@ -5270,7 +5270,7 @@ body .btn-read:hover .site-icon-arrow-right {
 .before-after-card {
   position: relative;
   aspect-ratio: auto;
-  border-radius: 28px;
+  border-radius: var(--photo-frame-radius);
   overflow: hidden;
   background: var(--glass-bg);
   -webkit-backdrop-filter: blur(18px) saturate(1.2);
@@ -6309,15 +6309,12 @@ body.price-page main[data-price-page] .price-card--promotion-target {
 .service-card,
 .service-paths,
 .promo-card,
-.gallery-item,
 .review-card,
 .contacts-info,
 .contact-form,
 .social-card,
 .news-card,
 .winner-card,
-.before-after-card,
-.about-photo,
 .form-status,
 .price-category-modal__service-conditions,
 .client-registration-modal__content,
@@ -9721,7 +9718,7 @@ body.price-page .price-size-section:is(
     padding: 10px 10px max(10px, env(safe-area-inset-bottom));
   }
 
-  #booking-modal:not([data-price-booking-flow]) .modal-close {
+  #booking-modal:not([data-price-booking-flow]) .modal-close:not(.booking-window-action) {
     top: 10px !important;
     right: 10px !important;
     width: 44px !important;
@@ -9881,6 +9878,7 @@ body.price-page .price-size-section:is(
 }
 
 body.light #booking-modal {
+  --close-glass-focus: rgb(119 80 37 / 22%);
   --gold: var(--accent-gold-dark);
   --accent-gold: var(--accent-gold-dark);
   --text-primary: var(--text-dark);
@@ -9957,19 +9955,59 @@ body.light #booking-modal .modal-close {
   }
 }
 
-#booking-modal [data-booking-minimize] {
+#booking-modal .modal-content:has(> .booking-window-actions) {
+  padding-block-start: 10px;
+}
+
+#booking-modal .booking-window-actions {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+#booking-modal .modal-content > .booking-window-actions + .step-indicator.nav-main {
+  margin-inline: 0;
+}
+
+#booking-modal .booking-window-actions + .step-indicator.nav-main > .filter-btn {
+  justify-content: center;
+  text-align: center;
+}
+
+#booking-modal .booking-window-actions .booking-window-action {
+  position: relative;
+  inset: auto;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
   width: 44px;
   height: 44px;
   padding: 0;
-  border: 1px solid rgb(209 175 89 / 45%);
+  border: 0;
   border-radius: 12px;
-  background: linear-gradient(160deg, #25382d, #0d1b14);
-  box-shadow: inset 0 1px 0 rgb(255 246 209 / 12%), 0 3px 12px rgb(0 0 0 / 25%);
+  background: linear-gradient(145deg, rgb(234 255 245 / 16%), rgb(182 237 211 / 6%));
+  color: #e4c57f;
+  box-shadow: 0 3px 12px rgb(3 14 9 / 13%);
+  -webkit-backdrop-filter: blur(12px) saturate(1.25);
+  backdrop-filter: blur(12px) saturate(1.25);
+  cursor: pointer;
+  transform: none;
 }
 
-#booking-modal [data-booking-minimize]:is(:hover, :focus-visible) {
-  border-color: #dfc37a;
-  background: linear-gradient(160deg, #34483a, #12241a);
+body.light #booking-modal .booking-window-actions .booking-window-action {
+  background: linear-gradient(145deg, rgb(255 255 255 / 54%), rgb(70 115 93 / 10%));
+  color: #785920;
+}
+
+#booking-modal .booking-window-actions .booking-window-action:hover {
+  background: rgb(210 235 220 / 20%);
+}
+
+#booking-modal .booking-window-actions .booking-window-action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 #booking-modal [data-booking-minimize] .site-icon-arrow {

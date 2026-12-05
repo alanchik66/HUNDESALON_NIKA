@@ -7,7 +7,38 @@ const validPublicUrl = (value, allowedOrigin) => typeof value === 'string' && (a
   ? value === allowedOrigin && /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(allowedOrigin)
   : /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(value));
 
-export async function verifyPublicPreview(url, { expectedPid, signal, fetchImpl = fetch, allowedOrigin } = {}) {
+const previewIdentityMatches = (health, expectedPid) => health?.project === 'HUNDESALON_NIKA' &&
+  health.role === 'remote-preview' && (expectedPid === undefined || health.pid === expectedPid);
+
+async function readPreviewHealth(response) {
+  if (Number(response.headers.get('content-length')) > 8192) {
+    await response.body?.cancel();
+    return null;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const chunks = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 8192) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+export async function verifyPublicPreview(url, {
+  expectedPid, signal, fetchImpl = fetch, allowedOrigin, allowBackendUnavailable = false,
+} = {}) {
   if (!validPublicUrl(url, allowedOrigin) || signal?.aborted) return false;
   try {
     const response = await fetchImpl(`${url}/__preview_health`, {
@@ -15,31 +46,34 @@ export async function verifyPublicPreview(url, { expectedPid, signal, fetchImpl 
       headers: { Accept: 'application/json' },
       signal: AbortSignal.any([AbortSignal.timeout(8000), ...(signal ? [signal] : [])]),
     });
-    if (!response.ok || Number(response.headers.get('content-length')) > 8192) {
+    if (!response.ok && !(allowBackendUnavailable && response.status === 503)) {
       await response.body?.cancel();
       return false;
     }
-    const reader = response.body?.getReader();
-    if (!reader) return false;
-    const chunks = [];
-    let bytes = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        bytes += value.byteLength;
-        if (bytes > 8192) {
-          await reader.cancel();
-          return false;
-        }
-        chunks.push(value);
-      }
-    } finally {
-      reader.releaseLock();
+    const health = await readPreviewHealth(response);
+    return previewIdentityMatches(health, expectedPid) && (response.ok
+      ? health.backendReady !== false || allowBackendUnavailable
+      : health.backendReady === false);
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyGatewayProcess({ expectedPid, signal, fetchImpl = fetch } = {}) {
+  if (!Number.isInteger(expectedPid) || expectedPid <= 0 || signal?.aborted) return false;
+  try {
+    // Fixed loopback-only process check; an unavailable backend still identifies its live gateway.
+    // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request
+    const response = await fetchImpl('http://127.0.0.1:5514/__preview_health', {
+      redirect: 'error', credentials: 'omit', cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.any([AbortSignal.timeout(3500), ...(signal ? [signal] : [])]),
+    });
+    if (![200, 503].includes(response.status)) {
+      await response.body?.cancel();
+      return false;
     }
-    const health = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    return health?.project === 'HUNDESALON_NIKA' && health.role === 'remote-preview' &&
-      (expectedPid === undefined || health.pid === expectedPid);
+    return previewIdentityMatches(await readPreviewHealth(response), expectedPid);
   } catch {
     return false;
   }
@@ -50,6 +84,8 @@ export function superviseRemotePreview({
   restartDelayMs = 3000, setTimer = setTimeout, clearTimer = clearTimeout,
   probePublicUrl = null, probeIntervalMs = 60000, probeRetryMs = 2000, probeGraceMs = 60000,
   maxProbeFailures = 3, now = Date.now, publicOrigin = null,
+  probeGateway = null, gatewayProbeIntervalMs = 10000, gatewayStartupGraceMs = 60000,
+  maxGatewayProbeFailures = 3,
 }) {
   if (publicOrigin !== null && !validPublicUrl(publicOrigin, publicOrigin)) {
     throw new Error('Invalid explicitly allowed preview origin.');
@@ -68,6 +104,10 @@ export function superviseRemotePreview({
   let probeAbort;
   let probeGeneration = 0;
   let probeFailures = 0;
+  let gatewayProbeTimer;
+  let gatewayProbeAbort;
+  let gatewayProbeGeneration = 0;
+  let gatewayProbeFailures = 0;
   const killedChildren = new WeakSet();
   let finish;
   const done = new Promise(resolve => { finish = resolve; });
@@ -95,6 +135,47 @@ export function superviseRemotePreview({
     probeGeneration += 1;
     probeAbort?.abort();
     probeAbort = undefined;
+  };
+  const cancelGatewayProbe = () => {
+    clearTimer(gatewayProbeTimer);
+    gatewayProbeTimer = undefined;
+    gatewayProbeGeneration += 1;
+    gatewayProbeAbort?.abort();
+    gatewayProbeAbort = undefined;
+  };
+  const scheduleGatewayProbe = delay => {
+    if (!probeGateway || stopping) return;
+    clearTimer(gatewayProbeTimer);
+    gatewayProbeTimer = setTimer(() => {
+      gatewayProbeTimer = undefined;
+      void checkGateway().catch(error => journal({ event: 'gateway-probe-error', code: error.code || 'PROBE_ERROR' }));
+    }, delay);
+  };
+  const checkGateway = async () => {
+    const target = gateway;
+    if (stopping || !target || !probeGateway) return;
+    const generation = ++gatewayProbeGeneration;
+    const abort = new AbortController();
+    gatewayProbeAbort = abort;
+    let healthy = false;
+    try {
+      healthy = await probeGateway({ expectedPid: target.pid, signal: abort.signal });
+    } catch {
+      // A timeout or invalid identity counts only against this supervisor's own child.
+    } finally {
+      if (generation === gatewayProbeGeneration) gatewayProbeAbort = undefined;
+    }
+    if (stopping || abort.signal.aborted || generation !== gatewayProbeGeneration || target !== gateway) return;
+    gatewayProbeFailures = healthy ? 0 : gatewayProbeFailures + 1;
+    if (gatewayProbeFailures >= maxGatewayProbeFailures) {
+      gatewayReady = false;
+      cancelProbe();
+      journal({ event: 'gateway-unhealthy', pid: target.pid || null });
+      save();
+      kill(target, 'gateway');
+      return;
+    }
+    scheduleGatewayProbe(gatewayProbeIntervalMs);
   };
   const retireTunnel = reason => {
     if (!tunnel || terminalTunnel === tunnel || stopping) return;
@@ -178,6 +259,7 @@ export function superviseRemotePreview({
     clearTimer(gatewayTimer);
     clearTimer(tunnelTimer);
     cancelProbe();
+    cancelGatewayProbe();
     publicUrl = null;
     candidateUrl = null;
     journal({ event: 'stop', reason });
@@ -233,11 +315,16 @@ export function superviseRemotePreview({
     const child = spawnGateway();
     gateway = child;
     gatewayReady = false;
+    gatewayProbeFailures = 0;
+    scheduleGatewayProbe(gatewayStartupGraceMs);
     journal({ event: 'gateway-spawn', pid: child.pid || null });
     save();
     child.on('message', message => {
       if (child !== gateway || stopping || message?.type !== 'ready') return;
       gatewayReady = true;
+      cancelGatewayProbe();
+      gatewayProbeFailures = 0;
+      scheduleGatewayProbe(gatewayProbeIntervalMs);
       journal({ event: 'gateway-ready', pid: child.pid || null });
       save();
       sendUrl();
@@ -252,6 +339,7 @@ export function superviseRemotePreview({
     child.once('close', (code, signal) => {
       if (child !== gateway) return;
       cancelProbe();
+      cancelGatewayProbe();
       gateway = null;
       gatewayReady = false;
       journal({ event: 'gateway-exit', pid: child.pid || null, code, signal });
@@ -312,7 +400,10 @@ async function run() {
     journal,
     tunnelOutput: text => appendFileSync(path.join(output, 'tunnel.log'), text),
     publicOrigin: namedOrigin,
-    probePublicUrl: config.allowedEmail ? null : (url, options) => verifyPublicPreview(url, { ...options, allowedOrigin: namedOrigin ?? undefined }),
+    probePublicUrl: config.allowedEmail ? null : (url, options) => verifyPublicPreview(url, {
+      ...options, allowedOrigin: namedOrigin ?? undefined, allowBackendUnavailable: true,
+    }),
+    probeGateway: options => verifyGatewayProcess(options),
   });
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void controller.stop(signal); });
   process.on('uncaughtExceptionMonitor', error => {

@@ -68,6 +68,14 @@ test('full artifact snapshot catches modified, added and deleted files outside t
 test('full artifact snapshot rejects symlinked content and empty artifacts', async t => {
   const { workspace, dist } = await fixture(t);
   await assert.rejects(snapshotBrowserArtifact(dist), /must not be empty/);
+  if (process.platform === 'win32') {
+    const outside = path.join(workspace, 'outside');
+    await mkdir(outside);
+    await writeFile(path.join(outside, 'index.html'), 'not part of dist');
+    await symlink(outside, path.join(dist, 'linked'), 'junction');
+    await assert.rejects(snapshotBrowserArtifact(dist), /symlinks are forbidden/);
+    return;
+  }
   const outside = path.join(workspace, 'outside.txt');
   await writeFile(outside, 'not part of dist');
   await symlink(outside, path.join(dist, 'index.html'));

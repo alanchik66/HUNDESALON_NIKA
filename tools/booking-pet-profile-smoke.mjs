@@ -1,15 +1,13 @@
+import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium, devices } from 'playwright';
 
 const baseUrl = process.argv[2] || 'http://127.0.0.1:8788';
+const origin = new URL(baseUrl).origin;
 const outputDir = 'test-results/booking-auto-species';
-const expected = {
-  ru: { species: 'Собака', breed: 'Йоркширский терьер' },
-  uk: { species: 'Собака', breed: 'Йоркширський тер’єр' },
-  en: { species: 'Dog', breed: 'Yorkshire Terrier' },
-  de: { species: 'Hund', breed: 'Yorkshire Terrier' },
-};
-const locales = (process.argv[3] ? process.argv[3].split(',') : Object.keys(expected)).filter(locale => expected[locale]);
+const supportedLocales = ['ru', 'uk', 'en', 'de'];
+const locales = (process.argv[3] ? process.argv[3].split(',') : supportedLocales)
+  .filter(locale => supportedLocales.includes(locale));
 
 const getFutureDate = () => {
   const today = new Date();
@@ -19,15 +17,57 @@ const getFutureDate = () => {
     .find(date => date > todayIso) || '';
 };
 
+const readPetProfile = () => {
+  const form = document.querySelector('#booking-form');
+  const species = form?.querySelector('input[name="pet_species"][data-booking-pet-species]');
+  const breed = form?.querySelector('[name="pet_breed"]');
+  const payload = form ? new FormData(form) : null;
+  const activeStep = document.querySelector('#step-3.active');
+  return {
+    speciesSelectCount: form?.querySelectorAll('select[name="pet_species"]').length || 0,
+    speciesVisibleInputCount: form?.querySelectorAll('input[name="pet_species"]:not([type="hidden"])').length || 0,
+    speciesDisplayCount: form?.querySelectorAll('[data-booking-pet-species-display]').length || 0,
+    speciesType: species?.type || '',
+    speciesKey: species?.value || '',
+    submittedSpecies: payload?.getAll('pet_species') || [],
+    breed: breed?.value || '',
+    breedReadonly: Boolean(breed?.readOnly),
+    submittedBreeds: payload?.getAll('pet_breed') || [],
+    activeStepHeight: activeStep?.clientHeight || 0,
+    activeStepScrollHeight: activeStep?.scrollHeight || 0,
+    pageOverflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+  };
+};
+
+const assertPetProfile = (state, species, breed, label) => {
+  assert.equal(state.speciesSelectCount, 0, `${label}: duplicate species select`);
+  assert.equal(state.speciesVisibleInputCount, 0, `${label}: duplicate visible species input`);
+  assert.equal(state.speciesDisplayCount, 0, `${label}: duplicate readonly species display`);
+  assert.equal(state.speciesType, 'hidden', `${label}: automatic species field must be hidden`);
+  assert.equal(state.speciesKey, species, `${label}: automatic species key`);
+  assert.deepEqual(state.submittedSpecies, [species], `${label}: submitted species`);
+  assert.equal(state.breed, breed, `${label}: selected breed`);
+  assert.equal(state.breedReadonly, true, `${label}: breed must remain readonly`);
+  assert.deepEqual(state.submittedBreeds, [breed], `${label}: submitted breed`);
+};
+
 await mkdir(outputDir, { recursive: true });
 const browser = await chromium.launch({ headless: true });
 const results = [];
+const newBookingContext = async options => {
+  const context = await browser.newContext(options);
+  await context.route(
+    url => url.origin === origin && url.pathname === '/config/booking-status.json',
+    route => route.fulfill({ json: { open: true } })
+  );
+  return context;
+};
 
 try {
   for (const locale of locales) {
     for (const mode of ['desktop', 'mobile']) {
       const mobile = mode === 'mobile';
-      const context = await browser.newContext({
+      const context = await newBookingContext({
         viewport: mobile ? devices['iPhone 13'].viewport : { width: 1440, height: 1000 },
         isMobile: mobile,
         hasTouch: mobile,
@@ -47,6 +87,10 @@ try {
         await page.locator('#open-booking-btn').click();
         await page.waitForSelector('#booking-modal.active', { timeout: 15000 });
         await page.waitForSelector('[data-booking-breed]', { timeout: 15000 });
+        const expectedBreed = await page.locator('[data-booking-breed]').evaluate(
+          select => select.selectedOptions[0]?.textContent.trim() || ''
+        );
+        assert.ok(expectedBreed, `${locale} ${mode}: selected catalog breed is missing`);
         await page.locator('[data-booking-client-type]').selectOption('new');
         await page.locator('[data-booking-coat-condition]').selectOption('good');
         await page.locator('[data-booking-behavior]').selectOption('calm');
@@ -71,32 +115,8 @@ try {
         await page.waitForSelector('#step-3.active', { timeout: 15000 });
         await page.waitForTimeout(1000);
 
-        const state = await page.evaluate(() => {
-          const registration = document.querySelector('[data-booking-pet-registration]');
-          const species = registration?.querySelector('[name="pet_species"]');
-          const speciesDisplay = registration?.querySelector('[data-booking-pet-species-display]');
-          const breed = registration?.querySelector('[name="pet_breed"]');
-          const activeStep = document.querySelector('#step-3.active');
-          return {
-            speciesSelectCount: registration?.querySelectorAll('select[name="pet_species"]').length || 0,
-            speciesKey: species?.value || '',
-            speciesDisplay: speciesDisplay?.value || '',
-            breed: breed?.value || '',
-            breedReadonly: Boolean(breed?.readOnly),
-            activeStepHeight: activeStep?.clientHeight || 0,
-            activeStepScrollHeight: activeStep?.scrollHeight || 0,
-            pageOverflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
-          };
-        });
-        const expectedLocale = expected[locale];
-
-        if (state.speciesSelectCount !== 0) throw new Error(`${locale} ${mode}: duplicate species select remains`);
-        if (state.speciesKey !== 'dog') throw new Error(`${locale} ${mode}: species key is ${state.speciesKey}`);
-        if (state.speciesDisplay !== expectedLocale.species) {
-          throw new Error(`${locale} ${mode}: species label is ${state.speciesDisplay}`);
-        }
-        if (state.breed !== expectedLocale.breed) throw new Error(`${locale} ${mode}: breed is ${state.breed}`);
-        if (!state.breedReadonly) throw new Error(`${locale} ${mode}: breed is not readonly`);
+        const state = await page.evaluate(readPetProfile);
+        assertPetProfile(state, 'dog', expectedBreed, `${locale} ${mode}`);
         if (state.pageOverflowX) throw new Error(`${locale} ${mode}: horizontal overflow`);
         if (pageErrors.length) throw new Error(`${locale} ${mode}: ${pageErrors.join(' | ')}`);
 
@@ -112,11 +132,11 @@ try {
 
   if (locales.includes('ru')) {
     const speciesCases = [
-      { label: 'Кошки', key: 'cat', display: 'Кошка' },
-      { label: 'Морские свинки', key: 'guinea_pig', display: 'Морская свинка' },
-      { label: 'Кролики', key: 'rabbit', display: 'Кролик' },
+      { label: 'Кошки', key: 'cat' },
+      { label: 'Морские свинки', key: 'guinea_pig' },
+      { label: 'Кролики', key: 'rabbit' },
     ];
-    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const context = await newBookingContext({ viewport: { width: 1440, height: 1000 } });
     const page = await context.newPage();
     try {
       await page.goto(`${baseUrl}/ru/onlayn-bronirovanie.html`, { waitUntil: 'domcontentloaded', timeout: 60000 });
@@ -126,19 +146,15 @@ try {
       await page.waitForSelector('[data-booking-breed]', { timeout: 15000 });
 
       for (const speciesCase of speciesCases) {
-        const optionValue = await page.locator('[data-booking-breed] option').evaluateAll((options, label) => {
-          return options.find(option => option.textContent?.includes(label))?.value || '';
+        const option = await page.locator('[data-booking-breed] option').evaluateAll((options, label) => {
+          const match = options.find(item => item.textContent?.includes(label));
+          return match ? { value: match.value, label: match.textContent.trim() } : null;
         }, speciesCase.label);
-        if (!optionValue) throw new Error(`ru species case option missing: ${speciesCase.label}`);
-        await page.locator('[data-booking-breed]').selectOption(optionValue);
-        const detected = await page.evaluate(() => ({
-          key: document.querySelector('[data-booking-pet-species]')?.value || '',
-          display: document.querySelector('[data-booking-pet-species-display]')?.value || '',
-        }));
-        if (detected.key !== speciesCase.key || detected.display !== speciesCase.display) {
-          throw new Error(`ru species case ${speciesCase.label}: ${JSON.stringify(detected)}`);
-        }
-        results.push({ locale: 'ru', mode: `species-${speciesCase.key}`, ...detected });
+        if (!option?.value) throw new Error(`ru species case option missing: ${speciesCase.label}`);
+        await page.locator('[data-booking-breed]').selectOption(option.value);
+        const state = await page.evaluate(readPetProfile);
+        assertPetProfile(state, speciesCase.key, option.label, `ru ${speciesCase.label}`);
+        results.push({ locale: 'ru', mode: `species-${speciesCase.key}`, ...state });
       }
     } finally {
       await context.close();

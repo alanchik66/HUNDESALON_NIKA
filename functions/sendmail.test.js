@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { onRequest } from './sendmail.js';
+import { handleSubmission, onRequest } from './sendmail.js';
+import { bookingIsOpen } from './_lib/booking-status.js';
 import { signOneDriveFileReference } from './_lib/onedrive.js';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
@@ -17,6 +18,7 @@ function futureOpenDate() {
   if (date.getUTCDay() === 0) date.setUTCDate(date.getUTCDate() + 1);
   return date.toISOString().slice(0, 10);
 }
+const submitOpenBooking = context => handleSubmission(context, { bookingOpen: true });
 
 function registrationDatabase(t) {
   const sqlite = new DatabaseSync(':memory:');
@@ -52,7 +54,7 @@ test('durably accepts registration before Google responds and preserves a failed
     await blocked;
     return Response.json({ success: false }, { status: 503 });
   });
-  const response = await onRequest({
+  const response = await submitOpenBooking({
     request: registrationRequest({ privacy: 'yes', agb: 'yes' }),
     env: { CHAT_DB: binding, GOOGLE_APPS_SCRIPT_WEBHOOK_URL: 'https://gateway.example/test' },
     waitUntil(promise) {
@@ -74,7 +76,7 @@ test('durably accepts registration before Google responds and preserves a failed
 test('a saved registration remains successful when both Google and email fail', async t => {
   const { sqlite, binding } = registrationDatabase(t);
   t.mock.method(globalThis, 'fetch', async () => Response.json({ success: false, result: false }, { status: 400 }));
-  const response = await onRequest({
+  const response = await submitOpenBooking({
     request: registrationRequest({ privacy: 'yes', agb: 'yes' }),
     env: {
       CHAT_DB: binding,
@@ -89,7 +91,7 @@ test('a saved registration remains successful when both Google and email fail', 
 
 test('registration fails closed if neither database nor Google can save it', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ success: false }, { status: 503 }));
-  const response = await onRequest({
+  const response = await submitOpenBooking({
     request: registrationRequest({ privacy: 'yes', agb: 'yes' }),
     env: {
       CHAT_DB: {
@@ -107,7 +109,7 @@ test('registration fails closed if neither database nor Google can save it', asy
 test('marks a successfully mirrored registration in the durable store', async t => {
   const { sqlite, binding } = registrationDatabase(t);
   t.mock.method(globalThis, 'fetch', async () => Response.json({ success: true }));
-  const response = await onRequest({
+  const response = await submitOpenBooking({
     request: registrationRequest({ privacy: 'yes', agb: 'yes' }),
     env: { CHAT_DB: binding, GOOGLE_APPS_SCRIPT_WEBHOOK_URL: 'https://gateway.example/test' },
   });
@@ -164,7 +166,7 @@ test('rejects false-like consent values without running integrations', async () 
   };
 
   try {
-    const response = await onRequest({
+    const response = await submitOpenBooking({
       request: registrationRequest({ privacy: 'false', agb: 'no' }),
       env: {},
     });
@@ -173,6 +175,20 @@ test('rejects false-like consent values without running integrations', async () 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('closed bookings reject direct booking and client registration before contacting providers', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected provider request'));
+  const submit = bookingIsOpen ? context => handleSubmission(context, { bookingOpen: false }) : onRequest;
+  for (const formType of ['BOOKING', 'client_registration']) {
+    const response = await submit({
+      request: registrationRequest({}, { form_type: formType, turnstileToken: 'test-response' }),
+      env: { TURNSTILE_SECRET_KEY: 'test-key' },
+    });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).code, 'booking_closed');
+  }
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 test('rejects a forged booking attachment before running integrations', async () => {
@@ -184,7 +200,7 @@ test('rejects a forged booking attachment before running integrations', async ()
   };
 
   try {
-    const response = await onRequest({
+    const response = await submitOpenBooking({
       request: registrationRequest(
         { privacy: 'yes', agb: 'yes' },
         {
@@ -229,7 +245,7 @@ test('accepts an exact signed OneDrive booking attachment reference', async () =
   };
 
   try {
-    const response = await onRequest({
+    const response = await submitOpenBooking({
       request: registrationRequest(
         { privacy: 'yes', agb: 'yes' },
         {
@@ -268,7 +284,7 @@ test('rejects a tampered allowed-domain OneDrive reference with an otherwise val
   };
 
   try {
-    const response = await onRequest({
+    const response = await submitOpenBooking({
       request: registrationRequest(
         { privacy: 'yes', agb: 'yes' },
         {
@@ -334,7 +350,7 @@ for (const encoding of ['urlencoded', 'multipart']) {
     };
 
     try {
-      const response = await onRequest({
+      const response = await submitOpenBooking({
         request: new Request(`${origin}/sendmail`, { method: 'POST', headers: { Origin: origin }, body }),
         env: {
           GOOGLE_APPS_SCRIPT_WEBHOOK_URL: 'https://gateway.example/test',
@@ -398,7 +414,7 @@ for (const scenario of [
     };
 
     try {
-      const response = await onRequest({
+      const response = await submitOpenBooking({
         request: registrationRequest(
           { privacy: 'yes', agb: 'yes' },
           {
@@ -435,7 +451,7 @@ test('accepts explicit consent and persists the registration', async () => {
   };
 
   try {
-    const response = await onRequest({
+    const response = await submitOpenBooking({
       request: registrationRequest({ privacy: 'on', agb: 'yes' }),
       env: {
         GOOGLE_APPS_SCRIPT_WEBHOOK_URL: 'https://script.google.com/macros/s/test/exec',
@@ -479,7 +495,7 @@ test('logs failed admin email delivery without exposing recipient data and recor
   console.info = (...args) => logLines.push(args.join(' '));
 
   try {
-    const response = await onRequest({
+    const response = await submitOpenBooking({
       request: registrationRequest({ privacy: 'yes', agb: 'yes' }),
       env: {
         GOOGLE_APPS_SCRIPT_WEBHOOK_URL: 'https://gateway.example/test',

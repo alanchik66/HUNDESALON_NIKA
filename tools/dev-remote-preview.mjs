@@ -7,13 +7,18 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { isPublicPath, startStaticTestServer } from './lib/static-test-server.mjs';
+import { PREVIEW_BUILD_REFRESH_PATH, PREVIEW_BUILD_REFRESH_SCRIPT, PREVIEW_BUILD_VERSION } from './lib/preview-build-refresh.js';
 import { PREVIEW_VISITOR_ACTIONS_PATH, PREVIEW_VISITOR_ACTIONS_SCRIPT } from './lib/preview-visitor-actions.mjs';
 import { PREVIEW_MOTION_SCRIPT, sanitizeMotionDiagnostic, createMotionDiagnosticRecorder } from './lib/preview-motion-diagnostics.mjs';
 import { validSiteMediaId } from '../functions/_lib/admin-media.js';
 import { validLocale } from '../functions/_lib/page-copy.js';
+import { readTextBody } from '../functions/_lib/http-security.js';
 
 const project = 'HUNDESALON_NIKA';
 const publicSiteOrigin = 'https://hundesalon-nika.com';
+const localPagesOrigin = 'http://127.0.0.1:8796';
+const buildVersionPath = '/config/deploy-asset-version.txt';
+const buildRefreshTag = `<script defer src="${PREVIEW_BUILD_REFRESH_PATH}"></script>`;
 const visitorReadParams = new Map([
   ['/api/maps-config', []], ['/payment', []], ['/booking-availability', ['date']], ['/blog', ['lang', 'slug']],
 ]);
@@ -51,10 +56,12 @@ export async function createRemoteGateway({
   websiteOrigin,
   mediaRoot,
   onMotionDiagnostic,
+  backendProbeTimeoutMs = 2000,
   getState = () => ({}),
   onStop = () => {},
 }) {
   const liveGuest = publicReadOnly && liveVisitorActions;
+  const livePagesBuild = liveGuest && Boolean(websiteOrigin);
   const diagnosticsEnabled = typeof onMotionDiagnostic === 'function';
   const website = websiteOrigin
     ? { baseUrl: resolveWebsiteOrigin(websiteOrigin), close: async () => {} }
@@ -66,6 +73,40 @@ export async function createRemoteGateway({
     await website.close();
     throw error;
   }
+  const probePage = async () => {
+    try {
+      const response = await fetch(`${website.baseUrl}/ru/`, {
+        method: 'HEAD', redirect: 'error', credentials: 'omit', cache: 'no-store',
+        signal: AbortSignal.timeout(backendProbeTimeoutMs),
+      });
+      await response.body?.cancel();
+      return response.ok && /^text\/html(?:;|$)/i.test(response.headers.get('content-type') || '');
+    } catch {
+      return false;
+    }
+  };
+  const probeBuildVersion = async () => {
+    let response;
+    try {
+      response = await fetch(`${website.baseUrl}${buildVersionPath}`, {
+        redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(backendProbeTimeoutMs),
+      });
+      if (!response.ok || !/^text\/plain(?:;|$)/i.test(response.headers.get('content-type') || '')) return undefined;
+      const version = (await readTextBody(response, 128)).trim();
+      return PREVIEW_BUILD_VERSION.test(version) ? version : undefined;
+    } catch {
+      return undefined;
+    } finally {
+      if (!response?.bodyUsed) await response?.body?.cancel().catch(() => {});
+    }
+  };
+  let backendProbe;
+  const probeBackend = () => {
+    // Share concurrent health checks without retaining stale readiness or version.
+    backendProbe ??= Promise.all([probePage(), livePagesBuild ? probeBuildVersion() : undefined])
+      .finally(() => { backendProbe = undefined; });
+    return backendProbe;
+  };
   const handleRequest = async (request, response) => {
     response.setHeader('Content-Type', 'text/plain; charset=utf-8');
     response.setHeader('Cache-Control', 'private, no-store');
@@ -81,10 +122,12 @@ export async function createRemoteGateway({
       response.writeHead(400).end();
       return;
     }
-    if (request.method === 'GET' && url.pathname === '/__preview_health') {
-      const body = JSON.stringify({ project, role: 'remote-preview', pid: process.pid, ...getState() });
-      response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(body);
+    if (url.pathname === '/__preview_health' && (request.method === 'GET' || livePagesBuild && request.method === 'HEAD')) {
+      const [backendReady, version] = await probeBackend();
+      const activeBuild = livePagesBuild ? { publicReadOnly: true, version: backendReady ? version : undefined } : {};
+      const body = JSON.stringify({ project, role: 'remote-preview', pid: process.pid, ...getState(), backendReady, ...activeBuild });
+      response.writeHead(backendReady ? 200 : 503, { 'Content-Type': 'application/json' });
+      response.end(request.method === 'HEAD' ? undefined : body);
       return;
     }
     if (
@@ -145,6 +188,11 @@ export async function createRemoteGateway({
       response.end(request.method === 'HEAD' ? undefined : PREVIEW_VISITOR_ACTIONS_SCRIPT);
       return;
     }
+    if (livePagesBuild && url.pathname === PREVIEW_BUILD_REFRESH_PATH) {
+      response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': Buffer.byteLength(PREVIEW_BUILD_REFRESH_SCRIPT) });
+      response.end(request.method === 'HEAD' ? undefined : PREVIEW_BUILD_REFRESH_SCRIPT);
+      return;
+    }
     if (diagnosticsEnabled && url.pathname === '/__preview_motion') {
       if (request.method !== 'GET') {
         response.writeHead(405, { Allow: 'GET' }).end();
@@ -177,14 +225,20 @@ export async function createRemoteGateway({
       response.writeHead(400).end('Bad request');
       return;
     }
-    const bridgeWeather = weatherBridgePaths.has(url.pathname) && (!websiteOrigin || publicReadOnly);
+    // The local Pages build owns the new forecast contract. Static and legacy
+    // preview reads keep their existing public bridge.
+    const localHourlyForecast = liveGuest && Boolean(websiteOrigin) && url.pathname === '/api/weather' &&
+      url.searchParams.get('forecast_contract') === 'four-day-v3';
+    const bridgeWeather = !localHourlyForecast && weatherBridgePaths.has(url.pathname) && (!websiteOrigin || publicReadOnly);
     const visitorParams = liveGuest && visitorReadParams.get(url.pathname);
     const bridgeVisitorRead = visitorParams && (url.pathname !== '/blog' || !websiteOrigin);
     const isPagesApi = visitorParams || bridgeWeather || (websiteOrigin && (publicReadOnly
       ? weatherBridgePaths.has(url.pathname) || ['/api/maps-config', satelliteCloudsPath, siteMediaPath, siteComparisonsPath].includes(url.pathname)
       : relative.startsWith(`api${path.sep}`) || relative === 'reverse-geocode'));
     const isStandalonePage = websiteOrigin && /^\/(?:reviews|telegram-menu)\/?$/.test(url.pathname);
-    if (relative.startsWith('..') || path.isAbsolute(relative) || (!isPublicPath(relative) && !isPagesApi && !isStandalonePage)) {
+    const isRefreshAssetAlias = relative === PREVIEW_BUILD_REFRESH_PATH.slice(1);
+    if (isRefreshAssetAlias || relative.startsWith('..') || path.isAbsolute(relative) ||
+        (!isPublicPath(relative) && !isPagesApi && !isStandalonePage)) {
       response.writeHead(403).end('Forbidden');
       return;
     }
@@ -272,7 +326,8 @@ export async function createRemoteGateway({
           const cleanup = directHomeAccess ? `<script>try{const u=new URL(location.href);u.searchParams.delete('__preview_key');history.replaceState(history.state,'',u.pathname+u.search+u.hash)}catch{}</script>` : '';
           const diagnostics = diagnosticsEnabled ? `<script>${PREVIEW_MOTION_SCRIPT}</script>` : '';
           const actions = visitorPage ? `<script defer src="${PREVIEW_VISITOR_ACTIONS_PATH}"></script>` : '';
-          const cleaned = html.replace(/<head\b[^>]*>/i, head => `${head}${cleanup}${diagnostics}${actions}`);
+          const refresh = visitorPage && livePagesBuild && !html.includes(buildRefreshTag) ? buildRefreshTag : '';
+          const cleaned = html.replace(/<head\b[^>]*>/i, head => `${head}${cleanup}${diagnostics}${actions}${refresh}`);
           const body = cleaned === html ? original : Buffer.from(cleaned);
           responseHeaders['content-length'] = String(body.length);
           response.writeHead(upstream.status, responseHeaders).end(body);
@@ -325,7 +380,7 @@ async function run() {
   const config = JSON.parse(await readFile(path.join(output, 'remote-config.json'), 'utf8'));
   if (config.namedPublicUrl && !isPreviewPublicUrl(config.namedPublicUrl, config.namedPublicUrl)) throw new Error('Invalid named preview origin.');
   const supervised = process.env.PREVIEW_REMOTE_SUPERVISED === '1';
-  const websiteOrigin = process.env.PREVIEW_SITE_ORIGIN;
+  const websiteOrigin = process.env.PREVIEW_SITE_ORIGIN && resolveWebsiteOrigin(process.env.PREVIEW_SITE_ORIGIN);
   const onMotionDiagnostic = process.env.PREVIEW_MOTION_DIAGNOSTICS === '1'
     ? createMotionDiagnosticRecorder(path.join(output, 'mobile-motion-diagnostics.json')) : undefined;
   const weatherModuleDirectory = path.join(root, 'output', 'weather-local');
@@ -359,7 +414,7 @@ async function run() {
       root,
       weatherModuleDirectory,
       websiteOrigin,
-      mediaRoot: websiteOrigin ? path.join(root, 'dist') : undefined,
+      mediaRoot: websiteOrigin === localPagesOrigin ? path.join(output, 'site') : websiteOrigin ? path.join(root, 'dist') : undefined,
       onMotionDiagnostic,
       key: config.key,
       port: 5514,

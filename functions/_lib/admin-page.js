@@ -15,8 +15,9 @@ export function renderAdminPage() {
   <link rel="stylesheet" href="/assets/css/style.css">
   <link rel="stylesheet" href="/assets/css/service-card-glass.css?v=7">
   <link rel="stylesheet" href="/assets/css/site-admin.css?v=8">
+  <link rel="stylesheet" href="/assets/css/opening-material.css">
   <script defer src="/assets/js/service-card-glass.js?v=6" data-admin-glass="true"></script>
-  <script defer src="/assets/js/site-admin.js?v=10"></script>
+  <script defer src="/assets/js/site-admin.js?v=11"></script>
 </head>
 <body class="admin-page">
   <header class="header mast">
@@ -53,6 +54,14 @@ export function renderAdminPage() {
         <div class="panel-head"><h2 id="settings-title">Разделы и функции</h2><p>Переключатель меняет доступность на сайте сразу для всех языков.</p></div>
         <div id="priority-setting" class="priority-setting" hidden></div>
         <div class="filters"><label>Поиск<input id="search" type="search" placeholder="Название или описание"></label><label>Состояние<select id="filter"><option value="all">Все</option><option value="on">Включены</option><option value="off">Выключены</option></select></label></div>
+        <fieldset><legend>Окно до открытия и плитка ухода за собаками</legend>
+          <label for="material-level">Матовость стекла</label>
+          <input data-mutate type="range" min="0" max="100" id="material-level">
+          <output id="material-value" for="material-level"></output>
+          <div class="material-sample"><div data-opening-material id="material-preview">Предпросмотр материала</div></div>
+          <button data-mutate type="button" id="material-reset">По умолчанию</button>
+          <button data-mutate type="button" id="material-save" data-focus-key="material">Сохранить материал</button>
+        </fieldset>
         <table class="feature-table"><caption class="sr-only">Доступность разделов и функций</caption><thead><tr><th scope="col">Название</th><th scope="col" class="group-col">Группа</th><th scope="col" class="state-col">Доступность</th></tr></thead><tbody id="settings-rows"></tbody></table>
         <p id="empty" class="empty" hidden>По вашему запросу ничего не найдено.</p>
       </section>

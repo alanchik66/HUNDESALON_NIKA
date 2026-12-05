@@ -6,7 +6,15 @@ import { parse } from 'espree';
 import postcss from 'postcss';
 import * as cloudMotion from '../assets/js/weather-cloud-motion.js';
 import { applyHeaderWeatherOrbAtmosphere } from '../assets/js/weather-solar-time.js';
-import { createWeatherController, createForecastTileSceneRef, forecastSlotForPeriod, renderWeatherForecastTile, forecastPeriodLabel, resolveWeatherSearchSelection, createRetryableModuleLoader, createRecoverableScene, WEATHER_REFRESH_INTERVAL_MS, HEADER_WEATHER_RECOVERY_STYLES, resolveWeatherLocationNotice, resolveWeatherSceneFallback, renderWeatherSceneFallback, resolveForecastCloudCover, buildForecastSlots, hasCompleteForecast, resolveForecastNoonMs, resolveForecastSceneMeta, buildForecastSceneContext, weatherCurrentTimestamp, isCurrentWeatherFresh, parseWeatherCurrentTime, formatWeatherObservationTime, weatherSceneSolarReady } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
+import {
+  createWeatherController, createForecastTileSceneRef, forecastSlotForPeriod, renderWeatherForecastTile, forecastPeriodLabel,
+  resolveWeatherSearchSelection, createRetryableModuleLoader, createRecoverableScene, WEATHER_REFRESH_INTERVAL_MS,
+  HEADER_WEATHER_RECOVERY_STYLES, resolveWeatherLocationNotice, resolveWeatherSceneFallback, renderWeatherSceneFallback,
+  resolveForecastCloudCover, buildForecastSlots, hasCompleteForecast, resolveForecastNoonMs, resolveForecastSceneMeta,
+  buildForecastSceneContext, weatherCurrentTimestamp, isCurrentWeatherFresh, parseWeatherCurrentTime, formatWeatherObservationTime,
+  weatherSceneSolarReady, buildForecastHourEntries, forecastSlotForHour, formatWeatherForecastHour, forecastHourAnchor,
+  forecastHourUnavailableLabel,
+} from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
 
 test('the complete authored weather module graph shares the shell cache revision', async () => {
   const shell = await readFile(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
@@ -89,14 +97,17 @@ async function solarAtmosphereHarness() {
   );
 }
 
-test('live cloud cover monotonically attenuates the complete solar light even when the condition label disagrees', async () => {
+test('live cloud cover attenuates solar light in cloudy scenes and explicit clear sky stays unobstructed', async () => {
   const { resolveHeaderWeatherOrbAtmosphere: resolve } = await solarAtmosphereHarness();
   let previous = 1;
   for (let cloudCover = 0; cloudCover <= 100; cloudCover += 1) {
-    const atmosphere = resolve({ __weatherCurrentMeta: { cloudCover, weatherCode: 1000 }, text: 'Sunny' });
+    const atmosphere = resolve({ __weatherCurrentMeta: { cloudCover, weatherCode: 1003 }, text: 'Partly cloudy' });
     assert.ok(atmosphere.sunTransmission >= 0 && atmosphere.sunTransmission <= previous, `cover ${cloudCover}`);
     previous = atmosphere.sunTransmission;
   }
+  assert.deepEqual(resolve({ __weatherCurrentMeta: { cloudCover: 25, weatherCode: 1000 }, text: 'Sunny' }),
+    { clearSky: true, alpha: 0, starCloudCover: 0, sunTransmission: 1 });
+  assert.ok(resolve({ __weatherCurrentMeta: { cloudCover: 25, weatherCode: 1000 }, text: 'Mainly clear' }).sunTransmission < 1);
   for (const [cloudCover, minimum, maximum] of [[0, 0.999, 1], [80, 0.05, 0.1], [90, 0.02, 0.04], [100, 0.01, 0.02]]) {
     const transmission = resolve({ __weatherCurrentMeta: { cloudCover, weatherCode: 3 }, text: 'Overcast' }).sunTransmission;
     assert.ok(transmission >= minimum && transmission <= maximum, `${cloudCover}% cover -> ${transmission}`);
@@ -383,7 +394,7 @@ test('selected forecast solar atmosphere is independent of current cloud cover w
   assert.ok(resolve(current, { avgcloud: 8, condition: { code: 1009, text: 'Overcast' } }).sunTransmission < 0.03,
     'a low daily mean cannot expose a bright solar disc in the selected overcast scene');
   assert.equal(resolve(current, { cloud: 0, condition: { code: 1009 } }).sunTransmission, 1, 'measured forecast zero is retained');
-  assert.equal(resolve(current, { avgcloud: 100, condition: { code: 1000 } }).sunTransmission, 0.015, 'forecast cloud cover wins over its condition label');
+  assert.equal(resolve(current, { avgcloud: 100, condition: { code: 1000 } }).sunTransmission, 1, 'a clear forecast does not inherit cloud dimming from a daily average');
   assert.equal(JSON.stringify(current), before, 'forecast presentation cannot mutate current observations or text');
 });
 
@@ -422,22 +433,43 @@ test('the dropdown selects its forecast atmosphere through the mounted pure help
   const selectAtmosphere = new Function('resolveHeaderWeatherOrbAtmosphere', `${selectedDeclaration[0]}; ${declaration[0]};
     return (host, current) => resolveHeaderWeatherDropdownAtmosphere(host, current, resolveHeaderWeatherSelectedForecast(host));`)(resolve);
   const current = { __weatherCurrentMeta: { cloudCover: 100, weatherCode: 3 }, text: 'Overcast' };
-  const days = [null, { date: '2026-11-04', day: { maxtemp_c: null, mintemp_c: 3, cloud: 100 } }, { date: '2026-11-05', day: { maxtemp_c: 8, mintemp_c: 3, condition: { code: 1009 } } }, { date: '2026-11-06', day: { maxtemp_c: 10, mintemp_c: 4, condition: { code: 1000 } }, hour: [{ cloud: 20 }, { cloud: 80 }] }, { date: '2026-11-04', day: { maxtemp_c: 9, mintemp_c: 3, condition: { code: 1000 } } }];
+  const hourTime = Date.parse('2026-11-05T06:00:00Z');
+  const days = [
+    null,
+    { date: '2026-11-04', day: { maxtemp_c: null, mintemp_c: 3, cloud: 100 } },
+    {
+      date: '2026-11-05',
+      day: { maxtemp_c: 8, mintemp_c: 3, cloud: 100, condition: { code: 1009 } },
+      hour: [{ appearanceTimeMs: hourTime, cloud: 0, temp_c: 6, condition: { code: 1000 } }],
+    },
+    { date: '2026-11-06', day: { maxtemp_c: 10, mintemp_c: 4, condition: { code: 1003 } }, hour: [{ cloud: 20 }, { cloud: 80 }] },
+    { date: '2026-11-04', day: { maxtemp_c: 9, mintemp_c: 3, condition: { code: 1000 } } },
+  ];
   current.__weatherWidgetInstance = {
     getState: () => ({ weather: { current: { temp_c: 7 }, forecast: { forecastday: days } } }),
     getForecastCloudCover: resolveForecastCloudCover,
     getForecastSlots: data => buildForecastSlots(data, Date.parse('2026-11-04T12:00:00Z')),
+    getForecastSlotForHour: (slots, timeMs) => forecastSlotForHour(buildForecastHourEntries(slots), timeMs),
   };
   const pills = [{}, ...['2026-11-04', '2026-11-05', '2026-11-06'].map(forecastDate => ({ dataset: { forecastDate } }))];
   let selected = pills[0];
-  const dropdown = { querySelectorAll: () => pills, querySelector: () => selected };
-  current.shadowRoot = { querySelector: selector => selector === '.weather-header-dropdown__forecast-pill.is-active' ? selected : dropdown };
+  let selectedHour = null;
+  current.shadowRoot = {
+    querySelector(selector) {
+      if (selector === '.weather-header-dropdown__forecast-pill.is-active') return selected;
+      if (selector === '.weather-header-dropdown[data-forecast-hour-time]') return selectedHour;
+      return null;
+    },
+  };
   const observations = resolve(current);
   assert.equal(selectAtmosphere(current, observations), observations, 'Now reuses live observations');
   selected = pills[1];
   assert.equal(selectAtmosphere(current, observations).sunTransmission, 1, 'clear forecast does not inherit current 100% cloud');
   selected = pills[2];
   assert.ok(selectAtmosphere(current, observations).sunTransmission < 0.03);
+  selectedHour = { dataset: { forecastHourTime: String(hourTime) } };
+  assert.equal(selectAtmosphere(current, observations).sunTransmission, 1, 'a clear hour takes precedence over the overcast day');
+  selectedHour = null;
   selected = pills[3];
   assert.equal(selectAtmosphere(current, observations).sunTransmission, 0.26125, 'hourly average drives the same solar model');
   selected = { dataset: { forecastDate: '2026-11-07' }, disabled: true };
@@ -793,7 +825,8 @@ test('the visual recovery model uses condition codes across locales and leaves m
     const model = resolveWeatherSceneFallback(weather(code));
     assert.equal(model.kind, kind);
     assert.equal(model.night, null, 'a local time string alone cannot determine the day or night across Earth');
-    assert.equal(model.clouds, kind !== 'clear');
+    assert.equal(model.overcast, code === 1009);
+    assert.equal(model.clouds, kind !== 'clear' && !model.overcast);
   }
   assert.equal(resolveWeatherSceneFallback(weather(1000, 'Clear', 1)).night, false, 'a valid provider flag remains usable without astronomy');
   assert.equal(resolveWeatherSceneFallback(weather(1000, 'Clear', '0')).night, true);
@@ -865,11 +898,13 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
       const statisticsStart = source.indexOf('  weatherStatistics = ') + '  weatherStatistics = '.length;
       const statisticsEnd = source.indexOf(';\nfunction WeatherApp(', statisticsStart);
       const statistics = new Function(`return (${source.slice(statisticsStart, statisticsEnd)});`)();
-      const App = new Function('React', 'jsxRuntime', 'localeCopy', 'resolveWeatherLocationNotice', 'Scene3D', 'LocationSearch', 'weatherForForecastDay', 'weatherStatistics', 'translateCondition', 'formatRegion', 'formatLocation', 'formatLocalTime', 'formatForecastDate', 'buildForecastSlots', 'formatWeatherObservationTime', 'localeTags', 'createForecastTileSceneRef', 'forecastSlotForPeriod', 'renderWeatherForecastTile', 'forecastPeriodLabel', 'useHeaderWeatherPanelPresence', `return (${source.slice(start, end)});`)(
+      const App = new Function('React', 'jsxRuntime', 'localeCopy', 'resolveWeatherLocationNotice', 'Scene3D', 'LocationSearch', 'weatherForForecastDay', 'weatherStatistics', 'translateCondition', 'formatRegion', 'formatLocation', 'formatLocalTime', 'formatForecastDate', 'buildForecastSlots', 'formatWeatherObservationTime', 'localeTags', 'createForecastTileSceneRef', 'forecastSlotForPeriod', 'renderWeatherForecastTile', 'forecastPeriodLabel', 'useHeaderWeatherPanelPresence',
+        'buildForecastHourEntries', 'forecastSlotForHour', 'formatWeatherForecastHour', 'forecastHourAnchor', 'forecastHourUnavailableLabel', 'HourRuler', `return (${source.slice(start, end)});`)(
         React, { jsx, jsxs: jsx, Fragment: 'Fragment' }, copy, resolveWeatherLocationNotice, 'Scene', 'Search', value => value,
         statistics, () => 'Cloudy', () => '', location => location.name, () => '08:00', value => value, buildForecastSlots, formatWeatherObservationTime, { de: 'de-DE', en: 'en-GB', ru: 'ru-RU', uk: 'uk-UA' },
         createForecastTileSceneRef, forecastSlotForPeriod, renderWeatherForecastTile, forecastPeriodLabel,
-        (_react, expanded) => ({ panelPresent: expanded, panelSceneReady: expanded })
+        (_react, expanded) => ({ panelPresent: expanded, panelSceneReady: expanded }),
+        buildForecastHourEntries, forecastSlotForHour, formatWeatherForecastHour, forecastHourAnchor, forecastHourUnavailableLabel, 'HourRuler'
       );
       const render = () => {
         stateIndex = 0; refIndex = 0;
@@ -993,11 +1028,13 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
     const host = { dataset: {}, shadowRoot: {} };
     const root = { render: tree => { renders += 1; rendered = tree; }, unmount: () => { disposed += 1; } };
     const forecastProjection = (data, day) => ({ data, day });
-    const mount = new Function('createWeatherController', 'weatherService', 'resolveHost', 'prepareShadowRoot', 'mountedWidgets', 'ReactDOM', 'jsxRuntime', 'React', 'WeatherApp', 'resolveForecastCloudCover', 'buildForecastSlots', 'weatherForForecastDay', 'resolveForecastNoonMs', 'buildForecastSceneContext', 'formatWeatherObservationTime', 'forecastSlotForPeriod', `return (${source.slice(start, end)});`)(
+    const mount = new Function('createWeatherController', 'weatherService', 'resolveHost', 'prepareShadowRoot', 'mountedWidgets', 'ReactDOM', 'jsxRuntime', 'React', 'WeatherApp', 'resolveForecastCloudCover', 'buildForecastSlots', 'weatherForForecastDay', 'resolveForecastNoonMs', 'buildForecastSceneContext', 'formatWeatherObservationTime', 'forecastSlotForPeriod',
+      'buildForecastHourEntries', 'forecastSlotForHour', `return (${source.slice(start, end)});`)(
       createWeatherController,
       { getCurrentWeather: async (location, options) => { calls.push({ location, options }); return payload(String(calls.length)); } },
       () => host, () => ({}), new WeakMap(), { createRoot: () => root },
-      { jsx: (type, props) => ({ type, props }) }, { StrictMode: 'StrictMode' }, () => {}, resolveForecastCloudCover, buildForecastSlots, forecastProjection, resolveForecastNoonMs, buildForecastSceneContext, formatWeatherObservationTime, forecastSlotForPeriod
+      { jsx: (type, props) => ({ type, props }) }, { StrictMode: 'StrictMode' }, () => {}, resolveForecastCloudCover, buildForecastSlots, forecastProjection, resolveForecastNoonMs, buildForecastSceneContext, formatWeatherObservationTime, forecastSlotForPeriod,
+      buildForecastHourEntries, forecastSlotForHour
     );
     const initial = { latitude: 48.1, longitude: 11.6 };
     const beforeMidnight = Date.parse('2026-12-01T22:59:50Z');
@@ -1186,7 +1223,7 @@ test('partial forecasts update current weather without poisoning the last comple
   );
   await getWeather('48.1,11.6');
   const [key, completeSnapshot] = [...storage.entries()][0];
-  assert.ok(key.startsWith('hn_weather_resilience_v3:'));
+  assert.ok(key.startsWith('hn_weather_resilience_v4:'));
   const partial = { ...response, current: { ...response.current, temp_c: 11 }, forecast: { forecastday: response.forecast.forecastday.slice(0, 1) }, forecastStatus: 'partial' };
   response = partial;
   const actual = await getWeather('48.1,11.6', { forceRefresh: true });
@@ -1443,24 +1480,37 @@ test('header startup retains one real cloud field and renders only a healthy Can
   h.boundary.componentWillUnmount(); assert.equal(h.timers.size, 0); assert.equal(h.listeners.size, 0);
 });
 
-test('header overcast keeps the same cloud field before and after the first healthy frame', () => {
-  const h = recoveryHarness({ embedded: true, variant: 'header-panel' });
-  h.weather.current.cloud = 100;
-  h.weather.current.condition = { code: 1009, text: 'Overcast' };
-  const initial = recoveryVisuals(h.boundary);
-  assert.equal(initial.tree.props['data-weather-scene-owner'], 'fallback');
-  assert.equal(initial.primary.props.style.opacity, 0);
-  assert.equal(initial.cloudField.props['data-weather-overcast-deck'], '');
-  assert.match(initial.cloudField.props.children[0].props.className, /__clouds--overcast/);
-  assert.deepEqual(initial.fallback.props.children, [], 'no duplicate fallback clouds or embedded celestial bodies');
-  initial.scene.props.onSceneReady(h.weather);
-  const ready = recoveryVisuals(h.boundary);
-  assert.equal(ready.tree.props['data-weather-scene-owner'], 'primary');
-  assert.equal(ready.primary.props.style.opacity, 1);
-  assert.equal(ready.primary.props.style.transition, 'none');
-  assert.equal(ready.cloudField.props.children[0].props.ref, initial.cloudField.props.children[0].props.ref);
-  assert.equal(ready.fallback, undefined);
-  h.boundary.componentWillUnmount();
+test('overcast uses one diffuse surface before and after the first healthy frame', () => {
+  for (const [variant, condition] of [
+    ['header', { code: 3 }],
+    ['header-panel', { code: 1009, text: 'Overcast' }],
+    ['default', { text: 'Пасмурно' }],
+  ]) {
+    const h = recoveryHarness({ embedded: variant !== 'default', variant });
+    h.weather.current.cloud = 100;
+    h.weather.current.condition = condition;
+    const initial = recoveryVisuals(h.boundary);
+    assert.equal(initial.tree.props['data-weather-scene-owner'], 'fallback');
+    assert.equal(initial.primary.props.style.opacity, 0);
+    assert.equal(initial.scene.props.externalClouds, true);
+    assert.equal(initial.cloudField.props['data-weather-overcast-deck'], '');
+    assert.deepEqual(initial.cloudField.props.children.map(child => child.props.className),
+      ['weather-scene-recovery__overcast-surface']);
+    assert.equal(initial.cloudField.props.children[0].props.ref, undefined);
+    assert.deepEqual(initial.fallback.props.children, []);
+    initial.scene.props.onSceneReady(h.weather);
+    const ready = recoveryVisuals(h.boundary);
+    assert.equal(ready.tree.props['data-weather-scene-owner'], 'primary');
+    assert.equal(ready.primary.props.style.opacity, 1);
+    assert.equal(ready.cloudField.props.children[0].props.className, initial.cloudField.props.children[0].props.className);
+    assert.equal(ready.fallback, undefined);
+    h.boundary.lost({ target: {} });
+    const lost = recoveryVisuals(h.boundary);
+    assert.equal(lost.cloudField.props.children[0].props.className, 'weather-scene-recovery__overcast-surface');
+    assert.equal(lost.primary.props.style.opacity, 0);
+    assert.deepEqual(lost.fallback.props.children, []);
+    h.boundary.componentWillUnmount();
+  }
 });
 
 test('context loss and retry retain one visible recovery owner until a new healthy generation is ready', () => {

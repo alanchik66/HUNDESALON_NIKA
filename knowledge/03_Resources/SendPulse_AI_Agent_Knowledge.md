@@ -1,6 +1,6 @@
 # HUNDESALON_NIKA Website Knowledge for the SendPulse AI Agent #
 
-Generated source fingerprint: sha256:e89527d0f5df4ace7ea54014664026ce3d497fadde5e363c326ae649ec553155
+Generated source fingerprint: sha256:b388285de6d383f74a81493c90f2df9da1607346f26f79b7431335b48baabf9f
 
 This document is the factual knowledge base for the customer-facing SendPulse live-chat AI agent. It covers the public HUNDESALON_NIKA website in German, English, Russian, and Ukrainian.
 

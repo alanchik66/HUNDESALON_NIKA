@@ -211,6 +211,8 @@ for (const name of selectedEngines) {
             }
             if (url.pathname === '/booking-availability')
               return route.fulfill({ json: { success: true, configured: true, busyIntervals: [] } });
+            if (url.origin === origin.origin && url.pathname === '/config/booking-status.json')
+              return route.fulfill({ json: { open: true } });
             if (url.pathname === '/assets/js/local-dev-refresh.js') return route.fulfill({ body: '// isolated QA' });
             return url.origin === origin.origin || ['fonts.googleapis.com', 'fonts.gstatic.com'].includes(url.hostname)
               ? route.continue()
@@ -266,11 +268,12 @@ for (const name of selectedEngines) {
               return false;
             }
             return {
-              steps: Array.from(modal.querySelectorAll('.step-indicator .step'), step => {
-                const number = step.querySelector('.booking-step-number');
-                const label = step.querySelector('.booking-step-label');
-                return { top: rect(step).top, numberOnLeft: Boolean(number && label && rect(number).right < rect(label).left) };
-              }),
+              steps: Array.from(modal.querySelectorAll('.step-indicator .step'), step => ({
+                top: rect(step).top, label: step.textContent.trim(),
+              })),
+              windowActions: Array.from(modal.querySelectorAll('.booking-window-actions .booking-window-action'), button => ({
+                bottom: rect(button).bottom, label: button.getAttribute('aria-label'),
+              })),
               cardTracks: Array.from(
                 modal.querySelectorAll('[data-booking-service-buttons], [data-booking-extras]'),
                 list => getComputedStyle(list).gridAutoRows
@@ -279,9 +282,11 @@ for (const name of selectedEngines) {
             };
           }, null, { timeout: 4000, polling: 50 });
           result.mobileLayout = await mobileLayout.jsonValue();
-          const { steps, cardTracks, actions } = result.mobileLayout;
+          const { steps, cardTracks, actions, windowActions } = result.mobileLayout;
           assert.equal(steps.length, 3);
-          assert.ok(steps.every(step => step.numberOnLeft && Math.abs(step.top - steps[0].top) < 2));
+          assert.ok(steps.every(step => step.label && !/^\d+\./.test(step.label) && Math.abs(step.top - steps[0].top) < 2));
+          assert.deepEqual(windowActions.map(button => button.label), ['Свернуть запись', 'Закрыть без сохранения']);
+          assert.ok(windowActions.every(button => button.bottom <= steps[0].top + 1));
           assert.deepEqual(cardTracks, ['auto', 'auto']);
           assert.equal(actions.length, 2);
           assert.ok(actions.every(action => Math.abs(action.leftOffset) < 2 && Math.abs(action.rightOffset) < 2));
@@ -331,6 +336,15 @@ for (const name of selectedEngines) {
           await page.keyboard.insertText('Лаб');
           assert.equal(await breedSearch.inputValue(), 'Лаб', 'typing replaces the displayed selection');
           await labrador.waitFor();
+          // Bounding rectangles include the step and modal entrance transforms.
+          // Measure their final boxes after those finite animations have settled.
+          await breedPicker.evaluate(async picker => {
+            await document.fonts.ready;
+            const surfaces = [picker.closest('.booking-step'), picker.closest('.modal-content')];
+            await Promise.all(surfaces.flatMap(el => el.getAnimations())
+              .filter(animation => Number.isFinite(animation.effect.getComputedTiming().endTime))
+              .map(animation => animation.finished));
+          });
           result.breedSearch = await breedPicker.evaluate(picker => {
             const rect = selector => picker.querySelector(selector).getBoundingClientRect();
             const search = rect('[data-booking-search]');
@@ -339,6 +353,7 @@ for (const name of selectedEngines) {
               inputCount: picker.querySelectorAll('input').length,
               menuOffset: rect('.site-select__menu').top - search.bottom,
               menuBottom: rect('.site-select__menu').bottom,
+              search: search.toJSON(), toggle: toggle.toJSON(),
               inlineToggle: Math.abs(toggle.right - search.right) < 1 &&
                 Math.abs(toggle.top - search.top) < 1 && Math.abs(toggle.bottom - search.bottom) < 1 &&
                 toggle.width >= 43,
@@ -347,7 +362,7 @@ for (const name of selectedEngines) {
           });
           assert.equal(result.breedSearch.inputCount, 1, 'one search field serves the breed picker');
           assert.ok(result.breedSearch.menuOffset >= 0 && result.breedSearch.menuOffset <= 10);
-          assert.ok(result.breedSearch.inlineToggle);
+          assert.ok(result.breedSearch.inlineToggle, JSON.stringify(result.breedSearch));
           assert.ok(result.breedSearch.menuBottom < result.breedSearch.coatTop);
           assert.equal(await breedSelect.inputValue(), initialBreed, 'typing preserves the selected breed');
 
@@ -555,13 +570,18 @@ for (const name of selectedEngines) {
           await nativePointer(modal.locator('#next-step-1'));
           await waitForStep(2);
 
-          const tomorrow = await page.evaluate(() => {
+          const nextWorkingDate = await page.evaluate(() => {
+            const catalog = window.PriceBookingCatalog.build(document.documentElement.lang);
             const date = new Date();
-            date.setDate(date.getDate() + 1);
-            return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-              .map(part => String(part).padStart(2, '0')).join('-');
+            for (let days = 0; days < 7; days += 1) {
+              date.setDate(date.getDate() + 1);
+              const isoDate = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+                .map(part => String(part).padStart(2, '0')).join('-');
+              if (catalog.getBookingWorkingHours(isoDate)) return isoDate;
+            }
+            throw new Error('Booking schedule has no working day in the next week');
           });
-          const dateChoice = modal.locator(`.calendar-day[data-date="${tomorrow}"]`);
+          const dateChoice = modal.locator(`.calendar-day[data-date="${nextWorkingDate}"]`);
           const dateInput = modal.locator('#selected-date');
           const waitForAvailability = () => page.waitForResponse(
             response => new URL(response.url()).pathname === '/booking-availability',
@@ -574,7 +594,7 @@ for (const name of selectedEngines) {
               dateInput.evaluate((input, value) => {
                 input.value = value;
                 input.dispatchEvent(new Event('change', { bubbles: true }));
-              }, tomorrow),
+               }, nextWorkingDate),
             ]);
           }
           await page.waitForFunction(
@@ -639,7 +659,7 @@ for (const name of selectedEngines) {
           for (const [field, value] of Object.entries(contact)) {
             assert.equal(await form.locator(`[name="${field}"]`).inputValue(), value, `restored contact field: ${field}`);
           }
-          assert.equal(await dateInput.inputValue(), tomorrow);
+          assert.equal(await dateInput.inputValue(), nextWorkingDate);
           assert.equal(await timeInput.inputValue(), chosenTime);
           await page.waitForFunction(
             name => document.querySelector('#booking-form [name="pet_photo"]')?.files?.[0]?.name === name,

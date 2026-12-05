@@ -24,7 +24,14 @@ test('numeric cloud coverage controls strength and unknown coverage never become
   assert.equal(cloud.resolveCloudAppearance(cloudy([])).measured, false);
   await new Promise(resolve => setImmediate(resolve)); // The optional enhancement never delays core module exports.
   assert.equal(resolveWeatherSceneFallback(cloudy(0)).clouds, false);
-  assert.equal(resolveWeatherSceneFallback({ current: { cloud: 45, condition: { code: 1000, text: 'Clear sky' } } }).clouds, true);
+  const clearSky = { current: { cloud: 45, condition: { code: 1000, text: 'Clear sky' } },
+    weatherMeta: { weatherCode: 0, cloudLayers: layers(75, 0, 0) } };
+  const clearAppearance = cloud.resolveCloudAppearance(clearSky);
+  assert.equal(clearAppearance.opacity, 0);
+  assert.equal(clearAppearance.bandCoverage, null);
+  assert.equal(cloud.resolveCloudBandAppearance(clearAppearance, 0).opacity, 0);
+  assert.equal(resolveWeatherSceneFallback(clearSky).clouds, false);
+  assert.equal(clearSky.current.cloud, 45, 'presentation preserves the provider reading');
 });
 
 test('a rejected optional cloud asset cannot prevent core weather loading or its static recovery', async () => {
@@ -42,7 +49,11 @@ test('a rejected optional cloud asset cannot prevent core weather loading or its
     assert.equal(await controller.setLocation('public QA city'), payload);
     assert.equal(controller.getState().loading, false);
     assert.equal(controller.getState().error, null);
-    assert.equal(lifecycle.resolveWeatherSceneFallback(payload).clouds, true);
+    const render = (type, props) => ({ type, props });
+    const overcast = lifecycle.renderWeatherSceneFallback(render, { weatherData: payload });
+    assert.equal(overcast.props.children.length, 1);
+    assert.equal(overcast.props.children[0].props.className, 'weather-scene-recovery__overcast-surface');
+    assert.equal(overcast.props.children[0].props.ref, undefined);
     assert.equal(lifecycle.resolveWeatherSceneFallback({ current: { condition: { code: 1000, text: 'Clear sky' } } }).clouds, false);
     controller.dispose();
   } finally {
@@ -51,7 +62,7 @@ test('a rejected optional cloud asset cannot prevent core weather loading or its
   }
 });
 
-test('clear-label positive coverage creates the native container before a late helper and paints it without a weather rerender', async () => {
+test('mainly clear weather can paint measured clouds after a late helper without a weather rerender', async () => {
   const temporaryRoot = resolve(tmpdir());
   const directory = await mkdtemp(join(temporaryRoot, 'weather-cloud-late-'));
   const gateKey = `nika-cloud-helper:${directory}`;
@@ -64,7 +75,9 @@ test('clear-label positive coverage creates the native container before a late h
     await writeFile(helper, `await globalThis[${JSON.stringify(gateKey)}];\nexport * from ${JSON.stringify(new URL('../assets/js/weather-cloud-motion.js', import.meta.url).href)};\n`);
     const lifecycle = await Promise.race([import(`${pathToFileURL(file).href}?v=late-helper`), new Promise((_, reject) => { timer = setTimeout(() => reject(Error('core exports waited for optional cloud asset')), 1500); })]);
     clearTimeout(timer);
-    const weather = cloudy(45, layers(0, 0, 100)); weather.current.condition = { code: 1000, text: 'Sunny' };
+    const weather = cloudy(45, layers(0, 0, 100)); weather.current.condition = { code: 1000, text: 'Mainly clear' };
+    const clearSky = { ...weather, current: { ...weather.current, condition: { code: 1000, text: 'Clear sky' } } };
+    assert.equal(lifecycle.resolveWeatherSceneFallback(clearSky).clouds, false, 'clear sky needs no optional cloud helper to stay clear');
     const tree = lifecycle.renderWeatherSceneFallback((type, props) => ({ type, props }), { weatherData: weather, embedded: true, variant: 'header-panel' }, null);
     cloudNode = tree.props.children.find(node => node.props.className === 'weather-scene-recovery__clouds');
     assert.ok(cloudNode, 'positive measured cover creates a container even before the optional helper is ready');

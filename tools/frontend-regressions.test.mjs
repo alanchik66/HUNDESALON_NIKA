@@ -364,10 +364,23 @@ test('fog keeps its own visibility context instead of cloud coverage or another 
   host.code = 0; host.text = 'Clear'; host.cloud = 0;
   assert.equal(resolve(host).alpha, 0, 'a reported visibility alone cannot turn clear weather into fog');
   for (const code of [0, 1000]) {
-    host.code = code; host.text = 'Fog';
-    assert.equal(resolve(host).alpha, 0, 'the authoritative clear code also wins while the previous fog text is being repainted');
-    assert.notEqual(resolve(host).mode, 'fog');
+    for (const staleLabel of ['Fog', 'Rain']) {
+      host.code = code; host.text = staleLabel;
+      assert.equal(resolve(host).alpha, 0, 'an authoritative clear code wins over a stale weather label');
+      assert.equal(resolve(host).clearSky, true);
+    }
   }
+  host.code = 0; host.text = 'Mainly clear';
+  assert.equal(resolve(host).clearSky, true, 'raw WMO 0 takes precedence over the mainly-clear label');
+
+  host.code = 1; host.text = 'Mainly clear'; host.cloud = 25;
+  const mainlyClear = resolve(host);
+  assert.equal(mainlyClear.mode, 'partly');
+  assert.equal(mainlyClear.starCloudCover, .25, 'WMO 1 retains the measured cloud cover');
+  host.text = 'Fog';
+  assert.deepEqual(resolve(host), mainlyClear, 'raw WMO 1 also discards stale fog');
+  host.code = 1000; host.text = 'Mainly clear';
+  assert.deepEqual(resolve(host), mainlyClear, 'normalized code 1000 retains the mainly-clear label');
 });
 
 test('weather atmosphere reads one live widget snapshot before stale header metadata during refresh', async () => {

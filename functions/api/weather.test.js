@@ -943,7 +943,7 @@ test('cached weather coordinates avoid upstream requests even when the rate limi
     default: {
       match: async request => {
         assert.equal(new URL(request.url).hostname, 'weather-cache.hundesalon-nika.internal');
-         assert.match(new URL(request.url).pathname, /^\/v9\//);
+         assert.match(new URL(request.url).pathname, /^\/v10\//);
         return Response.json(cachedWeatherFixture());
       },
       put: async () => assert.fail('Cache hits must not consume a rate-limit allowance'),
@@ -1047,7 +1047,7 @@ test('weather forecast returns four successive real days and preserves partial p
         default: {
           match: async request => {
             if (new URL(request.url).hostname === 'weather-cache.hundesalon-nika.internal') {
-               assert.match(new URL(request.url).pathname, /^\/v9\//);
+               assert.match(new URL(request.url).pathname, /^\/v10\//);
             }
             return null;
           },
@@ -1105,6 +1105,12 @@ test('MET failure or an empty successful response uses real Bright Sky forecast 
       assert.match(day.condition.icon, /\/day\//);
       assert.match(night.condition.icon, /\/night\//);
       assert.equal(night.totalprecip_mm, undefined);
+      const hours = payload.forecast.forecastday[0].hour;
+      assert.deepEqual(hours.map(hour => hour.time), ['2026-11-03 13:00', '2026-11-03 19:00']);
+      assert.deepEqual(hours.map(hour => [hour.temp_c, hour.wind_kph, hour.precipitationRateMmPerHour]), [
+        [10, 12, 0.4],
+        [14, 18, 0.6],
+      ]);
       const backup = harness.requests.filter(url => url.pathname === '/weather');
       assert.equal(backup.length, 1);
       assert.equal(backup[0].searchParams.get('date'), '2026-11-03');
@@ -1115,6 +1121,71 @@ test('MET failure or an empty successful response uses real Bright Sky forecast 
       assert.equal(harness.requests.filter(url => url.pathname === '/current_weather').length, 1);
     });
   }
+});
+
+test('hourly MET forecast keeps repeated local hours distinct and leaves gaps in the coarse forecast', async t => {
+  const firstTime = '2026-10-25T00:00:00Z';
+  const secondTime = '2026-10-25T01:00:00Z';
+  const coarseTime = '2026-10-25T06:00:00Z';
+  const temperatureOnlyTime = '2026-10-25T12:00:00Z';
+  const met = metFixture([
+    { time: coarseTime, temperature: 7 },
+    { time: secondTime, temperature: 4 },
+    { time: firstTime, temperature: 0 },
+    { time: temperatureOnlyTime, temperature: 6, cloud: null },
+    { time: secondTime, temperature: 3 },
+  ]);
+  const [coarse, second, first, temperatureOnly] = met.properties.timeseries.map(row => row.data);
+  delete coarse.next_1_hours;
+  delete temperatureOnly.next_1_hours;
+  coarse.next_6_hours = {
+    summary: { symbol_code: 'heavyrain' },
+    details: { precipitation_amount: 12 },
+  };
+  second.next_1_hours = { summary: { symbol_code: 'sleet' }, details: { precipitation_amount: 0.5 } };
+  first.next_1_hours.details = { precipitation_amount: 0 };
+  Object.assign(first.instant.details, {
+    relative_humidity: 82,
+    wind_speed: 5,
+    wind_speed_of_gust: 10,
+    wind_from_direction: 120,
+    air_pressure_at_sea_level: 1014,
+    visibility: 7000,
+  });
+  const harness = weatherHarness(t, {
+    bright: brightSkyFixture({ timestamp: firstTime }),
+    now: Date.parse(firstTime) + 10 * 60_000,
+    met,
+  });
+  const response = await harness.request();
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.provider.forecast, 'MET Norway');
+  const { hour, day } = payload.forecast.forecastday[0];
+  assert.deepEqual(hour.map(sample => sample.time), [
+    '2026-10-25 02:00', '2026-10-25 02:00', '2026-10-25 07:00', '2026-10-25 13:00',
+  ]);
+  assert.deepEqual(hour.map(sample => sample.appearanceTimeMs),
+    [firstTime, secondTime, coarseTime, temperatureOnlyTime].map(Date.parse));
+  assert.deepEqual(hour.map(sample => sample.temp_c), [0, 4, 7, 6]);
+  assert.equal(hour[0].time_epoch, Date.parse(firstTime) / 1000);
+  assert.equal(hour[0].is_day, 0);
+  assert.equal(hour[0].precipitationRateMmPerHour, 0);
+  assert.equal(hour[0].humidity, 82);
+  assert.equal(hour[0].wind_kph, 18);
+  assert.equal(hour[0].gust_kph, 36);
+  assert.equal(hour[0].wind_degree, 120);
+  assert.equal(hour[0].pressure_mb, 1014);
+  assert.equal(hour[0].vis_km, 7);
+  assert.match(hour[0].condition.icon, /\/night\//);
+  assert.equal(hour[1].precipitationRateMmPerHour, 0.5);
+  assert.equal(hour[1].precipitationKind, 'mixed');
+  assert.equal(hour[2].weatherCode, 2, 'uses actual instantaneous cloud cover for a coarse sample');
+  assert.equal(hour[2].precip_mm, null);
+  assert.equal(hour[2].precipitationRateMmPerHour, null);
+  assert.equal(hour[3].weatherCode, null, 'a temperature alone cannot establish clear weather');
+  assert.equal(hour[3].condition, null);
+  assert.equal(day.weatherCode, 65, 'the daily summary still uses the six-hour MET symbol');
 });
 
 test('unavailable forecast providers retain real current weather without inventing a daily temperature', async t => {
@@ -1283,7 +1354,7 @@ test('an empty MET 200 stores only cooldown metadata and recovers after its adve
   assert.equal(harness.calls.filter(host => host === 'api.met.no').length, 2);
   const healthyCache = [...records.entries()].find(([key]) => new URL(key).hostname === 'weather-cache.hundesalon-nika.internal');
   assert.ok(healthyCache);
-  assert.match(new URL(healthyCache[0]).pathname, /^\/v9\//);
+  assert.match(new URL(healthyCache[0]).pathname, /^\/v10\//);
   assert.equal(healthyCache[1].headers.get('Cache-Control'), 'max-age=300');
 
   const hit = await harness.request();

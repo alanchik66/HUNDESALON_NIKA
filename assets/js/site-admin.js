@@ -322,8 +322,24 @@
     byId('offers-list').replaceChildren(...items);
   }
 
+  const materialLevel = byId('material-level');
+  function previewMaterial() {
+    const level = Number(materialLevel.value);
+    byId('material-value').value = level + '%';
+    materialLevel.setAttribute('aria-valuetext', level + '%');
+    byId('material-preview').style.setProperty('--opening-matte', level);
+  }
+  materialLevel.addEventListener('input', previewMaterial);
+  byId('material-reset').onclick = () => {
+    materialLevel.value = snapshot.defaultMatte;
+    previewMaterial();
+  };
+  byId('material-save').onclick = () => saveSetting({ matte: Number(materialLevel.value) }, 'Материал', 'material');
+
   function applySnapshot(next) {
     snapshot = next;
+    materialLevel.value = next.matte;
+    previewMaterial();
     renderSettings();
     renderOffers();
   }

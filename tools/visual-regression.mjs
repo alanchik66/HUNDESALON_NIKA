@@ -37,8 +37,9 @@ const assert = (name, condition, detail = '') => {
 const checkMeteorComponent = async (page, scenarioName) => {
   await page.waitForFunction(() => {
     const host = document.querySelector('.header-weather-widget[data-weather-variant="header"]');
-    return host?.shadowRoot && document.querySelector('script[src*="site-shell.js"]');
-  }, {}, { timeout: 15000 });
+    return document.visibilityState === 'visible' && !window.NikaSiteLoader?.active &&
+      host?.shadowRoot && document.querySelector('script[src*="site-shell.js"]');
+  }, {}, { timeout: 20000, polling: 50 });
   const measurement = await page.evaluate(async () => {
     const host = document.querySelector('.header-weather-widget[data-weather-variant="header"]');
     const sourceStyles = [...host.shadowRoot.querySelectorAll('style:not([data-weather-meteor-style])')]
@@ -49,32 +50,30 @@ const checkMeteorComponent = async (page, scenarioName) => {
     const { createMeteorScene } = await import(moduleUrl.href);
     // This isolated component fixture invokes the production renderer. The renderer
     // creates its own meteor nodes, native animations and Shadow DOM stylesheet.
-    const frame = document.createElement('iframe');
-    frame.dataset.visualMeteorFixture = 'true';
-    frame.setAttribute('aria-hidden', 'true');
-    frame.setAttribute('sandbox', 'allow-same-origin');
-    frame.style.cssText = `position:fixed;left:-10000px;top:0;width:${window.innerWidth}px;height:${window.innerHeight}px;visibility:hidden`;
+    const fixture = document.createElement('div');
+    fixture.dataset.visualMeteorFixture = 'true';
+    fixture.setAttribute('aria-hidden', 'true');
+    fixture.style.cssText = `position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;width:${window.innerWidth}px;height:${window.innerHeight}px;visibility:visible`;
     const states = [];
     const moonStates = [];
     const scenes = [];
     let engineStyleCount = 0;
     try {
-      document.body.append(frame);
-      const fixtureDocument = frame.contentDocument;
-      fixtureDocument.documentElement.lang = document.documentElement.lang;
-      const fixtureHost = fixtureDocument.createElement('div');
+      document.body.append(fixture);
+      const isolatedRoot = fixture.attachShadow({ mode: 'open' });
+      const fixtureHost = document.createElement('div');
       for (const attribute of host.attributes) fixtureHost.setAttribute(attribute.name, attribute.value);
-      fixtureDocument.body.append(fixtureHost);
+      isolatedRoot.append(fixtureHost);
       const shadow = fixtureHost.attachShadow({ mode: 'open' });
       // Moon CSS is checked independently using unchanged loaded shell rules.
       // Exclude the meteor stylesheet: the real renderer must install that itself.
       for (const text of sourceStyles) {
-        const style = fixtureDocument.createElement('style');
+        const style = document.createElement('style');
         style.textContent = text;
         shadow.append(style);
       }
       for (const surface of ['preview', 'forecast']) {
-        const stage = fixtureDocument.createElement('div');
+        const stage = document.createElement('div');
         stage.className = surface === 'preview' ? 'weather-header-preview' : 'weather-header-dropdown';
         stage.style.cssText = 'position:relative;width:100%;height:180px';
         shadow.append(stage);
@@ -93,12 +92,13 @@ const checkMeteorComponent = async (page, scenarioName) => {
           .some(keyframe => keyframe.transform?.includes('translate3d(')));
         for (const animation of animations) animation.pause();
         const pseudoStyle = selector => {
-          const style = frame.contentWindow.getComputedStyle(meteor, selector);
+          const style = window.getComputedStyle(meteor, selector);
           return { backgroundImage: style.backgroundImage, content: style.content, width: style.width, height: style.height };
         };
         const immediate = { before: pseudoStyle('::before'), after: pseudoStyle('::after') };
-        // WebKit can expose no pseudo-element until the newly attached iframe's
-        // stylesheet has crossed a render boundary. Keep the immediate evidence.
+        // Read the generated pseudo-elements after two rendered frames in the visible fixture.
+        const startTime = performance.now();
+        const ticks = [];
         const renderTicksCompleted = await new Promise(resolve => {
           let firstFrame;
           let secondFrame;
@@ -106,9 +106,13 @@ const checkMeteorComponent = async (page, scenarioName) => {
             window.cancelAnimationFrame(firstFrame);
             window.cancelAnimationFrame(secondFrame);
             resolve(false);
-          }, 1500);
-          firstFrame = requestAnimationFrame(() => {
-            secondFrame = requestAnimationFrame(() => {
+          // Headless WebKit can schedule visible frames over a second apart.
+          // The deadline only bounds failure; both callbacks must actually run.
+          }, 10000);
+          firstFrame = window.requestAnimationFrame(() => {
+            ticks.push(performance.now() - startTime);
+            secondFrame = window.requestAnimationFrame(() => {
+              ticks.push(performance.now() - startTime);
               clearTimeout(timeout);
               resolve(true);
             });
@@ -116,12 +120,12 @@ const checkMeteorComponent = async (page, scenarioName) => {
         });
         states.push({
           surface, depth: meteor.dataset.weatherMeteorDepth,
-          immediate, renderTicksCompleted,
+          immediate, renderTicksCompleted, frameTimes: ticks, elapsed: performance.now() - startTime,
           lifecycle: {
             documentVisibility: document.visibilityState,
             globalLoaderEnded: !document.documentElement.classList.contains('site-loading'),
-            iframeConnected: frame.isConnected,
-            iframeVisibility: fixtureDocument.visibilityState,
+            connected: fixture.isConnected,
+            fonts: document.fonts.status,
           },
           before: pseudoStyle('::before'), after: pseudoStyle('::after'),
           nativeMotion: Boolean(motion), duration: motion?.effect.getTiming().duration,
@@ -129,15 +133,15 @@ const checkMeteorComponent = async (page, scenarioName) => {
       }
       engineStyleCount = shadow.querySelectorAll('style[data-weather-meteor-style]').length;
       for (const surface of ['preview', 'dropdown']) {
-        const moon = fixtureDocument.createElement('div');
+        const moon = document.createElement('div');
         moon.className = `weather-orb-overlay weather-orb-overlay--${surface} is-moon is-visible`;
         shadow.append(moon);
-        const style = frame.contentWindow.getComputedStyle(moon);
+        const style = window.getComputedStyle(moon);
         moonStates.push({ surface, filter: style.filter, backgroundImage: style.backgroundImage });
       }
     } finally {
       for (const scene of scenes) scene.dispose();
-      frame.remove();
+      fixture.remove();
     }
     return {
       states, moonStates, moduleUrl: moduleUrl.href, engineStyleCount, shellStyleCount: sourceStyles.length,
