@@ -238,6 +238,47 @@ test('managed public routes respect an initial rollout, changed settings, and a 
   assert.equal(sectionForPath('/en/blog/strizhka-koshek.html'), 'blog');
 });
 
+test('closing booking keeps the contact map available in every locale', async t => {
+  const env = fixture();
+  const state = await readSiteSettings(env);
+  const bookingClosed = await saveSettingsChange(env, state, { revision: state.revision, key: 'booking', enabled: false });
+  assert.equal(bookingClosed.status, 200);
+  const removals = new Set();
+  const previous = globalThis.HTMLRewriter;
+  globalThis.HTMLRewriter = class {
+    on(selector, handler) {
+      for (const target of selector.split(',').map(part => part.trim())) {
+        if (['.contacts-map', '[data-visiting-hours]', '#contact-form'].includes(target)) {
+          handler.element({ remove: () => removals.add(target) });
+        }
+      }
+      return this;
+    }
+    transform(response) {
+      return response;
+    }
+  };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.HTMLRewriter;
+    else globalThis.HTMLRewriter = previous;
+  });
+  const view = path => {
+    const request = req(path);
+    const next = () => new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } });
+    return managedSiteResponse({ env, request, next }, new URL(request.url));
+  };
+  for (const locale of ['de', 'en', 'ru', 'uk']) {
+    removals.clear();
+    assert.equal((await view(`/${locale}/kontakty`)).status, 200);
+    assert.deepEqual([...removals], ['[data-visiting-hours]'], locale);
+  }
+  assert.equal(await view('/api/maps-config'), null);
+  const contactsHidden = await saveSettingsChange(env, bookingClosed.state, { revision: bookingClosed.state.revision, key: 'contacts', enabled: false });
+  assert.equal(contactsHidden.status, 200);
+  assert.equal((await view('/ru/kontakty')).status, 404);
+  assert.equal((await view('/api/maps-config')).status, 404);
+});
+
 test('Telegram button visibility follows the managed destinations and keeps external support', async t => {
   const env = fixture();
   const source = readFileSync(new URL('../../telegram-menu.html', import.meta.url), 'utf8');
