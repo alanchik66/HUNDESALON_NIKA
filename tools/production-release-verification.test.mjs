@@ -206,8 +206,8 @@ const PRECURSOR_R = '0123456789abcdef';
 const PRECURSOR_TIME = 1795000000;
 const PRECURSOR_T = Buffer.from(String(PRECURSOR_TIME)).toString('base64');
 const PRECURSOR_TEMPLATE = "<script>window.__CF$cv$params={r:'[CF_R]',t:'[CF_T]',u:'[CF_U]',ut:'[CF_UT]',i:60};(function(){if(!document.body)return;var l=window.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/precursor/main.js?ray=[CF_R]',s=document.createElement('script');s.src=o?new URL(u,o).href:u;document.head.appendChild(s);})();</script>";
-const precursorBootstrap = () => PRECURSOR_TEMPLATE.replaceAll('[CF_R]', PRECURSOR_R)
-  .replace('[CF_T]', PRECURSOR_T).replace('[CF_U]', 'a'.repeat(32)).replace('[CF_UT]', 'A'.repeat(170));
+const precursorBootstrap = (tokenLength = 170) => PRECURSOR_TEMPLATE.replaceAll('[CF_R]', PRECURSOR_R)
+  .replace('[CF_T]', PRECURSOR_T).replace('[CF_U]', 'a'.repeat(32)).replace('[CF_UT]', 'A'.repeat(tokenLength));
 const precursorBody = (bootstrap = precursorBootstrap()) => Buffer.from(MAP_FRAME_HTML.replace('</body>', bootstrap + '</body>'));
 const precursorInput = () => ({
   asset: { path: MAP_FRAME, contentType: 'text/html', sha256: sha256(MAP_FRAME_HTML) },
@@ -235,6 +235,18 @@ test('frame delivery separates exact bytes from one pinned canonical Precursor e
   assert.deepEqual(result.transportBindings, { cfRayMatches: true, httpDateMatches: true, loaderRayMatches: true });
   assert.deepEqual(input.bytes, before);
   for (const opaque of [PRECURSOR_R, PRECURSOR_T, 'a'.repeat(32), 'A'.repeat(170)]) assert.ok(!JSON.stringify(result).includes(opaque));
+
+  const updatedToken = precursorBootstrap(194);
+  const updatedInput = { ...input, bytes: precursorBody(updatedToken) };
+  const updated = verifyMapFrameDelivery(updatedInput);
+  assert.equal(updated.bootstrapBytes, 666);
+  assert.equal(updated.rawServedSha256, sha256(updatedInput.bytes));
+  assert.equal(updated.authoredSha256, input.asset.sha256);
+  assert.equal(updated.bootstrapStaticSha256, PRECURSOR_BOOTSTRAP_STATIC_SHA256);
+  assert.deepEqual(updated.transportBindings, result.transportBindings);
+  assert.ok(!JSON.stringify(updated).includes('A'.repeat(194)));
+  assert.throws(() => verifyMapFrameDelivery({ ...updatedInput, bytes: precursorBody(precursorBootstrap(193)) }), /unknown bootstrap size/u);
+  assert.throws(() => verifyMapFrameDelivery({ ...updatedInput, bytes: precursorBody(updatedToken.replace('head.appendChild', 'body.appendChild')) }), /unknown bootstrap static version/u);
 
   const exact = verifyMapFrameDelivery({ ...input, url: DEPLOYMENT_ORIGIN + MAP_FRAME, bytes: Buffer.from(MAP_FRAME_HTML), headers: { 'content-type': 'text/html' } });
   assert.equal(exact.mode, 'exact-served-bytes');

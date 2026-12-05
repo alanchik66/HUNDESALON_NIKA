@@ -19,9 +19,10 @@ const isMapFrameAsset = asset => new URL(asset, PRODUCTION_ORIGIN).pathname === 
 
 export const PRECURSOR_BOOTSTRAP_STATIC_SHA256 = 'a60d0f1d9b544e175c035ccdf04d1cd71d74e998a60739eb1702890fda6a413b';
 const PRECURSOR_LOADER_PATH = '/cdn-cgi/challenge-platform/scripts/precursor/main.js';
-const PRECURSOR_PARAMS = /^<script>window\.__CF\$cv\$params=\{r:'(?<r>[a-f0-9]{16})',t:'(?<t>[A-Za-z0-9+/]{14}==)',u:'(?<u>[a-f0-9]{32})',ut:'(?<ut>[A-Za-z0-9._-]{170})',i:60\};/u;
+const PRECURSOR_PARAMS = /^<script>window\.__CF\$cv\$params=\{r:'(?<r>[a-f0-9]{16})',t:'(?<t>[A-Za-z0-9+/]{14}==)',u:'(?<u>[a-f0-9]{32})',ut:'(?<ut>(?:[A-Za-z0-9._-]{170}|[A-Za-z0-9._-]{194}))',i:60\};/u;
 
-// Observed 2026-11-18 version only. Never execute scripts or accept unknown edge mutations.
+// Cloudflare served the same pinned code with 170-character and 194-character tokens.
+// Never execute scripts or accept unknown edge mutations.
 export function verifyMapFrameDelivery({ asset, url, status, headers, bytes, redirects = [] }) {
   const fail = message => { throw new Error('Map frame delivery rejected: ' + message); };
   const responseHeaders = new Headers(headers);
@@ -54,7 +55,7 @@ export function verifyMapFrameDelivery({ asset, url, status, headers, bytes, red
   const scriptStart = raw.lastIndexOf(Buffer.from('<script>'), scriptEnd);
   if (scriptStart < 0) fail('one exact bootstrap element required');
   const bootstrapBytes = raw.subarray(scriptStart, bodyEnd);
-  if (bootstrapBytes.length !== 642 || bootstrapBytes.some(byte => byte > 127)) fail('unknown bootstrap size or encoding');
+  if (![642, 666].includes(bootstrapBytes.length) || bootstrapBytes.some(byte => byte > 127)) fail('unknown bootstrap size or encoding');
   const bootstrap = bootstrapBytes.toString('ascii');
   const match = PRECURSOR_PARAMS.exec(bootstrap);
   if (!match) fail('unknown parameter schema');
