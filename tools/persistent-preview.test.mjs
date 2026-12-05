@@ -3,9 +3,51 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import path from 'node:path';
-import { createPreviewMonitor, probePreviewService } from './lib/persistent-preview.mjs';
+import { createPreviewMonitor, probePreviewService, readLocalPreviewVersion, readPreviewSupervisorStatus } from './lib/persistent-preview.mjs';
 import { readPreviewConfig, resolvePreviewSource } from './lib/preview-source.mjs';
+
+const listen = handler => new Promise(resolve => {
+  const server = createServer(handler);
+  server.listen(0, '127.0.0.1', () => resolve(server));
+});
+
+test('Preview control reads use the expected local paths and reject oversized responses', async t => {
+  const requests = [];
+  const status = { project: 'HUNDESALON_NIKA', role: 'persistent-preview' };
+  let version = '20261205-local\n';
+  const server = await listen((request, response) => {
+    requests.push([request.method, request.url, request.headers['cache-control']]);
+    response.end(request.url === '/status' ? JSON.stringify(status) : version);
+  });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const port = server.address().port;
+  assert.deepEqual(await readPreviewSupervisorStatus(port), status);
+  assert.equal(await readLocalPreviewVersion(port), version.trim());
+  assert.deepEqual(requests, [
+    ['GET', '/status', 'no-store'],
+    ['GET', '/config/deploy-asset-version.txt', 'no-store'],
+  ]);
+  version = 'a'.repeat(16_385);
+  await assert.rejects(readLocalPreviewVersion(port), /oversized response/);
+});
+
+test('Local preview control refuses redirects without requesting their destination', async t => {
+  let targetHits = 0;
+  const target = await listen((request, response) => {
+    targetHits++;
+    response.end('{}');
+  });
+  t.after(() => new Promise(resolve => target.close(resolve)));
+  const redirect = await listen((request, response) => {
+    response.writeHead(302, { Location: `http://127.0.0.1:${target.address().port}/outside-control` }).end();
+  });
+  t.after(() => new Promise(resolve => redirect.close(resolve)));
+  await assert.rejects(readPreviewSupervisorStatus(redirect.address().port), /HTTP 302/);
+  await assert.rejects(readLocalPreviewVersion(redirect.address().port), /HTTP 302/);
+  assert.equal(targetHits, 0);
+});
 
 test('Preview source accepts the root and a registered worktree without accepting arbitrary directories', async t => {
   const output = path.resolve(import.meta.dirname, '../output');

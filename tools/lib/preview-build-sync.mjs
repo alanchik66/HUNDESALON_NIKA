@@ -3,21 +3,13 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { readLocalPreviewVersion } from './persistent-preview.mjs';
 import { fingerprintPreviewBuildInputs } from './preview-build-inputs.mjs';
 import { PREVIEW_BUILD_VERSION } from './preview-build-refresh.js';
 
 const exec = promisify(execFile);
 const stamp = 'config/deploy-asset-version.txt';
-const localOrigin = 'http://127.0.0.1:8796';
 const quietPeriod = 12000;
-
-async function localVersion() {
-  const response = await fetch(`${localOrigin}/${stamp}`, {
-    cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(6000),
-  });
-  if (!response.ok) throw new Error(`Local preview returned HTTP ${response.status} for its version.`);
-  return (await response.text()).trim();
-}
 
 async function waitForVersion(probe, expected, attempts) {
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -152,7 +144,7 @@ export async function createPreviewBuildSync({ root, output, journal, localOnly 
       }
       if (stopping || Date.now() < nextVerification) return;
       phase = 'verifying';
-      await waitForVersion(localVersion, builtVersion, 8);
+      await waitForVersion(readLocalPreviewVersion, builtVersion, 8);
       servedVersion = builtVersion;
       phase = 'synced';
       failures = 0;

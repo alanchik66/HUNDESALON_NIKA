@@ -1,4 +1,41 @@
 import { spawn } from 'node:child_process';
+import { get } from 'node:http';
+
+function readPreviewLoopback(port, pathname, timeout) {
+  return new Promise((resolve, reject) => {
+    // This control channel connects directly to IPv4 loopback. Node HTTP does not follow redirects.
+    const request = get({
+      hostname: '127.0.0.1', family: 4, port, path: pathname, agent: false,
+      headers: { 'Cache-Control': 'no-store' }, signal: AbortSignal.timeout(timeout),
+    }, async response => {
+      try {
+        if (response.statusCode !== 200) {
+          throw new Error(`Local preview returned HTTP ${response.statusCode} for ${pathname}.`);
+        }
+        const chunks = [];
+        let bytes = 0;
+        for await (const chunk of response) {
+          bytes += chunk.length;
+          if (bytes > 16_384) throw new Error(`Local preview returned an oversized response for ${pathname}.`);
+          chunks.push(chunk);
+        }
+        resolve(Buffer.concat(chunks).toString('utf8'));
+      } catch (error) {
+        response.destroy();
+        reject(error);
+      }
+    });
+    request.once('error', reject);
+  });
+}
+
+export async function readPreviewSupervisorStatus(port = 5515) {
+  return JSON.parse(await readPreviewLoopback(port, '/status', 2000));
+}
+
+export async function readLocalPreviewVersion(port = 8796) {
+  return (await readPreviewLoopback(port, '/config/deploy-asset-version.txt', 6000)).trim();
+}
 
 // A service discovered on a port is adopted, never killed. Only child handles
 // created by this monitor may be restarted; the Windows job owns their trees.

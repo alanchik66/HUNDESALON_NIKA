@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { appendFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { browserTestWorkspace, resolveBrowserTestSite } from './lib/browser-test-site.mjs';
 import { assertBrowserArtifactUnchanged, browserArtifactCommands, snapshotBrowserArtifact } from './lib/browser-artifact-gate.mjs';
@@ -47,11 +48,20 @@ const save = () => writeFile(path.join(output, 'results.json'), `${JSON.stringif
 await save();
 try {
   for (const command of commands) {
+    const commandEnvironment = { ...environment, ...command.env };
+    const burgerReceipt = command.env?.BURGER_MENU_OUTPUT;
+    if (burgerReceipt && existsSync(path.join(root, burgerReceipt))) {
+      const retryDirectory = await mkdtemp(path.join(output, 'retry-'));
+      commandEnvironment.BURGER_MENU_OUTPUT = path.join(retryDirectory, 'burger-menu');
+    }
     console.log(`Production artifact browser gate: node ${command.args.join(' ')}`);
     const result = spawnSync(process.execPath, command.args, {
-      cwd: root, stdio: 'inherit', shell: false, env: { ...environment, ...command.env },
+      cwd: root, stdio: 'inherit', shell: false, env: commandEnvironment,
     });
-    report.commands.push({ args: command.args, status: result.status, signal: result.signal });
+    report.commands.push({
+      args: command.args, status: result.status, signal: result.signal,
+      ...(burgerReceipt && { output: path.relative(root, path.resolve(root, commandEnvironment.BURGER_MENU_OUTPUT)) }),
+    });
     await save();
     if (result.error || result.status !== 0) throw new Error(`Production browser command failed: ${command.args.join(' ')}`);
   }

@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { readPreviewSupervisorStatus } from './lib/persistent-preview.mjs';
 import { readPreviewConfig, resolvePreviewSource } from './lib/preview-source.mjs';
 
 if (process.platform !== 'win32') throw new Error('This persistent preview installer is for Windows.');
@@ -42,11 +43,8 @@ await rename(pendingConfig, configFile);
 await writeFile(filename, source, 'utf8');
 const probe = async () => {
   try {
-    // Fixed loopback-only health check; this HTTP request never leaves the machine.
-    // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request
-    const response = await fetch('http://127.0.0.1:5515/status', { redirect: 'error', signal: AbortSignal.timeout(2000) });
-    const state = await response.json();
-    return response.ok && state.project === 'HUNDESALON_NIKA' && state.role === 'persistent-preview' && state.root === root ? state : null;
+    const state = await readPreviewSupervisorStatus();
+    return state?.project === 'HUNDESALON_NIKA' && state.role === 'persistent-preview' && state.root === root ? state : null;
   } catch {
     return null;
   }

@@ -2,7 +2,7 @@ import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { createPreviewMonitor, probePreviewService } from './lib/persistent-preview.mjs';
+import { createPreviewMonitor, probePreviewService, readPreviewSupervisorStatus } from './lib/persistent-preview.mjs';
 import { createPreviewBuildSync } from './lib/preview-build-sync.mjs';
 import { readPreviewConfig, resolvePreviewSource } from './lib/preview-source.mjs';
 
@@ -39,8 +39,7 @@ try {
   await new Promise((resolve, reject) => { control.once('error', reject); control.listen(5515, '127.0.0.1', resolve); });
 } catch (error) {
   if (error.code === 'EADDRINUSE') {
-    const response = await fetch('http://127.0.0.1:5515/status', { signal: AbortSignal.timeout(2000) }).catch(() => null);
-    const existing = response?.ok ? await response.json().catch(() => null) : null;
+    const existing = await readPreviewSupervisorStatus().catch(() => null);
     if (existing?.project === 'HUNDESALON_NIKA' && existing.role === 'persistent-preview' && existing.root === root) process.exit(23);
   }
   throw error;
