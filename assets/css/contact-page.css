@@ -4,6 +4,12 @@
   min-width: 0;
 }
 
+.contacts-info > .contacts-opening-note {
+  margin: 0 0 12px;
+  text-align: left;
+  text-align-last: auto;
+}
+
 .contact-item > .contact-icon {
   grid-column: 1;
   grid-row: 1;
@@ -146,6 +152,7 @@
     }
 
     .contacts-info > h1,
+    .contacts-info > .contacts-opening-note,
     .contacts-info > .socials {
       grid-column: 1 / -1;
     }

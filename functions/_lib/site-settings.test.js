@@ -244,9 +244,13 @@ test('closing booking keeps the contact map available in every locale', async t 
   const bookingClosed = await saveSettingsChange(env, state, { revision: state.revision, key: 'booking', enabled: false });
   assert.equal(bookingClosed.status, 200);
   const removals = new Set();
+  let openingNote = '';
   const previous = globalThis.HTMLRewriter;
   globalThis.HTMLRewriter = class {
     on(selector, handler) {
+      if (selector === '.contacts-info h1') {
+        handler.element({ after: content => { openingNote = content; } });
+      }
       for (const target of selector.split(',').map(part => part.trim())) {
         if (['.contacts-map', '[data-visiting-hours]', '#contact-form'].includes(target)) {
           handler.element({ remove: () => removals.add(target) });
@@ -269,8 +273,10 @@ test('closing booking keeps the contact map available in every locale', async t 
   };
   for (const locale of ['de', 'en', 'ru', 'uk']) {
     removals.clear();
+    openingNote = '';
     assert.equal((await view(`/${locale}/kontakty`)).status, 200);
     assert.deepEqual([...removals], ['[data-visiting-hours]'], locale);
+    assert.match(openingNote, /^<p class="contacts-opening-note">[^<]+<\/p>$/u, locale);
   }
   assert.equal(await view('/api/maps-config'), null);
   const contactsHidden = await saveSettingsChange(env, bookingClosed.state, { revision: bookingClosed.state.revision, key: 'contacts', enabled: false });

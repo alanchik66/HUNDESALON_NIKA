@@ -51,6 +51,8 @@ export function applyPreopeningCopy(rewriter, path, isTelegramMenu) {
   } else if (page === 'contact') {
     rewriter.on('[data-visiting-hours]', { element: element => element.remove() });
     // The inserted message comes from the fixed, localised copy above.
-    rewriter.on('.contacts-info h1', { element: element => element.after(`<p>${copy.status} ${copy.contact}</p>`, { html: true }) });
+    rewriter.on('.contacts-info h1', {
+      element: element => element.after(`<p class="contacts-opening-note">${copy.status} ${copy.contact}</p>`, { html: true }),
+    });
   }
 }
