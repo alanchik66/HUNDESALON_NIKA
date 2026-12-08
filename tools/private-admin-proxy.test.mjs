@@ -441,3 +441,17 @@ test('preview preserves the original charset and sends decoded response bytes wi
   assert.equal(received.headers['content-length'], undefined);
   assert.match(received.headers['content-security-policy'], /script-src 'self'/);
 });
+
+test('Google diagnostic permits only an empty owner-origin POST', async t => {
+  const { send, seen, upstream } = await fixture(t, (_req, res) => res.end('ok'));
+  const route = '/api/admin/google-integration-check';
+  const headers = { Origin: origin, Cookie: '__Host-nika-admin=' + token };
+  assert.equal((await send(route)).status, 404);
+  assert.equal((await send(route, { method: 'POST', headers: { ...headers, Origin: 'https://other.example.test' } })).status, 403);
+  assert.equal((await send(route, { method: 'POST', headers, body: 'x' })).status, 413);
+  assert.equal(seen.length, 0);
+  assert.equal((await send(route, { method: 'POST', headers })).status, 200);
+  assert.equal(seen[0].headers.origin, upstream);
+  assert.equal(seen[0].headers.cookie, 'nika-admin-local=' + token);
+  assert.equal(seen[0].body, '');
+});

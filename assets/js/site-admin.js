@@ -193,6 +193,7 @@
     closeOffer();
     setPageDirty(false);
     for (const id of ['settings-rows', 'priority-setting', 'offers-list', 'offer-section', 'page-fields', 'page-select', 'page-list', 'page-preview-fields', 'page-versions', 'media-list', 'media-page', 'comparison-list']) byId(id).replaceChildren();
+    byId('google-check-status')?.replaceChildren();
     byId('page-search').value = '';
     byId('page-field-search').value = '';
     byId('page-links').hidden = true;
@@ -435,6 +436,31 @@
     message('');
     if (view === 'pages' && !pagesLoaded) loadPages();
     if (view === 'media') loadMedia();
+  });
+  byId('google-check')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    if (busy) return;
+    button.disabled = true;
+    message('Проверяем подключение…', false, 'google-check-status');
+    const labels = {
+      ok: 'доступ есть',
+      not_checked: 'не проверено',
+      not_configured: 'не настроено',
+      refresh_failed: 'не удалось обновить авторизацию',
+      access_denied: 'нет доступа',
+      not_found: 'ресурс не найден',
+      unavailable: 'временно недоступно',
+    };
+    try {
+      const { ok, checks } = await request('google-integration-check', 'POST');
+      const report = [['Авторизация Google', 'oauth'], ['Таблица', 'sheets'], ['Календарь', 'calendar']]
+        .map(([label, key]) => label + ': ' + (labels[checks[key]] || 'неизвестно')).join('. ');
+      if (!byId('console').hidden) message(report + '.', !ok, 'google-check-status');
+    } catch (error) {
+      if (!byId('console').hidden) message(problem(error), true, 'google-check-status');
+    } finally {
+      button.disabled = false;
+    }
   });
   byId('retry').addEventListener('click', start);
   byId('search').addEventListener('input', renderSettings);

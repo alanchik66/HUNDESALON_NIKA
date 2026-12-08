@@ -17,7 +17,7 @@ export function renderAdminPage() {
   <link rel="stylesheet" href="/assets/css/site-admin.css?v=8">
   <link rel="stylesheet" href="/assets/css/opening-material.css">
   <script defer src="/assets/js/service-card-glass.js?v=6" data-admin-glass="true"></script>
-  <script defer src="/assets/js/site-admin.js?v=11"></script>
+  <script defer src="/assets/js/site-admin.js?v=12"></script>
 </head>
 <body class="admin-page">
   <header class="header mast">
@@ -64,6 +64,11 @@ export function renderAdminPage() {
         </fieldset>
         <table class="feature-table"><caption class="sr-only">Доступность разделов и функций</caption><thead><tr><th scope="col">Название</th><th scope="col" class="group-col">Группа</th><th scope="col" class="state-col">Доступность</th></tr></thead><tbody id="settings-rows"></tbody></table>
         <p id="empty" class="empty" hidden>По вашему запросу ничего не найдено.</p>
+        <fieldset><legend>Интеграция с Google</legend>
+          <p>Проверяет доступ сайта к таблице и календарю без чтения записей клиентов.</p>
+          <button type="button" id="google-check">Проверить подключение</button>
+          <p id="google-check-status" role="status"></p>
+        </fieldset>
       </section>
       <section class="card workspace" data-panel="pages" aria-labelledby="pages-title" hidden>
         <div class="panel-head"><h2 id="pages-title">Редактор страниц</h2></div>

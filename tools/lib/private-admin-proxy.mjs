@@ -20,6 +20,7 @@ const writes = new Map([
   ['POST ' + session, 4096],
   ['DELETE ' + session, 0],
   ['PATCH ' + api + 'settings', 24576],
+  ['POST ' + api + 'google-integration-check', 0],
   ['PATCH ' + api + 'page', 128000],
   ['POST ' + media, Math.max(...Object.values(SITE_MEDIA_DIRECT_LIMITS))],
   ['PATCH ' + media, 4096],
