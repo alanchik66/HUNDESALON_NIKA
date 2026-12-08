@@ -6,7 +6,7 @@ const DETAILED_SKIES = new Set(['clear', 'partly-cloudy']);
 const CARD = 'button[data-forecast-date][data-forecast-weather]';
 const CANVAS = 'canvas.weather-header-dropdown__forecast-art';
 const INPUT_ATTRIBUTES = [
-  'data-forecast-date', 'data-forecast-weather', 'data-forecast-cloud',
+  'data-forecast-date', 'data-forecast-weather', 'data-forecast-cloud', 'data-forecast-visibility',
   'data-forecast-wind', 'data-forecast-direction', 'data-forecast-precipitation', 'data-forecast-precipitation-form',
   'data-forecast-period', 'data-forecast-lunar-context',
 ];
@@ -216,7 +216,7 @@ export function mountForecastTileScenes(list) {
         resize?.observe(card);
       }
       const {
-        forecastDate, forecastWeather, forecastCloud, forecastWind, forecastDirection,
+        forecastDate, forecastWeather, forecastCloud, forecastVisibility, forecastWind, forecastDirection,
         forecastPrecipitation, forecastPrecipitationForm, forecastPeriod, forecastLunarContext,
       } = card.dataset;
       if (DETAILED_SKIES.has(tile.kind) !== DETAILED_SKIES.has(forecastWeather)) tile.resize = true;
@@ -224,6 +224,7 @@ export function mountForecastTileScenes(list) {
         kind: forecastWeather,
         period: forecastPeriod === 'night' ? 'night' : 'day',
         cover: measuredNumber(forecastCloud),
+        visibilityKm: measuredNumber(forecastVisibility),
         windSpeed: measuredNumber(forecastWind),
         windDirection: measuredNumber(forecastDirection),
         precipitation: measuredNumber(forecastPrecipitation),

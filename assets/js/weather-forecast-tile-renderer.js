@@ -1,11 +1,3 @@
-import {
-  advanceCloudFlow,
-  createCloudFlow,
-  resolveCloudAppearance,
-  sampleCloudLayer,
-  sampleCloudPuff,
-} from './weather-cloud-motion.js';
-
 const ASSET_VERSION = new URL(import.meta.url).search;
 const CLOUD_FALLBACK = '/assets/images/weather/cloud-9225a9f1.png';
 const CLOUD_ASSETS = {
@@ -19,7 +11,7 @@ const SKY_PALETTES = {
   clear:          { code: 1000, cover: 0,   sky: '66, 116, 153', sun: true },
   'partly-cloudy': { code: 1003, cover: 42,  tint: '#afc6ce', shade: .25, sky: '68, 115, 150', sun: true },
   cloudy:         { code: 1006, cover: 73,  tint: '#a2aeb9', shade: .31, sky: '89, 109, 128' },
-  overcast:       { code: 1009, cover: 96,  sky: '151, 162, 169' },
+  overcast:       { code: 1009, cover: 96,  tint: '#718392', shade: .52, sky: '151, 162, 169' },
   rain:           { code: 1183, cover: 87,  tint: '#596d82', shade: .59, sky: '51, 79, 104', particles: 'rain' },
   fog:            { code: 1135, cover: 76,  tint: '#a9bdc1', shade: .48, sky: '112, 137, 143' },
   snow:           { code: 1213, cover: 82,  tint: '#a1b6ca', shade: .35, sky: '92, 123, 153', particles: 'snow' },
@@ -29,7 +21,7 @@ const NIGHT_PALETTES = {
   clear:          { sky: '33, 48, 80' },
   'partly-cloudy': { tint: '#3e536d', shade: .80, sky: '35, 54, 80' },
   cloudy:         { tint: '#405063', shade: .82, sky: '33, 45, 59' },
-  overcast:       { sky: '75, 89, 101' },
+  overcast:       { tint: '#364759', shade: .85, sky: '49, 64, 81' },
   rain:           { tint: '#324b61', shade: .84, sky: '32, 48, 64' },
   fog:            { tint: '#506578', shade: .76, sky: '40, 55, 66' },
   snow:           { tint: '#49637c', shade: .78, sky: '41, 58, 76' },
@@ -47,6 +39,11 @@ const CLOUD_LAYERS = {
     { texture: 'deck', centers: [.56], y: .24, width: 1.55, height: .64, opacity: .59, drift: .20 },
     { texture: 'cumulus', centers: [.25, .92], y: .53, width: .82, height: .60, opacity: .88, drift: .35 },
     { texture: 'deck', centers: [.50], y: .77, width: 1.56, height: .66, opacity: .51, drift: .50 },
+  ],
+  overcast: [
+    { texture: 'deck', centers: [.44], y: .18, width: 1.43, height: .66, opacity: .63, drift: .19 },
+    { texture: 'deck', centers: [.61], y: .48, width: 1.34, height: .68, opacity: .76, drift: .42 },
+    { texture: 'cumulus', centers: [.15, .95], y: .70, width: .68, height: .39, opacity: .49, drift: .67 },
   ],
   rain: [
     { texture: 'deck', centers: [.51], y: .20, width: 1.62, height: .91, opacity: .75, drift: .21 },
@@ -141,20 +138,26 @@ function createSnowSprite(doc) {
   return sprite;
 }
 
-function createScene(tile, style, time) {
+function createScene(tile, style, time, cloud) {
   const random = randomSource(tile.seed);
   const cover = Number.isFinite(tile.cover) ? clamp(tile.cover, 0, 100) : style.cover;
-  const appearance = resolveCloudAppearance({ current: { cloud: cover, condition: { code: style.code } } });
+  const appearance = cloud.resolveCloudAppearance({ current: { cloud: cover, condition: { code: style.code } } });
   const layers = CLOUD_LAYERS[tile.kind] ?? [];
+  // A date seed composes banks, gaps and depth independently; condition and actual
+  // forecast cover still determine how much of the sky the banks occupy.
+  const coverage = appearance.coverage / 100;
+  const exposure = tile.kind === 'rain' || tile.kind === 'storm' ? Math.max(.52, coverage) : coverage;
+  const horizon = (random() - .5) * .16;
+  const portrait = (random() - .5) * .28;
   const puffs = layers.flatMap((layer, band) => layer.centers.map(center => ({
     band, texture: layer.texture, drift: layer.drift,
-    x: center + (random() - .5) * .14,
-    y: layer.y + (random() - .5) * .11,
-    width: layer.width * (.90 + random() * .20),
-    height: layer.height * (.88 + random() * .24),
-    opacity: layer.opacity * (.90 + random() * .10),
-    angle: (random() - .5) * (layer.texture === 'deck' ? .06 : .18),
-    flip: layer.texture === 'deck' && random() > .5,
+    x: center + portrait + (random() - .5) * (layer.texture === 'deck' ? .47 : .40),
+    y: layer.y + horizon + (random() - .5) * .25,
+    width: layer.width * (.72 + random() * .49) * (.79 + exposure * .21),
+    height: layer.height * (.71 + random() * .56) * (.74 + exposure * .26),
+    opacity: layer.opacity * (.72 + random() * .28) * Math.sqrt(exposure),
+    angle: (random() - .5) * (layer.texture === 'deck' ? .12 : .26),
+    flip: random() > .5,
     pose: {},
   })));
 
@@ -177,8 +180,8 @@ function createScene(tile, style, time) {
   return {
     kind: tile.kind, seed: tile.seed, reportedCover: tile.cover, precipitation: tile.precipitation,
     precipitationForm: tile.precipitationForm, rainGlassStrength: liquid ? .32 + .19 * wetness : 0,
-    firstFrame: time, flow: createCloudFlow(), appearance, puffs, particles,
-    stars: style.sun ? createStars(tile.seed, tile.kind === 'clear') : [],
+    firstFrame: time, flow: cloud.createCloudFlow(), appearance, puffs, particles,
+    stars: style.sun || tile.kind === 'cloudy' ? createStars(tile.seed, tile.kind === 'clear') : [],
     layerSeeds: [random() * 4294967296 >>> 0, random() * 4294967296 >>> 0, random() * 4294967296 >>> 0],
     layerPoses: [{}, {}, {}], phase: random() * Math.PI * 2,
   };
@@ -238,13 +241,14 @@ function drawSun(context, frame, sprite, scene) {
   context.restore();
 }
 
-function drawNightSky(context, { width, height, time }, scene, moon) {
+function drawNightSky(context, { width, height, time }, scene, moon, starLight) {
   const clear = scene.kind === 'clear';
-  const x = width * .73, y = height * .44, radius = height * .096;
+  const x = width * .73, y = height * (moon ? .72 - clamp(moon.elevationDeg, 0, 85) / 85 * .54 : .44);
+  const radius = height * .096;
   for (const star of scene.stars) {
     const starX = star.x * width, starY = star.y * height;
     if (moon && Math.hypot(starX - x, starY - y) < radius * 1.05) continue;
-    const opacity = star.opacity * (.90 + .10 * Math.sin(star.phase + time * .82)) * (clear ? 1 : .68);
+    const opacity = star.opacity * (.90 + .10 * Math.sin(star.phase + time * .82)) * starLight;
     context.fillStyle = `rgba(208, 226, 249, ${opacity})`;
     context.beginPath();
     context.arc(starX, starY, star.size * Math.max(.85, height / 84), 0, Math.PI * 2);
@@ -259,9 +263,9 @@ function drawNightSky(context, { width, height, time }, scene, moon) {
   context.restore();
 }
 
-function createForecastMoon(doc, lunar, contextKey) {
+function createForecastMoon(doc, lunar, contextKey, position, nightModel) {
   const [time, latitude, longitude] = contextKey.split(',').map(Number);
-  if (![time, latitude, longitude].every(Number.isFinite)) return null;
+  if (![time, latitude, longitude].every(Number.isFinite) || !nightModel?.isForecastMoonAboveHorizon(position)) return null;
   const lighting = lunar.lunarLighting(time, latitude, longitude);
   if (!lighting.valid) return null;
   const discFraction = .88;
@@ -276,23 +280,25 @@ function createForecastMoon(doc, lunar, contextKey) {
   const pixels = context.createImageData(frame.width, frame.height);
   pixels.data.set(frame.data);
   context.putImageData(pixels, 0, 0);
-  return { image, discFraction };
+  return { image, discFraction, elevationDeg: position.elevationDeg, illuminatedFraction: lighting.illuminatedFraction };
 }
 
-function drawClouds(context, frame, textures, scene) {
+function drawClouds(context, frame, textures, scene, cloud) {
   for (let band = 0; band < scene.layerSeeds.length; band += 1) {
-    sampleCloudLayer(scene.flow, scene.layerSeeds[band], .35, scene.layerPoses[band], band);
+    cloud.sampleCloudLayer(scene.flow, scene.layerSeeds[band], .35, scene.layerPoses[band], band);
   }
-  const density = .67 + scene.appearance.opacity * .33;
+  const density = .84 + scene.appearance.opacity * .16;
   for (const [index, puff] of scene.puffs.entries()) {
     const layer = scene.layerPoses[puff.band];
-    const pose = sampleCloudPuff(scene.flow, scene.layerSeeds[puff.band], index, puff.pose);
-    // Near banks travel farther on screen. Distant forms keep steadier, softer silhouettes.
-    const phase = frame.time * (.13 + puff.drift * .22) + scene.phase + puff.band * 1.6;
-    const x = frame.width * (puff.x + (layer.x * .27 + pose.x * .34 + Math.sin(phase) * .11) * puff.drift);
-    const y = frame.height * (puff.y + (layer.y * .24 + pose.y * .27) * puff.drift);
+    const pose = cloud.sampleCloudPuff(scene.flow, scene.layerSeeds[puff.band], index, puff.pose);
+    // The drift seam is outside both edges; closer formations continue across
+    // the whole window instead of oscillating a few pixels in the same position.
     const width = frame.width * puff.width * layer.scaleX * (1 + (pose.volume - 1) * puff.drift);
     const height = frame.height * puff.height * layer.scaleY;
+    const margin = Math.hypot(width, height) / frame.width * .5 + .13;
+    const center = cloud.sampleCloudAdvection(scene.flow, puff.x, margin, .66 + puff.drift * 2.4);
+    const x = frame.width * (center + (layer.x * .13 + pose.x * .18) * puff.drift);
+    const y = frame.height * (puff.y + (layer.y * .39 + pose.y * .49) * puff.drift);
     context.save();
     context.translate(x, y);
     context.rotate(puff.angle + pose.rotation * puff.drift);
@@ -344,35 +350,6 @@ function drawIceParticles(context, frame, scene, snowSprite, wind) {
   }
 }
 
-function drawLightning(context, frame, scene) {
-  const period = 10 + scene.seed % 6;
-  const stormTime = frame.time + period - 2.7;
-  const age = wrap(stormTime / period) * period;
-  if (age > .33) return;
-  const strike = ease(age / .075) * ease((.33 - age) / .255);
-  const x = frame.width * (.64 + Math.sin(Math.floor(stormTime / period) * 3.4 + scene.phase) * .13);
-  const y = frame.height * .34;
-  const step = frame.height * .058;
-  const glow = context.createRadialGradient(x, y, 0, x, y, frame.height * .60);
-  glow.addColorStop(0, `rgba(183, 197, 230, ${strike * .42})`);
-  glow.addColorStop(1, 'rgba(183, 197, 230, 0)');
-  context.fillStyle = glow;
-  context.fillRect(0, 0, frame.width, frame.height);
-  context.strokeStyle = `rgba(226, 236, 255, ${strike * .69})`;
-  context.lineWidth = Math.max(.65, frame.height * .006);
-  context.lineJoin = 'round';
-  context.beginPath();
-  context.moveTo(x, y);
-  context.lineTo(x - step * .64, y + step * 1.24);
-  context.lineTo(x - step * .40, y + step * 1.83);
-  context.lineTo(x - step * 1.24, y + step * 2.71);
-  context.lineTo(x - step * 1.43, y + step * 4.1);
-  context.moveTo(x - step * .40, y + step * 1.83);
-  context.lineTo(x + step * .57, y + step * 2.3);
-  context.lineTo(x + step * .74, y + step * 3.15);
-  context.stroke();
-}
-
 /** Reuse the live sky texture and motion field across all small perspective views. */
 export async function createForecastTileRenderer(doc, onArtworkReady) {
   let cloudFallback;
@@ -380,12 +357,16 @@ export async function createForecastTileRenderer(doc, onArtworkReady) {
     cloudFallback ??= loadImage(doc, CLOUD_FALLBACK);
     return cloudFallback;
   });
-  const [cumulus, deck, sun, rainGlass] = await Promise.all([
+  const [cumulus, deck, sun, rainGlass, lightning, nightModel, astronomy, cloud] = await Promise.all([
     loadCloud(CLOUD_ASSETS.cumulus),
     loadCloud(CLOUD_ASSETS.deck),
     loadImage(doc, SUN_ASSET).then(image => ({ image, discFraction: 196 / 448 })).catch(() =>
       loadImage(doc, SUN_FALLBACK).then(image => ({ image, discFraction: .34 })).catch(() => null)),
     import(new URL(`./weather-rain-glass.js${ASSET_VERSION}`, import.meta.url).href).catch(() => null),
+    import(new URL(`./weather-forecast-lightning.js${ASSET_VERSION}`, import.meta.url).href).catch(() => null),
+    import(new URL(`./weather-forecast-night.js${ASSET_VERSION}`, import.meta.url).href).catch(() => null),
+    import(new URL(`./weather-solar-time.js${ASSET_VERSION}`, import.meta.url).href).catch(() => null),
+    import(new URL(`./weather-cloud-motion.js${ASSET_VERSION}`, import.meta.url).href),
   ]);
   const cloudSources = { cumulus, deck };
   const snowSprite = createSnowSprite(doc);
@@ -393,8 +374,8 @@ export async function createForecastTileRenderer(doc, onArtworkReady) {
   let disposed = false;
   let lunar, lunarLoad;
 
-  function getMoon(tile, scene) {
-    if (!tile.lunarContext) return null;
+  function getMoon(tile, scene, position) {
+    if (!nightModel?.isForecastMoonAboveHorizon(position)) return null;
     if (!lunarLoad) {
       lunarLoad = Promise.all([
         import(new URL(`./header-weather-moon-scene.js${ASSET_VERSION}`, import.meta.url).href),
@@ -408,7 +389,7 @@ export async function createForecastTileRenderer(doc, onArtworkReady) {
     }
     if (!lunar) return null;
     if (scene.lunarContext !== tile.lunarContext) {
-      scene.moon = createForecastMoon(doc, lunar, tile.lunarContext);
+      scene.moon = createForecastMoon(doc, lunar, tile.lunarContext, position, nightModel);
       scene.lunarContext = tile.lunarContext;
     }
     return scene.moon;
@@ -430,21 +411,35 @@ export async function createForecastTileRenderer(doc, onArtworkReady) {
       let scene = scenes.get(canvas);
       if (!scene || scene.kind !== kind || scene.seed !== tile.seed || scene.reportedCover !== tile.cover ||
         scene.precipitation !== tile.precipitation || scene.precipitationForm !== tile.precipitationForm) {
-        scene = createScene(tile, style, timeSeconds);
+        scene = createScene(tile, style, timeSeconds, cloud);
         scenes.set(canvas, scene);
       }
 
       // The application owns the animation clock and stops it when this tile is hidden.
       // Keep that clock in seconds and let the existing cloud field clamp large resume gaps.
-      if (!gentle) advanceCloudFlow(scene.flow, timeSeconds - scene.firstFrame, windSpeed, windDirection);
+      if (!gentle) cloud.advanceCloudFlow(scene.flow, timeSeconds - scene.firstFrame, windSpeed, windDirection);
       const { width, height } = canvas, time = scene.flow.elapsed;
       const frame = { width, height, time };
       context.clearRect(0, 0, width, height);
       context.imageSmoothingQuality = 'high';
       atmosphere(context, frame, palette, scene);
-      if (night && style.sun) drawNightSky(context, frame, scene, getMoon(tile, scene));
+      if (night && scene.stars.length) {
+        if (scene.astronomyKey !== tile.lunarContext) {
+          scene.astronomyKey = tile.lunarContext;
+          const coordinates = tile.lunarContext?.split(',').map(Number) ?? [];
+          scene.sunPosition = astronomy?.solarPosition(...coordinates);
+          scene.moonPosition = astronomy?.moonPosition(...coordinates);
+        }
+        const moon = getMoon(tile, scene, scene.moonPosition);
+        const starLight = nightModel?.resolveForecastNightStarOpacity({
+          kind, cover: tile.cover, visibilityKm: tile.visibilityKm,
+          sunElevationDeg: scene.sunPosition?.elevationDeg,
+          moonElevationDeg: scene.moonPosition?.elevationDeg,
+          moonIlluminatedFraction: moon?.illuminatedFraction,
+        }) ?? (kind === 'clear' ? .8 : .42);
+        drawNightSky(context, frame, scene, moon, starLight);
+      }
       if (!night && (style.sun || kind === 'cloudy')) drawSun(context, frame, sun, scene);
-      if (kind === 'storm') drawLightning(context, frame, scene);
       if (scene.puffs.length) {
         const key = night ? `night:${kind}` : kind;
         if (!textures.has(key)) {
@@ -454,8 +449,9 @@ export async function createForecastTileRenderer(doc, onArtworkReady) {
           }
           textures.set(key, family);
         }
-        drawClouds(context, frame, textures.get(key), scene);
+        drawClouds(context, frame, textures.get(key), scene, cloud);
       }
+      if (kind === 'storm' && !gentle) lightning?.drawForecastLightning(context, frame, scene.seed);
       if (kind === 'fog') drawFogVeil(context, frame, night);
       if (scene.particles.length && snowSprite) {
         const wind = -Math.sin((windDirection || 0) * Math.PI / 180) * clamp((windSpeed || 0) / 37, 0, .66);

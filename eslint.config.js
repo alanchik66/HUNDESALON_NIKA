@@ -81,7 +81,7 @@ export default [
     },
   },
   {
-    files: ['assets/js/booking-draft-photo.js', 'assets/js/preopening-copy.js', 'assets/js/site-select.js', 'assets/js/weather-forecast-tile-*.js', 'assets/js/weather-rain-glass.js'],
+    files: ['assets/js/booking-draft-photo.js', 'assets/js/preopening-copy.js', 'assets/js/site-select.js', 'assets/js/weather-forecast-*.js', 'assets/js/weather-rain-glass.js'],
     languageOptions: { sourceType: 'module' },
   },
   {

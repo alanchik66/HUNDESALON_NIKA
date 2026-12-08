@@ -39,6 +39,8 @@ const PRODUCTION_MINIFY_ASSETS = [
   'assets/js/weather-loading-scene.js',
   'assets/js/weather-forecast-tile-scenes.js',
   'assets/js/weather-forecast-tile-renderer.js',
+  'assets/js/weather-forecast-lightning.js',
+  'assets/js/weather-forecast-night.js',
   'assets/js/weather-rain-glass.js',
   'assets/js/booking-draft-photo.js',
   'assets/js/site-select.js',

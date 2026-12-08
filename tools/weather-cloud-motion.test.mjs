@@ -51,9 +51,11 @@ test('a rejected optional cloud asset cannot prevent core weather loading or its
     assert.equal(controller.getState().error, null);
     const render = (type, props) => ({ type, props });
     const overcast = lifecycle.renderWeatherSceneFallback(render, { weatherData: payload });
-    assert.equal(overcast.props.children.length, 1);
+    assert.equal(overcast.props.children.length, 2);
     assert.equal(overcast.props.children[0].props.className, 'weather-scene-recovery__overcast-surface');
     assert.equal(overcast.props.children[0].props.ref, undefined);
+    assert.equal(overcast.props.children[1].props.className, 'weather-scene-recovery__clouds');
+    assert.equal(overcast.props.children[1].props.children.length, 3);
     assert.equal(lifecycle.resolveWeatherSceneFallback({ current: { condition: { code: 1000, text: 'Clear sky' } } }).clouds, false);
     controller.dispose();
   } finally {
@@ -455,4 +457,15 @@ test('the actual 3D cloud wrapper retains geometry across ordinary React rerende
   assert.ok(group.scale.y < scaleY && group.scale.y > scaleY - .03, 'profile changes ease the existing group rather than regenerating its puffs');
   for (let index = 0; index < 240; index++) { now += 1 / 30; frame(); }
   assert.ok(group.scale.y < .25 && records[0].opacity < opacity * .25);
+});
+
+test('wide formations advance across the view while wrap occurs beyond the visible edge', () => {
+  const east = run(60, 16, 90, 8), west = run(60, 16, 270, 8);
+  assert.ok(cloud.sampleCloudAdvection(east, .55, .8, 2) < .52);
+  assert.ok(cloud.sampleCloudAdvection(west, .55, .8, 2) > .65);
+  const exit = cloud.sampleCloudAdvection({ elapsed: 0, travel: 0 }, 1.79, .8, 2);
+  const wrapped = cloud.sampleCloudAdvection({ elapsed: 0, travel: .01 }, 1.79, .8, 2);
+  assert.ok(exit > 1.7 && wrapped < -.7, 'wrapping is invisible on both sides');
+  const resumed = cloud.createCloudFlow(1790000000);
+  assert.ok(Math.abs(cloud.sampleCloudAdvection(resumed, .31, .75, 2) - .31) < 1e-8);
 });

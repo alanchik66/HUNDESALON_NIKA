@@ -49,7 +49,7 @@ export function resolveCloudAppearance(weather) {
   const current = weather?.current || {}, meta = weather?.weatherMeta || {};
   const code = Number(String(current.condition?.code ?? '').trim() || NaN);
   const text = String(current.condition?.text || '').trim().toLowerCase();
-  const storm = [1087, 1273, 1276, 1279, 1282].includes(code) || /thunder|storm/.test(text);
+  const storm = [95, 96, 97, 99, 1087, 1273, 1276, 1279, 1282].includes(code) || /thunder|lightning|t-?storm|gewitter|гроз|гріз|блискавк/.test(text);
   const snow = /snow|sleet|blizzard|ice pellet/.test(text) ||
     [1066, 1069, 1114, 1117, 1204, 1207, 1210, 1213, 1216, 1219, 1222, 1225, 1237, 1249, 1252, 1255, 1258, 1261, 1264].includes(code);
   const precipitation = storm || /rain|drizzle|shower|snow|sleet|blizzard|ice pellet/.test(text) ||
@@ -158,7 +158,7 @@ export function smoothCloudAppearance(state, target, now, immediate = false) {
 
 export function createCloudFlow(now = 0) {
   const time = finite(now);
-  return { time, elapsed: time, travel: time * .003, velocity: 0 };
+  return { time, elapsed: time, origin: time, travel: time * .003, velocity: 0 };
 }
 
 export function sharedCloudFlow(scope, now = 0) {
@@ -181,6 +181,16 @@ export function advanceCloudFlow(flow, now, speed = 0, degree = 0) {
   flow.velocity = target + (previous - target) * decay;
   flow.elapsed += dt;
   return flow;
+}
+
+/** Screen-space advection with a seam outside the visible viewport. */
+export function sampleCloudAdvection(flow, center, margin, depth = 1) {
+  const edge = Math.max(.1, margin);
+  const span = 1 + 2 * edge;
+  // Integrated velocity preserves continuity when a new forecast changes the wind.
+  const age = flow.elapsed - (flow.origin ?? 0);
+  const travel = flow.travel - (flow.origin ?? 0) * .003;
+  return wrap((center + edge + (age * .0013 + travel * 3.2) * depth) / span) * span - edge;
 }
 
 export function sampleCloudLayer(flow, seed, _margin = .35, output = {}, band = 0) {
@@ -231,10 +241,11 @@ export function createFallbackCloudMotion(container, weather) {
   const targets = nodes.map((_, index) => resolveCloudBandAppearance(appearance, index));
   const screenClouds = container.parentElement?.hasAttribute('data-weather-cloud-field');
   const broken = appearance.condition === 'broken';
+  const overcast = appearance.condition === 'overcast';
   const offsets = screenClouds
     ? broken ? [[-.12, .13], [.28, -.13], [.68, .10]] : [[-.19, .035], [.22, -.075], [.56, -.03]]
     : [[-.16, 0], [.24, .08], [.62, -.08]];
-  const opacity = screenClouds ? [.72, .80, .66] : [.5, .45, .4];
+  const opacity = overcast ? [.52, .68, .47] : screenClouds ? [.72, .80, .66] : [.5, .45, .4];
   const bandStates = flow.bands ||= [];
   const motion = view.matchMedia?.('(prefers-reduced-motion: reduce)');
   let disposed = false, raf = 0, last = null, width = 0, height = 0, visible = true;
@@ -252,9 +263,11 @@ export function createFallbackCloudMotion(container, weather) {
       node.style.setProperty('top', '0', 'important');
       const [x, y] = offsets[index];
       const lift = y + pose.y - appearance.lift;
-      const flatten = screenClouds ? Math.max(.58, appearance.flattenY * 1.26) : appearance.flattenY;
+      const flatten = overcast ? appearance.flattenY * 1.16
+        : screenClouds ? Math.max(.58, appearance.flattenY * 1.26) : appearance.flattenY;
       const density = screenClouds && broken ? Math.sqrt(appearance.opacity) : appearance.opacity;
-      node.style.setProperty('transform', `translate3d(${((x + pose.x) * width).toFixed(2)}px,${(lift * height).toFixed(2)}px,0) scale(${(pose.scaleX * appearance.spreadX).toFixed(4)},${(pose.scaleY * flatten).toFixed(4)})`, 'important');
+      const drift = sampleCloudAdvection(flow, x, 1.4, 1.2 - index * .24);
+      node.style.setProperty('transform', `translate3d(${((drift + pose.x * .58) * width).toFixed(2)}px,${(lift * height).toFixed(2)}px,0) scale(${(pose.scaleX * appearance.spreadX).toFixed(4)},${(pose.scaleY * flatten).toFixed(4)})`, 'important');
       node.style.setProperty('opacity', (pose.opacity * opacity[index] * density).toFixed(4), 'important');
     });
   }

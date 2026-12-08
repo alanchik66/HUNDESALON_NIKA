@@ -826,7 +826,7 @@ test('the visual recovery model uses condition codes across locales and leaves m
     assert.equal(model.kind, kind);
     assert.equal(model.night, null, 'a local time string alone cannot determine the day or night across Earth');
     assert.equal(model.overcast, code === 1009);
-    assert.equal(model.clouds, kind !== 'clear' && !model.overcast);
+    assert.equal(model.clouds, kind !== 'clear');
   }
   assert.equal(resolveWeatherSceneFallback(weather(1000, 'Clear', 1)).night, false, 'a valid provider flag remains usable without astronomy');
   assert.equal(resolveWeatherSceneFallback(weather(1000, 'Clear', '0')).night, true);
@@ -1480,7 +1480,7 @@ test('header startup retains one real cloud field and renders only a healthy Can
   h.boundary.componentWillUnmount(); assert.equal(h.timers.size, 0); assert.equal(h.listeners.size, 0);
 });
 
-test('overcast uses one diffuse surface before and after the first healthy frame', () => {
+test('overcast retains one moving cloud field over its diffuse surface during WebGL recovery', () => {
   for (const [variant, condition] of [
     ['header', { code: 3 }],
     ['header-panel', { code: 1009, text: 'Overcast' }],
@@ -1495,8 +1495,9 @@ test('overcast uses one diffuse surface before and after the first healthy frame
     assert.equal(initial.scene.props.externalClouds, true);
     assert.equal(initial.cloudField.props['data-weather-overcast-deck'], '');
     assert.deepEqual(initial.cloudField.props.children.map(child => child.props.className),
-      ['weather-scene-recovery__overcast-surface']);
+      ['weather-scene-recovery__overcast-surface', 'weather-scene-recovery__clouds']);
     assert.equal(initial.cloudField.props.children[0].props.ref, undefined);
+    assert.equal(typeof initial.cloudField.props.children[1].props.ref, 'function');
     assert.deepEqual(initial.fallback.props.children, []);
     initial.scene.props.onSceneReady(h.weather);
     const ready = recoveryVisuals(h.boundary);
@@ -1504,6 +1505,7 @@ test('overcast uses one diffuse surface before and after the first healthy frame
     assert.equal(ready.primary.props.style.opacity, 1);
     assert.equal(ready.cloudField.props.children[0].props.className, initial.cloudField.props.children[0].props.className);
     assert.equal(ready.fallback, undefined);
+    assert.equal(ready.cloudField.props.children[1].props.ref, initial.cloudField.props.children[1].props.ref);
     h.boundary.lost({ target: {} });
     const lost = recoveryVisuals(h.boundary);
     assert.equal(lost.cloudField.props.children[0].props.className, 'weather-scene-recovery__overcast-surface');

@@ -174,7 +174,11 @@ test('native forecast text and weather art update on a second city render with i
     const assets = '../assets/';
     for (const [url, path] of [
       ['/weather-forecast-tile-renderer.js?optics', 'js/weather-forecast-tile-renderer.js'],
-      ['/weather-cloud-motion.js', 'js/weather-cloud-motion.js'],
+      ['/weather-cloud-motion.js?optics', 'js/weather-cloud-motion.js'],
+      ['/weather-forecast-night.js?optics', 'js/weather-forecast-night.js'],
+      ['/weather-forecast-lightning.js?optics', 'js/weather-forecast-lightning.js'],
+      ['/assets/images/weather/cloud-cumulus-hd.webp?optics', 'images/weather/cloud-cumulus-hd.webp'],
+      ['/assets/images/weather/cloud-deck-hd.webp?optics', 'images/weather/cloud-deck-hd.webp'],
       ['/actual-rain-glass.js', 'js/weather-rain-glass.js'],
       ['/assets/images/weather/cloud-9225a9f1.png?optics', 'images/weather/cloud-9225a9f1.png'],
       ['/assets/images/weather/forecast-sun.png?optics', 'images/weather/forecast-sun.png'],
@@ -210,7 +214,7 @@ test('native forecast text and weather art update on a second city render with i
       const clearTile = { canvas, cssWidth: 140, cssHeight: 80, kind: 'clear', seed: 8 };
       const pixel = (x, y) => [...canvas.getContext('2d').getImageData(Math.round(x * canvas.width),
         Math.round(y * canvas.height), 1, 1).data];
-      const orbPixels = () => canvas.getContext('2d').getImageData(159, 45, 37, 34).data;
+      const orbPixels = () => canvas.getContext('2d').getImageData(158, 0, 40, 121).data;
       const distinctPixels = (first, second) => first.reduce((total, value, index) =>
         index % 4 === 0 && Math.abs(value - second[index]) > 25 ? total + 1 : total, 0);
       renderer.render(clearTile, 0, true);
@@ -218,14 +222,17 @@ test('native forecast text and weather art update on a second city render with i
       clearTile.period = 'night';
       renderer.render(clearTile, 0, true);
       const emptyNight = orbPixels(), nightFormerSun = pixel(.73, .44);
-      clearTile.lunarContext = [Date.parse('2026-12-01T23:00:00Z'), 51.68, 7.82].join(',');
+      clearTile.lunarContext = [Date.parse('2026-12-20T23:00:00Z'), 51.68, 7.82].join(',');
       renderer.render(clearTile, 0, true);
       await artworkReady;
       renderer.render(clearTile, 0, true);
       const firstMoon = orbPixels();
-      clearTile.lunarContext = [Date.parse('2026-12-04T23:00:00Z'), 51.68, 7.82].join(',');
+      clearTile.lunarContext = [Date.parse('2026-12-25T23:00:00Z'), 51.68, 7.82].join(',');
       renderer.render(clearTile, 0, true);
       const secondMoon = orbPixels();
+      clearTile.lunarContext = [Date.parse('2026-12-04T23:00:00Z'), 51.68, 7.82].join(',');
+      renderer.render(clearTile, 0, true);
+      const moonBelow = orbPixels();
       clearTile.period = 'day';
       renderer.render(clearTile, 0, true);
       const restoredSun = pixel(.73, .44);
@@ -236,9 +243,27 @@ test('native forecast text and weather art update on a second city render with i
       rainTile.period = 'night';
       renderer.render(rainTile, .1, true);
       const rainNight = pixel(.65, .34);
+      const repeated = [8, 9, 10, 11].map(day => {
+        let seed = 2166136261;
+        for (const digit of '2026-12-' + String(day).padStart(2, '0')) seed = Math.imul(seed ^ digit.charCodeAt(0), 16777619);
+        return { canvas: Object.assign(document.createElement('canvas'), { width: 168, height: 110 }),
+          kind: 'rain', cover: 87, windSpeed: 14, windDirection: 245, precipitation: 5, seed: seed >>> 0 };
+      });
+      const cloudPixels = tile => tile.canvas.getContext('2d').getImageData(0, 8, 168, 70).data;
+      repeated.forEach(tile => renderer.render(tile, 0));
+      const firstCloudFrames = repeated.map(cloudPixels);
+      const layouts = new Set(repeated.map(tile => tile.canvas.toDataURL())).size;
+      for (let frame = 1; frame <= 180; frame++) repeated.forEach(tile => renderer.render(tile, frame / 30));
+      const movedClouds = repeated.filter((tile, index) => distinctPixels(firstCloudFrames[index], cloudPixels(tile)) > 20).length;
+      const gentleTile = { ...repeated[0], canvas: Object.assign(document.createElement('canvas'), { width: 168, height: 110 }) };
+      renderer.render(gentleTile, 0, true);
+      const firstGentleFrame = gentleTile.canvas.toDataURL();
+      renderer.render(gentleTile, 5, true);
+      const reducedCloudsStill = gentleTile.canvas.toDataURL() === firstGentleFrame;
       renderer.dispose();
       return { drawn, glass, sun, nightFormerSun, restoredSun, rainDay, rainNight,
         moonPixels: distinctPixels(firstMoon, emptyNight), phaseChange: distinctPixels(firstMoon, secondMoon),
+        belowHorizonPixels: distinctPixels(moonBelow, emptyNight), layouts, movedClouds, reducedCloudsStill,
         rainTimes: globalThis.glassCalls.slice(-2).map(frame => frame.time) };
     });
     assert.ok(optics.drawn.every(Boolean));
@@ -249,6 +274,10 @@ test('native forecast text and weather art update on a second city render with i
     assert.ok(optics.sun[0] > 180 && Math.abs(optics.sun[0] - optics.sun[2]) < 22 && optics.sun[3] > 220,
       'day uses the detailed near-neutral solar frame');
     assert.ok(optics.moonPixels > 60 && optics.phaseChange > 35, 'night uses a textured, date-dependent lunar phase');
+    assert.ok(optics.belowHorizonPixels < 12, 'a date with the moon below the horizon does not draw a disc');
+    assert.equal(optics.layouts, 4, 'four equal rain forecasts use distinct cloud formations');
+    assert.equal(optics.movedClouds, 4, 'all four cloud formations move visibly, independently of rain effects');
+    assert.equal(optics.reducedCloudsStill, true, 'the sky stops in reduced-motion mode');
     assert.ok(optics.nightFormerSun[0] < optics.sun[0] - 50, 'night removes the daytime solar core');
     assert.deepEqual(optics.restoredSun, optics.sun, 'returning to day restores its original palette and sun');
     assert.ok(optics.rainNight[0] < optics.rainDay[0] && optics.rainNight[1] < optics.rainDay[1], 'rain darkens at night');

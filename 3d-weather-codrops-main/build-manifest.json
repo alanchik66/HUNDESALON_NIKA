@@ -206,7 +206,7 @@
       "source": "src/weather-lifecycle.mjs",
       "output": "weather-lifecycle.mjs",
       "baselineSha256": null,
-      "canonicalSha256": "b6410a18ed2bce56588ad295941859e5db93c61839a61adf84768b7d0c705382",
+      "canonicalSha256": "b655e57cadda0d34fd694182025576ec24097854cd88e58b84bae9c26f6140f0",
       "recoveredNames": {},
       "initialEquivalent": false
     }

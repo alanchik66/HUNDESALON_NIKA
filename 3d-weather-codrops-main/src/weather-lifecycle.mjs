@@ -631,7 +631,7 @@ export function formatWeatherForecastHour(hour, locale, timeZone) {
 }
 
 function resolveWeatherHazard(code, text) {
-  if ([1087, 1273, 1276, 1279, 1282].includes(code) || /thunder|storm/.test(text)) return 'stormy';
+  if ([95, 96, 97, 99, 1087, 1273, 1276, 1279, 1282].includes(code) || /thunder|lightning|t-?storm|gewitter|гроз|гріз|блискавк/.test(text)) return 'stormy';
   if ([1066, 1069, 1114, 1117, 1204, 1207, 1210, 1213, 1216, 1219, 1222, 1225, 1237, 1249, 1252, 1255, 1258, 1261, 1264].includes(code) || /snow|sleet|blizzard|ice pellet/.test(text)) return 'snowy';
   if ([1063, 1072, 1150, 1153, 1168, 1171, 1180, 1183, 1186, 1189, 1192, 1195, 1198, 1201, 1240, 1243, 1246].includes(code) || /rain|drizzle|shower/.test(text)) return 'rainy';
   if ([1030, 1135, 1147].includes(code) || /fog|mist/.test(text)) return 'foggy';
@@ -639,7 +639,7 @@ function resolveWeatherHazard(code, text) {
 }
 
 const forecastHazardVisual = { stormy: 'storm', snowy: 'snow', rainy: 'rain', foggy: 'fog' };
-const forecastSkyVisual = { 1000: 'clear', 1003: 'partly-cloudy', 1006: 'cloudy', 1009: 'overcast' };
+const forecastSkyVisual = { 2: 'partly-cloudy', 3: 'overcast', 1000: 'clear', 1003: 'partly-cloudy', 1006: 'cloudy', 1009: 'overcast' };
 const forecastPrecipitationForms = {
   1072: 'drizzle', 1150: 'drizzle', 1153: 'drizzle', 1168: 'drizzle', 1171: 'drizzle',
   1069: 'sleet', 1204: 'sleet', 1207: 'sleet', 1249: 'sleet', 1252: 'sleet',
@@ -649,7 +649,8 @@ const forecastPrecipitationForms = {
 export function resolveForecastTileWeather(slot) {
   if (!slot?.available) return undefined;
   const { condition, weatherCode } = slot.day ?? {};
-  const code = hourlyNumber(condition?.code), text = String(condition?.text || '').trim().toLowerCase();
+  const providerCode = hourlyNumber(weatherCode);
+  const code = hourlyNumber(condition?.code) ?? ([2, 3, 95, 96, 97, 99].includes(providerCode) ? providerCode : null), text = String(condition?.text || '').trim().toLowerCase();
   if (text === 'thunderstorm with hail') return 'storm';
   if (Number(weatherCode) === 1 || code === 1 || /^(mainly clear|mostly clear|fair)$/.test(text)) return 'partly-cloudy';
   const knownVisual = forecastSkyVisual[code] || forecastHazardVisual[resolveWeatherHazard(code, '')];
@@ -991,11 +992,12 @@ export function forecastTileSceneProps(slot) {
   const code = Number(day.condition?.code);
   const text = String(day.condition?.text || '').toLowerCase();
   const precipitationForm = forecastPrecipitationForms[code] ??
-    (weather === 'storm' && /\bhail\b/.test(text) ? 'hail' : undefined);
+    (weather === 'storm' && ([96, 99].includes(Number(day.weatherCode ?? code)) || /\bhail\b|град|hagel/.test(text)) ? 'hail' : undefined);
   const number = value => value == null || value === '' || !Number.isFinite(Number(value)) ? undefined : Number(value);
   return {
     'data-forecast-weather': weather,
     'data-forecast-cloud': resolveForecastCloudCover(slot) ?? undefined,
+    ...(number(day.avgvis_km) === undefined ? {} : { 'data-forecast-visibility': number(day.avgvis_km) }),
     'data-forecast-wind': number(day.avgwind_kph ?? day.maxwind_kph),
     'data-forecast-direction': number(day.wind_degree),
     'data-forecast-precipitation': number(day.totalprecip_mm),
@@ -1249,6 +1251,14 @@ export const HEADER_WEATHER_RECOVERY_STYLES = `
   filter: brightness(.43) sepia(.28) saturate(1.12) hue-rotate(150deg);
 }
 .weather-scene-recovery--unknown .weather-scene-recovery__cloud { filter: brightness(.65) saturate(.4); }
+[data-weather-overcast-deck] .weather-scene-recovery__cloud {
+  width: 86%; height: 110%;
+  background-image: url('/assets/images/weather/cloud-deck-hd.webp');
+  filter: brightness(.91) saturate(.62);
+}
+[data-weather-overcast-deck].weather-scene-recovery--night .weather-scene-recovery__cloud {
+  filter: brightness(.51) saturate(.64) hue-rotate(10deg);
+}
 .weather-scene-recovery--foggy .weather-scene-recovery__clouds { inset: 14% -13% -17%; opacity: .58; filter: blur(3px); }
 .weather-scene-recovery__overcast-surface {
   --overcast-light: 195 204 213;
@@ -1325,7 +1335,15 @@ export const HEADER_WEATHER_RECOVERY_STYLES = `
   .weather-scene-recovery--stormy::after,
   :host([data-weather-variant='header']) .weather-header-preview .weather-scene-recovery--stormy::after { animation: none; }
 }
-.weather-scene-recovery--effects::after { display: none !important; }
+.weather-scene-recovery--effects::after,
+.weather-scene-recovery--stormy:has(> canvas[data-weather-lightning-ready])::after,
+:host([data-weather-variant='header']) .weather-header-preview .weather-scene-recovery--stormy:has(> canvas[data-weather-lightning-ready])::after { display: none !important; }
+.weather-scene-recovery__lightning-art { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.weather-scene-recovery--primary-lightning {
+  z-index: 1;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
 `;
 
 export function resolveWeatherSceneFallback(weather, { getSolarPhase, now = Date.now } = {}) {
@@ -1355,7 +1373,7 @@ export function resolveWeatherSceneFallback(weather, { getSolarPhase, now = Date
   const sky = resolveForecastTileWeather({ available: true, day: { condition: current.condition, weatherCode: weather.weatherMeta?.weatherCode } });
   const kind = resolveWeatherHazard(code, text) || (sky === 'clear' ? 'clear' : 'cloudy');
   const overcast = kind === 'cloudy' && (code === 1009 || code === 3 || /overcast|covered sky|пасмур|похмур|bedeckt/.test(text));
-  const clouds = kind !== 'clear' && !overcast && (!resolveCloudAppearance || resolveCloudAppearance(weather).opacity > 0);
+  const clouds = kind !== 'clear' && (!resolveCloudAppearance || resolveCloudAppearance(weather).opacity > 0);
   return {
     kind, night, overcast, clouds,
     orb: !overcast && (kind === 'clear' || kind === 'cloudy' && sky === 'partly-cloudy'),
@@ -1381,7 +1399,27 @@ function fallbackCloudRef(weather) {
   };
 }
 
-export function renderWeatherSceneFallback(jsx, { weatherData, embedded, variant, getSolarPhase, now, layer = 'all', cloudRef } = {}, loadingFallback) {
+let lightningModule;
+function stormArtworkRef(seed) {
+  let cleanup, revision = 0;
+  return node => {
+    const current = ++revision;
+    cleanup?.(); cleanup = null;
+    if (!node) return;
+    if (!lightningModule) {
+      const url = new URL('../../assets/js/weather-forecast-lightning.js', import.meta.url);
+      url.search = new URL(import.meta.url).search;
+      lightningModule = import(url.href).catch(error => { lightningModule = null; throw error; });
+    }
+    lightningModule.then(module => {
+      if (revision !== current || !node.isConnected) return;
+      cleanup = module.mountWeatherLightning(node, seed);
+      node.setAttribute('data-weather-lightning-ready', '');
+    }).catch(() => {});
+  };
+}
+
+export function renderWeatherSceneFallback(jsx, { weatherData, embedded, variant, getSolarPhase, now, layer = 'all', cloudRef, lightningRef } = {}, loadingFallback) {
   const model = resolveWeatherSceneFallback(weatherData, { getSolarPhase, now });
   if (!model) return loadingFallback;
   const children = [];
@@ -1399,6 +1437,9 @@ export function renderWeatherSceneFallback(jsx, { weatherData, embedded, variant
     children: [0, 1, 2].map(key => jsx('span', { className: 'weather-scene-recovery__cloud' }, key)),
   }, 'clouds'));
   if (layer !== 'clouds' && model.precipitation) children.push(jsx('div', { className: 'weather-scene-recovery__precipitation' }, 'precipitation'));
+  if (model.kind === 'stormy' && layer !== 'effects' && lightningRef) children.push(jsx('canvas', {
+    className: 'weather-scene-recovery__lightning-art', 'aria-hidden': true, ref: lightningRef,
+  }, 'lightning'));
   return jsx('div', {
     className: `weather-scene-recovery weather-scene-recovery--${model.kind}${model.night === true ? ' weather-scene-recovery--night' : model.night === null ? ' weather-scene-recovery--unknown' : ''}${layer === 'effects' ? ' weather-scene-recovery--effects' : ''}`,
     'data-weather-fallback-kind': model.kind,
@@ -1668,9 +1709,22 @@ export function createRecoverableScene(React, jsx, load, environment = globalThi
       }
       return this.cloudRef;
     }
+    stormRef(weather) {
+      const key = [weather?.location?.name, weather?.location?.lat, weather?.location?.lon,
+        weather?.weatherMeta?.appearanceTimeMs ?? 'current'].join(':');
+      if (this.stormKey !== key) {
+        this.stormKey = key;
+        let seed = 2166136261;
+        for (const value of key) seed = Math.imul(seed ^ value.charCodeAt(0), 16777619);
+        this.stormCanvas = stormArtworkRef(seed >>> 0);
+      }
+      return this.stormCanvas;
+    }
     render() {
       const { fallback, ...props } = this.props;
-      const visualFallback = renderWeatherSceneFallback(jsx, props, fallback);
+      const storm = resolveWeatherSceneFallback(props.weatherData, props)?.kind === 'stormy';
+      const lightningRef = storm ? this.stormRef(props.weatherData) : undefined;
+      const visualFallback = renderWeatherSceneFallback(jsx, { ...props, lightningRef }, fallback);
       const readiness = this.state.readiness;
       const recovering = Boolean(this.state.error || this.state.contextLost || this.state.recovering);
       const primaryVisible = this.state.generationReady && !recovering;
@@ -1681,7 +1735,7 @@ export function createRecoverableScene(React, jsx, load, environment = globalThi
       // The field stays on screen across WebGL startup and recovery.
       // The primary renderer still paints precipitation and light.
       const cloudField = screenClouds
-        ? renderWeatherSceneFallback(jsx, { ...props, layer: 'clouds', cloudRef: overcastDeck ? undefined : this.screenCloudRef(props.weatherData) }) : null;
+        ? renderWeatherSceneFallback(jsx, { ...props, layer: 'clouds', cloudRef: this.screenCloudRef(props.weatherData), lightningRef }) : null;
       const showFallback = Boolean(visualFallback && (recovering || !primaryVisible && (!header || overcastDeck)));
       const recovery = showFallback || this.state.error
         ? screenClouds ? renderWeatherSceneFallback(jsx, { ...props, layer: 'effects' }, fallback) : visualFallback
@@ -1702,7 +1756,12 @@ export function createRecoverableScene(React, jsx, load, environment = globalThi
         ref: node => { this.node = node; },
         'data-weather-scene-owner': primaryVisible ? 'primary' : showFallback ? 'fallback' : 'loading',
         style: { position: 'relative', width: '100%', height: '100%' },
-        children: [cloudField, this.state.error ? null : primary, recovery],
+        children: [cloudField, this.state.error ? null : primary, recovery,
+          primaryVisible && storm && !screenClouds ? jsx('div', {
+            className: 'weather-scene-recovery weather-scene-recovery--primary-lightning weather-scene-recovery--stormy',
+            'aria-hidden': true,
+            children: jsx('canvas', { className: 'weather-scene-recovery__lightning-art', ref: lightningRef }),
+          }, 'lightning') : null],
       });
     }
   };
