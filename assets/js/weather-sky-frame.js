@@ -24,8 +24,8 @@ export function measureSkyLane(region, radius, scale = 1) {
   const bounds = { ...box, left: box.left, top: box.top,
     right: box.right ?? box.left + box.width, bottom: box.bottom ?? box.top + box.height };
   const preview = region.classList.contains('weather-header-preview');
-  const rect = selector => {
-    const node = region.querySelector(selector), value = node?.getBoundingClientRect();
+  const rect = (selector, root = region) => {
+    const node = root.querySelector(selector), value = node?.getBoundingClientRect();
     // Nested flex boxes can contain large empty areas, while overflowing glyphs
     // can extend beyond them. Only text-node ranges describe the painted text.
     const text = [];
@@ -56,6 +56,8 @@ export function measureSkyLane(region, radius, scale = 1) {
     ? ['.weather-header-card__title-block', '.weather-header-card__temp-row']
     : ['.weather-header-dropdown__hero-title', '.weather-header-dropdown__hero-temp', '.weather-header-dropdown__hero-copy strong', '.weather-header-dropdown__hero-copy > span'];
   const left = { right: Math.max(bounds.left, ...leftSelectors.map(selector => rect(selector)?.right ?? bounds.left)) };
-  const right = rect(preview ? '.weather-header-card__metrics-panel' : '.weather-header-dropdown__close');
+  const right = preview
+    ? rect('.weather-header-card__metrics-panel')
+    : rect('.weather-header-dropdown__close', region.closest?.('.weather-header-dropdown-frame') || region);
   return skyLane({ ...bounds, bottom }, left, right, radius, scale);
 }

@@ -9,6 +9,8 @@ const runGit = promisify(execFile);
 const metadataBatchSize = 128;
 const previewInputs = [
   ...COPY_ENTRIES,
+  // Wrangler loads these handlers from source, separately from the static site.
+  'functions',
   '.gitignore',
   'package.json',
   'package-lock.json',

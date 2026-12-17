@@ -5,10 +5,36 @@ const messages = {
   en: ['The salon is preparing to open', 'Online booking is currently closed. You can still browse services and prices.', 'Back to home'],
 };
 
+const socialLabels = {
+  ru: ['Все соцсети', 'Телефон', 'Электронная почта'],
+  uk: ['Всі соцмережі', 'Телефон', 'Електронна пошта'],
+  de: ['Alle Netzwerke', 'Telefon', 'E-Mail'],
+  en: ['All socials', 'Phone', 'Email'],
+};
+
+// Keep the closed page usable without loading the booking app or running JS.
+function openingContacts(lang, showSocialPage) {
+  const [all, phone, mail] = socialLabels[lang];
+  const contacts = [
+    ['WhatsApp', 'https://wa.me/4915172450988', 'fab fa-whatsapp'],
+    ['Telegram', 'https://t.me/hundesalon_nika_support_bot', 'fab fa-telegram'],
+    ['Viber', 'viber://chat?number=%2B4915172450988', 'fab fa-viber'],
+    [phone, 'tel:+4915172450988', 'fas fa-phone'],
+    ['Facebook', 'https://www.facebook.com/hundesalonnika/', 'fab fa-facebook-f'],
+    [mail, 'mailto:info@hundesalon-nika.com', 'fas fa-envelope'],
+  ];
+  const icons = contacts.map(([label, href, icon]) =>
+    `<a class="social-link social-link-icon" href="${href}" aria-label="${label}"${href.startsWith('https:') ? ' target="_blank" rel="noopener noreferrer"' : ''}><i class="${icon}" aria-hidden="true"></i></a>`
+  ).join('');
+  const more = showSocialPage
+    ? `<a class="social-link social-link-primary" href="/${lang}/social.html"><i class="fas fa-share-alt" aria-hidden="true"></i>${all}</a>`
+    : '';
+  return `<div class="booking-opening-notice__social" role="group" aria-label="${all}"><div class="footer-socials">${icons}${more}</div></div>`;
+}
+
 const publicOrigin = 'https://hundesalon-nika.com';
 const bookingUrl = lang => publicOrigin + '/' + lang + '/onlayn-bronirovanie';
 const assetVersionPattern = /^\d{8}-prod-(?:[a-f0-9]{7,40}-)?[a-f0-9]{8}$/;
-const openingRim = radius => `<svg class="opening-rim" aria-hidden="true" focusable="false"><rect width="100%" height="100%" rx="${radius}" pathLength="100" fill="none" stroke-linecap="round" stroke-dasharray="29 21"/></svg>`;
 
 export async function readOpeningAssetVersion(assets, url) {
   if (!assets?.fetch) return '';
@@ -22,7 +48,7 @@ export async function readOpeningAssetVersion(assets, url) {
   }
 }
 
-export function openingNotice(locale, matte, method, url, assetVersion = '') {
+export function openingNotice(locale, matte, method, url, assetVersion = '', showSocialPage = true) {
   const lang = Object.hasOwn(messages, locale) ? locale : 'de';
   const [title, description, home] = messages[lang];
   const assetQuery = assetVersionPattern.test(assetVersion) ? `?v=${assetVersion}` : '';
@@ -41,8 +67,9 @@ ${alternateLinks}
 <script type="module" src="/assets/js/opening-notice.js${assetQuery}"></script></head>
 <body class="opening-page"><main><dialog open style="--opening-matte:${matte}" aria-labelledby="opening-title" aria-describedby="opening-description">
 <div class="opening-photo-frame"><img class="opening-photo" src="/assets/images/brand/hero-dog.webp" width="960" height="640" alt=""></div>
-<section class="opening-card" data-opening-contour data-opening-material>${openingRim(20)}<div class="opening-content"><h1 id="opening-title">${title}</h1><p id="opening-description">${description}</p>
-<div class="opening-button-contour" data-opening-contour>${openingRim(21)}<div class="nav-main"><a autofocus data-nav-pill href="/${lang}/">${home}</a></div></div></div></section></dialog></main></body></html>`;
+<section class="opening-card" data-opening-contour data-opening-material><div class="opening-content"><h1 id="opening-title">${title}</h1><p id="opening-description">${description}</p>
+<div class="opening-button-contour" data-opening-contour><div class="nav-main"><a autofocus data-nav-pill href="/${lang}/">${home}</a></div></div>
+${openingContacts(lang, showSocialPage)}</div></section></dialog></main></body></html>`;
   return new Response(method === 'HEAD' ? null : html, {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',

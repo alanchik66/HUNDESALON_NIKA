@@ -261,6 +261,35 @@ try {
         });
       };
       await assertClosed();
+      if (viewport.width <= 900 && route === 'index.html') {
+        const share = page.locator('.header .social-icons-toggle-img');
+        await share.waitFor({ state: 'visible' });
+        const offset = await share.evaluate(icon => {
+          const center = element => {
+            const box = element.getBoundingClientRect();
+            return box.left + box.width / 2;
+          };
+          return center(icon) - center(document.querySelector('.premium-burger span'));
+        });
+        assert.ok(Math.abs(offset) < 0.5, `${name}: share icon must align with the visible burger bars`);
+      }
+      if (viewport.width === 1440) {
+        const row = page.locator('.header[data-header-layout="inline"] > .top-row');
+        await row.locator('.nav-main > .nav-shop').waitFor({ state: 'visible', timeout: 5000 });
+        const layout = await row.evaluate(element => {
+          const weather = element.querySelector('.header-weather-shell').getBoundingClientRect();
+          const links = Array.from(element.querySelectorAll('.nav-main > a, .nav-main > .dropdown > a'),
+            link => link.getBoundingClientRect());
+          return {
+            width: weather.width,
+            aligned: links.every(link => link.width > 0 && link.top >= weather.top && link.bottom <= weather.bottom),
+            gaps: links.slice(1).map((link, index) => link.left - links[index].right),
+          };
+        });
+        assert.ok(layout.width >= 296 && layout.aligned, `${name}: keep weather and shop navigation in one row`);
+        assert.equal(layout.gaps.length, 5, `${name}: all six navigation links must fit`);
+        assert.ok(layout.gaps.every(gap => Math.abs(gap - 10) < 0.5), `${name}: keep equal navigation gaps`);
+      }
       await open();
       await page.waitForFunction(() => {
         const element = document.querySelector('#mobile-nav');

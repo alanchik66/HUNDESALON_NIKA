@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { buildBrandedEmail } from '../dist/functions/_lib/email-template.js';
+import { buildBrandedEmail } from '../functions/_lib/email-template.js';
 // Before publication, verify the built assets; --live-images checks the deployed responses.
 const liveImages = process.argv.includes('--live-images');
 const dir = 'work/email-width-verification';

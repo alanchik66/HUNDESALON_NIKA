@@ -18,7 +18,8 @@ import {
 } from './_lib/onedrive.js';
 import { cleanText } from './_lib/platform-integrations.js';
 import { reserveResourceUsage, resourceQuotaResponse } from './_lib/resource-quotas.js';
-import { bookingClosedResponse, bookingIsOpen } from './_lib/booking-status.js';
+import { bookingClosedResponse } from './_lib/booking-status.js';
+import { bookingOpenFor } from './_lib/site-settings.js';
 
 const MULTIPART_OVERHEAD_BYTES = 1024 * 1024;
 const UPLOAD_SESSION_RE = /^[a-zA-Z0-9_-]{16,64}$/;
@@ -178,7 +179,7 @@ export function onRequest(context) {
   return handleBookingUpload(context);
 }
 
-export async function handleBookingUpload(context, { bookingOpen = bookingIsOpen } = {}) {
+export async function handleBookingUpload(context, { bookingOpen } = {}) {
   const { request, env } = context;
   if (request.method !== 'POST') {
     return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'POST' } });
@@ -188,7 +189,7 @@ export async function handleBookingUpload(context, { bookingOpen = bookingIsOpen
   if (!originCheck.ok) {
     return jsonResponse({ success: false, message: 'Forbidden' }, 403);
   }
-  if (!bookingOpen) return bookingClosedResponse(originCheck.origin);
+  if (!(bookingOpen ?? (await bookingOpenFor(env)))) return bookingClosedResponse(originCheck.origin);
 
   const rateLimited = await enforceRateLimit(request, { route: 'upload', limit: 8, windowSec: 60 });
   if (rateLimited) {

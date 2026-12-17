@@ -57,16 +57,16 @@
     overlay?.remove();
   };
 
-  const finish = (reason = 'skip') => {
-    removeLegacyPreloaders();
-    if (finished) return;
-    finished = true;
-    window.clearTimeout(deadline);
-    bodyObserver?.disconnect();
-    document.removeEventListener('error', onResourceError, true);
-    window.removeEventListener('error', onResourceError);
-    for (const cleanup of pendingCleanups) cleanup();
-    pendingCleanups.clear();
+  // Give the entrance a short head start. Slow artwork must never keep
+  // readable content hidden or claim that all resources are ready.
+  let revealed = false;
+  let revealTimer = null;
+  let revealDue = false;
+  let contentReady = false;
+  const reveal = () => {
+    if (revealed) return;
+    revealed = true;
+    window.clearTimeout(revealTimer);
     // Dispose the complete entrance before revealing the page or resuming its renderers.
     try { scene?.stop?.(); } catch {}
     if (overlay) {
@@ -81,13 +81,26 @@
     removeOverlay();
     root.classList.remove('site-loading');
     root.classList.remove('site-loading-hidden');
+    document.body?.classList.add('site-loaded');
+  };
+
+  const finish = (reason = 'skip') => {
+    removeLegacyPreloaders();
+    if (finished) return;
+    finished = true;
+    window.clearTimeout(deadline);
+    bodyObserver?.disconnect();
+    document.removeEventListener('error', onResourceError, true);
+    window.removeEventListener('error', onResourceError);
+    for (const cleanup of pendingCleanups) cleanup();
+    pendingCleanups.clear();
+    reveal();
     root.dataset.siteReady = 'true';
     root.dataset.siteReadyReason = reason;
-    document.body?.classList.add('site-loaded');
     resolveReady(Object.freeze({ reason, failedResources: [...failedResources] }));
   };
 
-  window.NikaSiteLoader = Object.freeze({ ready, finish, get active() { return showEntrance && !finished; } });
+  window.NikaSiteLoader = Object.freeze({ ready, finish, get active() { return showEntrance && !revealed; } });
   if (showEntrance) {
     root.classList.add('site-loading');
     root.classList.toggle('site-loading-hidden', document.hidden);
@@ -96,7 +109,7 @@
   deadline = window.setTimeout(() => finish('timeout'), 15000);
 
   const mount = () => {
-    if (!showEntrance || !document.body || finished || overlay) return;
+    if (!showEntrance || !document.body || revealed || overlay) return;
     removeLegacyPreloaders();
     bodyObserver?.disconnect();
     overlay = document.createElement('div');
@@ -110,6 +123,13 @@
     stage.setAttribute('aria-hidden', 'true');
     overlay.append(stage);
     document.body.prepend(overlay);
+    revealTimer = window.setTimeout(() => {
+      revealDue = true;
+      // On the home page the authored hero can be read even if the parser
+      // is still waiting for a footer script. Prices need their own render.
+      if (contentReady || (document.querySelector('main > .hero .hero-photo-img') &&
+          !document.querySelector('script[src*="/price-page.js"]'))) reveal();
+    }, 1000);
     try {
       if (!window.NikaPawScene?.mount) throw new Error('Entrance scene unavailable.');
       scene = window.NikaPawScene.mount(stage);
@@ -117,7 +137,7 @@
       sceneReady = settle(scene?.ready, 'entrance-atlas').then(loaded => {
         // The scene retains its CSS footprints when atlas decoding fails.
         // false is a settled fallback, never evidence that the atlas is cached.
-        if (loaded === false && !finished) failedResources.add('entrance-atlas');
+        if (loaded === false && !revealed) failedResources.add('entrance-atlas');
       });
     } catch { failedResources.add('entrance-scene'); }
   };
@@ -195,13 +215,18 @@
       return box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 &&
         box.top < window.innerHeight && box.left < window.innerWidth;
     }).sort((first, second) => imagePriority(first) - imagePriority(second)).slice(0, 6);
+    // The widget owns its own loading state and reuses this warmup. Its
+    // scene graph is independent of page content and may finish later.
+    try { void settle(window.SiteShell?.prepareCriticalAssets?.(), 'weather-modules'); }
+    catch { failedResources.add('weather-modules'); }
+    const content = pageContentReady().then(() => {
+      contentReady = true;
+      if (revealDue) reveal();
+    });
     Promise.all([
-      pageContentReady(),
+      content,
       settle(document.fonts?.ready, 'fonts'),
       sceneReady,
-      // Load the shared weather module graph without mounting another Canvas or API call.
-      // Visual weather readiness remains local: its render loop is paused by this entrance.
-      settle(Promise.resolve().then(() => window.SiteShell?.prepareCriticalAssets?.()), 'weather-modules'),
       ...criticalImages.map(prepareImage),
     ]).then(() => {
       if (finished) return;
@@ -215,7 +240,7 @@
   };
 
   document.addEventListener('visibilitychange', () => {
-    if (!finished && showEntrance) root.classList.toggle('site-loading-hidden', document.hidden);
+    if (!revealed && showEntrance) root.classList.toggle('site-loading-hidden', document.hidden);
   });
   window.addEventListener('pagehide', () => finish('skip'), { once: true });
   window.addEventListener('pageshow', event => {

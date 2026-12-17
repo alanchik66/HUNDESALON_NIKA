@@ -279,7 +279,7 @@ export function installScrollAnimationBudget(document, window) {
   };
   const prime = () => {
     primeTask = null;
-    if (disposed || document.hidden || pageHidden || busy()) return;
+    if (disposed || document.hidden || pageHidden || busy() || modalOpen()) return;
     const roots = [document], seen = new Set();
     for (let index = 0; index < roots.length; index += 1) {
       for (const element of roots[index].querySelectorAll('*')) {
@@ -302,12 +302,15 @@ export function installScrollAnimationBudget(document, window) {
     refreshNeeded = false;
   };
   const queuePrime = () => {
-    if (!refreshNeeded || disposed || document.hidden || pageHidden || busy() || primeTask !== null) return;
+    // The page cannot scroll under a modal. Batch changes to its animation
+    // cache until close instead of scanning every weather shadow root.
+    if (!refreshNeeded || disposed || document.hidden || pageHidden || busy() || modalOpen() || primeTask !== null) return;
     if (typeof window.requestIdleCallback === 'function' && typeof window.cancelIdleCallback === 'function') {
       primeTask = { idle: true, id: window.requestIdleCallback(prime, { timeout: 500 }) };
     } else primeTask = { idle: false, id: window.setTimeout(prime, 0) };
   };
   const suspend = () => {
+    cancelPrime();
     clearIntent();
     waitForInactive = scrolling();
     restoreAll();
@@ -356,7 +359,6 @@ export function installScrollAnimationBudget(document, window) {
   };
   const releaseInput = () => {
     touchBlocked = false;
-    cancelPrime();
     suspend();
   };
   const onVisibility = () => { if (document.hidden) releaseInput(); else { refreshNeeded = true; sync(); } };

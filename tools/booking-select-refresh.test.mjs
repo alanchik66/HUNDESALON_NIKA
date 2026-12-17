@@ -310,7 +310,20 @@ for (const name of selectedEngines) {
             (result.breedEntryFocus ||= {})[entry] = state;
           };
           const initialBreed = await breedSelect.inputValue();
+          const viewportAtSearch = () => breedSearch.evaluate(input => ({
+            size: parseFloat(getComputedStyle(input).fontSize),
+            scale: window.visualViewport.scale,
+            left: window.visualViewport.offsetLeft,
+            width: window.visualViewport.width,
+            documentWidth: document.documentElement.scrollWidth,
+          }));
+          const initialViewport = await viewportAtSearch();
+          assert.ok(initialViewport.size >= 18, 'give mobile search a margin over the iOS focus threshold');
           const initialBreedLabel = await breedSelect.evaluate(select => select.selectedOptions[0].textContent.trim());
+          const breedPhoto = breedPicker.locator('.booking-selection__photo img');
+          await breedPhoto.evaluate(image => image.decode());
+          assert.equal(await breedPhoto.getAttribute('alt'), initialBreedLabel);
+          const initialPhoto = await breedPhoto.getAttribute('src');
           await breedSelect.evaluate(select => {
             window.__bookingBreedChanges = 0;
             select.addEventListener('change', () => window.__bookingBreedChanges++);
@@ -322,7 +335,13 @@ for (const name of selectedEngines) {
           await nativePointer(browseBreeds);
           await breedResults.waitFor();
           assert.ok(await breedResults.getByRole('option').count() > 100, 'the inline arrow opens the full list');
+          const nextBreed = breedResults.getByRole('option').nth(1);
+          await nextBreed.dispatchEvent('pointerover', { pointerType: 'mouse' });
+          assert.equal(await breedPhoto.getAttribute('alt'), (await nextBreed.innerText()).trim());
+          assert.notEqual(await breedPhoto.getAttribute('src'), initialPhoto);
+          assert.equal(await breedSelect.inputValue(), initialBreed, 'preview does not change the order');
           await nativePointer(browseBreeds);
+          assert.equal(await breedPhoto.getAttribute('src'), initialPhoto);
           await nativePointer(breedSearch);
           assert.equal(await breedSearch.evaluate(input => input.selectionStart === input.selectionEnd), true,
             'a tap places the caret without selecting the entire confirmed name');
@@ -363,13 +382,16 @@ for (const name of selectedEngines) {
           assert.equal(result.breedSearch.inputCount, 1, 'one search field serves the breed picker');
           assert.ok(result.breedSearch.menuOffset >= 0 && result.breedSearch.menuOffset <= 10);
           assert.ok(result.breedSearch.inlineToggle, JSON.stringify(result.breedSearch));
+          assert.deepEqual(await viewportAtSearch(), initialViewport, 'typing does not enlarge or pan the viewport');
           assert.ok(result.breedSearch.menuBottom < result.breedSearch.coatTop);
           assert.equal(await breedSelect.inputValue(), initialBreed, 'typing preserves the selected breed');
 
           await breedSearch.fill('несуществующая порода 123456');
           const noBreeds = breedPicker.getByRole('status').filter({ hasText: 'Породы не найдены' });
           await noBreeds.waitFor({ state: 'visible' });
+          assert.equal(await breedPhoto.count(), 0, 'an empty result cannot show the previous breed');
           await breedSearch.press('Escape');
+          assert.equal(await breedPhoto.getAttribute('src'), initialPhoto);
           assert.equal(await breedSearch.getAttribute('aria-expanded'), 'false');
           assert.equal(await breedSearch.inputValue(), initialBreedLabel, 'Escape restores the confirmed breed');
           assert.equal(await breedSearch.evaluate(input => input.selectionStart === input.selectionEnd), true,
@@ -378,12 +400,20 @@ for (const name of selectedEngines) {
 
           await breedSearch.fill('лабрадор ретривер');
           const labradorValue = await labrador.getAttribute('data-value');
+          await breedPhoto.evaluate(image => image.decode());
+          assert.equal(await breedPhoto.getAttribute('alt'), 'Лабрадор-ретривер');
+          const labradorPhoto = await breedPhoto.getAttribute('src');
+          assert.notEqual(labradorPhoto, initialPhoto);
+          const [photoRect, listRect] = await Promise.all([breedPhoto.boundingBox(), breedResults.boundingBox()]);
+          assert.ok(photoRect.width > 0 && photoRect.x >= listRect.x + listRect.width, 'photo sits to the right of the list');
           await breedSearch.press('ArrowDown');
           assert.equal(await breedSearch.getAttribute('aria-activedescendant'), await labrador.getAttribute('id'));
           await breedSearch.press('Enter');
           assert.equal(await breedSelect.inputValue(), labradorValue);
           assert.equal(await breedSearch.getAttribute('aria-expanded'), 'false');
           assert.equal(await breedSearch.inputValue(), 'Лабрадор-ретривер');
+          assert.equal(await breedPhoto.getAttribute('src'), labradorPhoto, 'confirmation keeps the previewed photo');
+          assert.deepEqual(await viewportAtSearch(), initialViewport, 'selection leaves the viewport unchanged');
           await nativePointer(browseBreeds);
           await breedResults.waitFor();
           assert.ok(await breedResults.getByRole('option').count() > 100, 'the full list reopens after choosing a breed');

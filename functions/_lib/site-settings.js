@@ -1,12 +1,13 @@
 import offerDefaults from './promotion-defaults.json' with { type: 'json' };
 import { adminDatabase } from './site-admin-auth.js';
+import { bookingIsOpen } from './booking-status.js';
 
 // Public feature IDs are shared by the admin API, route gates and the site's generated navigation.
 const sections = [
   ['promotions', 'Акции', 'Предложения', 'Страница с предложениями салона', 'promotions'],
   ['services', 'Услуги', 'Салон', 'Каталог услуг салона', 'nashi-uslugi'],
   ['prices', 'Прайс-лист', 'Салон', 'Цены и каталог ухода', 'prays-list'],
-  ['booking', 'Онлайн-запись', 'Сервисы', 'Страница записи и приём новых заявок', 'onlayn-bronirovanie'],
+  ['booking', 'Онлайн-запись', 'Сервисы', 'Показывать страницу и кнопки записи. Этап остановки настраивается отдельно.', 'onlayn-bronirovanie'],
   ['shop', 'Магазин', 'Сервисы', 'Витрина товаров и корзина', 'shop'],
   ['gallery', 'Галерея', 'Медиа', 'Фотогалерея салона', 'galereya'],
   ['beforeAfter', 'До и после', 'Медиа', 'Галерея результатов груминга', 'do-i-posle'],
@@ -40,9 +41,26 @@ export function sectionForPath(pathname) {
 
 export const DEFAULT_MATTE = 0;
 const validMatte = value => Number.isInteger(value) && value >= 0 && value <= 100;
+// The first unavailable step. Only an explicit "open" allows new orders.
+const bookingStages = new Set(['entry', 'pet', 'schedule', 'contacts', 'submit', 'open']);
 
 export function defaultSiteSettings() {
-  return { revision: 0, matte: DEFAULT_MATTE, sections: { promotions: false }, offers: {} };
+  return {
+    revision: 0, matte: DEFAULT_MATTE, bookingStage: bookingIsOpen ? 'open' : 'entry',
+    sections: { promotions: false }, offers: {},
+  };
+}
+
+export function effectiveBookingStage(state) {
+  return state.sections.booking === false ? 'hidden' : state.bookingStage;
+}
+
+export async function bookingOpenFor(env) {
+  try {
+    return effectiveBookingStage(await readSiteSettings(env)) === 'open';
+  } catch {
+    return false;
+  }
 }
 
 function validOffer(value) {
@@ -101,6 +119,9 @@ export async function readSiteSettings(env) {
     if (!validMatte(stored.matte)) throw new Error('Invalid saved material');
     state.matte = stored.matte;
   }
+  if (stored.bookingStage !== undefined) {
+    state.bookingStage = bookingStages.has(stored.bookingStage) ? stored.bookingStage : 'entry';
+  }
   state.revision = row.revision;
   return state;
 }
@@ -113,6 +134,7 @@ export function settingsSnapshot(state) {
   return {
     revision: state.revision,
     matte: state.matte,
+    bookingStage: state.bookingStage,
     defaultMatte: DEFAULT_MATTE,
     settings: sections.map(([key, label, group, description]) => ({
       key,
@@ -129,8 +151,11 @@ export function settingsSnapshot(state) {
 export async function saveSettingsChange(env, state, change) {
   if (!record(change) || !Number.isSafeInteger(change.revision) || change.revision < 0) return { status: 400 };
   if (change.revision !== state.revision) return { status: 409 };
-  const next = { revision: state.revision + 1, matte: state.matte, sections: { ...state.sections }, offers: { ...state.offers } };
-  if (Object.hasOwn(change, 'matte')) {
+  const next = { ...state, revision: state.revision + 1, sections: { ...state.sections }, offers: { ...state.offers } };
+  if (Object.hasOwn(change, 'bookingStage')) {
+    if (!bookingStages.has(change.bookingStage) || Object.keys(change).length !== 2) return { status: 400 };
+    next.bookingStage = change.bookingStage;
+  } else if (Object.hasOwn(change, 'matte')) {
     if (!validMatte(change.matte) || Object.keys(change).some(key => !['matte', 'revision'].includes(key))) return { status: 400 };
     next.matte = change.matte;
   } else if (Object.hasOwn(change, 'offer')) {
@@ -141,7 +166,9 @@ export async function saveSettingsChange(env, state, change) {
     if (!sectionKeys.has(change.key) || typeof change.enabled !== 'boolean') return { status: 400 };
     next.sections[change.key] = change.enabled;
   }
-  const payload = JSON.stringify({ matte: next.matte, sections: next.sections, offers: next.offers });
+  const payload = JSON.stringify({
+    matte: next.matte, bookingStage: next.bookingStage, sections: next.sections, offers: next.offers,
+  });
   const result = await adminDatabase(env)
     .prepare('UPDATE site_settings SET revision = revision + 1, payload = ? WHERE id = 1 AND revision = ?')
     .bind(payload, state.revision)

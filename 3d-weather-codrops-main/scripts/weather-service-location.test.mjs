@@ -87,7 +87,7 @@ test('weather refresh and both cache paths preserve the latest selected identity
   const fixture = {
     location: { name: 'Provider district', region: 'Provider region', country: 'Provider country', tz_id: 'UTC' },
     current: { temp_c: 14, last_updated_epoch: Math.floor(now / 1000) },
-    forecast: { forecastday: Array.from({ length: 4 }, (_, day) => ({
+    forecast: { forecastday: Array.from({ length: 5 }, (_, day) => ({
       date: new Date(start + day * 86400000).toISOString().slice(0, 10),
       day: { maxtemp_c: 15, mintemp_c: 9 },
     })) },
@@ -117,8 +117,73 @@ test('weather refresh and both cache paths preserve the latest selected identity
     assert.equal(url.searchParams.get('timezone'), 'Europe/Minsk');
     return [404, { error: 'Offline fixture' }];
   };
-  const stale = await service.getCurrentWeather({ ...secondSelection, name: 'Latest selection' }, { locale: 'de', forceRefresh: true, timezone: 'Europe/Berlin' });
+  const offline = await service.getCurrentWeather(secondSelection, { locale: 'de', forceRefresh: true });
+  assert.equal(offline.stale, true);
+  const [key, json] = [...storage].find(([key]) => key.startsWith('hn_weather_resilience_v6:'));
+  const entry = JSON.parse(json);
+  entry.data.weatherMeta = {
+    cloudCover: 88, skyProfile: 'thin-high', skyOpticalThickness: 0.4,
+    satelliteClouds: { pixel: { time: new Date(now - 31 * 60000).toISOString() }, mask: { time: new Date(now - 90000).toISOString() } },
+  };
+  storage.set(key, JSON.stringify(entry));
+  const stale = await service.getCurrentWeather({ ...secondSelection, name: 'Latest selection' }, { locale: 'de', timezone: 'Europe/Berlin' });
+  assert.equal(stale.weatherMeta.cloudCover, 88);
+  assert.equal(stale.weatherMeta.skyOpticalThickness, undefined);
+  assert.deepEqual(Object.keys(stale.weatherMeta.satelliteClouds), ['mask']);
   assert.equal(stale.stale, true);
   assert.equal(stale.location.name, 'Latest selection');
   assert.equal(stale.location.tz_id, 'UTC');
+});
+
+test('the Open-Meteo fallback supplies all four selectable dates, with distinct instants across DST and no synthetic hours', async t => {
+  storage.clear();
+  const now = Date.parse('2026-10-24T11:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const dates = ['2026-10-24', '2026-10-25', '2026-10-26', '2026-10-27', '2026-10-28'];
+  const times = ['2026-10-25T02:00', '2026-10-25T03:00', '2026-10-25T03:00', '2026-10-26T00:00',
+    '2026-10-26T14:00', '2026-10-27T14:00', '2026-10-28T14:00', '2026-10-28T15:00'];
+  const fallback = {
+    timezone: 'Europe/Berlin', utc_offset_seconds: 7200,
+    current: { time: '2026-10-24T13:00', temperature_2m: 11, weather_code: 3 },
+    daily: { time: dates, temperature_2m_min: dates.map(() => -2), temperature_2m_max: dates.map(() => 11) },
+    hourly: {
+      time: times, temperature_2m: [0, -1, 25, 1, 2, 3, 4, null],
+      weather_code: [71, 75, 0, 3, 61, 95, 63], is_day: [0, 0, 0, 0, 1, 1, 1],
+      wind_speed_10m: [19], wind_direction_10m: [270], wind_gusts_10m: [25],
+      precipitation: [0.4, null, null, null, 2, 5, 1.5], relative_humidity_2m: [94],
+      visibility: [500], apparent_temperature: [-4], pressure_msl: [1010], cloud_cover: [98],
+    },
+  };
+  const routes = [];
+  respond = url => {
+    routes.push(url);
+    if (url.pathname === '/api/weather') return [200, { serviceUnavailable: true }];
+    return [200, fallback];
+  };
+  const location = { latitude: 51.68, longitude: 7.82, name: 'Hamm', timezone: 'Europe/Berlin' };
+  const result = await service.getCurrentWeather(location, { locale: 'ru' });
+  assert.equal(routes.length, 2, 'the current and hourly fields share one fallback request');
+  assert.match(routes[1].searchParams.get('hourly'), /wind_direction_10m/);
+  const [, first, second, third, fourth] = result.forecast.forecastday;
+  assert.deepEqual(first.hour.map(h => h.time), ['2026-10-25 02:00', '2026-10-25 02:00', '2026-10-25 23:00']);
+  assert.deepEqual(first.hour.map(h => h.temp_c), [0, -1, 1]);
+  assert.equal(first.hour[1].appearanceTimeMs - first.hour[0].appearanceTimeMs, 3600000);
+  assert.deepEqual([second, third, fourth].map(day => day.hour.map(h => h.weatherCode)), [[61], [95], [63]]);
+  assert.equal(first.hour[0].vis_km, .5);
+  assert.equal(first.hour[0].wind_degree, 270);
+  assert.equal(first.hour[0].is_day, 0);
+  assert.equal(first.hour[1].precipitationRateMmPerHour, null);
+  assert.equal(fourth.hour[0].precipitationRateMmPerHour, 1.5);
+  assert.equal(fourth.hour[0].humidity, null);
+  assert.equal((await service.getCurrentWeather(location, { locale: 'ru' })).fromCache, true);
+
+  for (const [key, value] of storage) {
+    const cache = JSON.parse(value);
+    if (!cache.data?.forecast) continue;
+    delete cache.data.forecast.forecastday[4].hour;
+    storage.set(key, JSON.stringify(cache));
+  }
+  assert.equal((await service.getCurrentWeather(location, { locale: 'ru' })).forecast.forecastday[4].hour.length, 1);
+  assert.equal(routes.length, 4, 'a daily-only backup cannot suppress retrieval of hours for a tile');
+  storage.clear();
 });

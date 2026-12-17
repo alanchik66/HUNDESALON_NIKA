@@ -17,10 +17,11 @@ const FALLBACK_HALF_WIDTH = RIBBON_HALF_WIDTH * FALLBACK_SCALE;
 const TRAIL_SIGMA = 0.86;
 const VISIBLE_TIP_LENGTH = 0.18;
 const WEATHER_HOST = '.header-weather-widget[data-weather-widget]';
+const isSocialBar = target => target.classList.contains('social-bar');
 const isOpeningContour = target => target.getAttribute('data-opening-contour') !== null;
 const isContourTarget = target => isOpeningContour(target) || target.id === 'mobile-nav' ||
   target.getAttribute('data-price-breeds-toggle') !== null ||
-  target.classList.contains('weather-header-card__toggle');
+  target.classList.contains('weather-header-card__toggle') || isSocialBar(target);
 const instances = new WeakMap();
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
 const period = (time, duration) => ((time % duration) + duration) % duration / duration;
@@ -107,9 +108,7 @@ function ribbon(shape, head, side, halfWidth) {
   return outer.concat(inner.reverse());
 }
 
-export function buildContourFrame(width, height, timeMs, timing = MENU_CONTOUR_TIMING, halfWidth = FALLBACK_HALF_WIDTH, cornerRadius) {
-  const shape = geometry(width, height, cornerRadius);
-  if (!shape) return null;
+function contourMotion(timeMs, timing) {
   const time = Number.isFinite(timeMs) ? timeMs : 0;
   const phase = period(time, positive(timing.cycleMs, 6400));
   const head = phase <= 0.84 ? ease(phase / 0.84) : 1 + TAIL * ease((phase - 0.84) / 0.16);
@@ -119,6 +118,16 @@ export function buildContourFrame(width, height, timeMs, timing = MENU_CONTOUR_T
     halo: 1 + Math.sin(phase * Math.PI) ** 2 * 0.25,
     origin: flash(phase, [[0, 0, 0.15], [0.02, 1, 0.75], [0.08, 0.32, 0.95], [0.18, 0, 1.1], [1, 0, 1.1]]),
     meeting: flash(phase, [[0, 0, 0.2], [0.84, 0, 0.2], [0.87, 1, 1], [0.92, 0.42, 1.25], [1, 0, 1.6]]),
+  };
+}
+
+export function buildContourFrame(width, height, timeMs, timing = MENU_CONTOUR_TIMING, halfWidth = FALLBACK_HALF_WIDTH, cornerRadius) {
+  const shape = geometry(width, height, cornerRadius);
+  if (!shape) return null;
+  const motion = contourMotion(timeMs, timing);
+  const { head } = motion;
+  return {
+    ...motion,
     branches: [-1, 1].map(side => ({ side, polygon: ribbon(shape, head, side, halfWidth), trail: ribbon(shape, head - 0.1, side, halfWidth),
       gradient: { start: unclippedPoint(shape, head - TAIL, side), end: unclippedPoint(shape, head, side) } })),
   };
@@ -218,14 +227,70 @@ function drawFlash(context, x, y, pulse, size, ratio) {
   context.restore();
 }
 
+function frameColors(reference, hue) {
+  if (reference.colorTime !== hue) {
+    reference.colorTime = hue;
+    reference.colorStops = contourGradientStops(reference.colors, hue);
+  }
+  return reference.colorStops;
+}
+
+// Unfold the capsule onto a single row of device pixels.
+function drawSocialEdges(record, elapsed, reference) {
+  const { canvas, context, timing } = record;
+  const { width, height } = canvas;
+  const motion = contourMotion(elapsed, timing);
+  const colors = frameColors(reference, motion.hue);
+  const center = width / 2;
+  const paint = (gradient, x, length, alpha) => {
+    context.globalAlpha = alpha;
+    context.fillStyle = gradient;
+    context.fillRect(x, 0, length, 1);
+  };
+  context.clearRect(0, 0, width, 1);
+  context.clearRect(0, height - 1, width, 1);
+  const track = context.createLinearGradient(0, 0, width, 0);
+  for (const stop of colors) track.addColorStop(stop.offset, stop.color);
+  paint(track, 0, width, 0.5);
+
+  // Clip each leg separately so the tail keeps moving through the turn.
+  const tail = motion.head - TAIL;
+  for (const side of [-1, 1]) {
+    for (const leg of [0, 0.5]) {
+      const start = Math.max(leg, tail), end = Math.min(leg + 0.5, motion.head);
+      if (end <= start) continue;
+      const x = t => center + side * width * (leg ? 1 - t : t);
+      const ray = context.createLinearGradient(x(tail), 0, x(motion.head), 0);
+      ray.addColorStop(0, 'transparent');
+      for (const stop of colors) ray.addColorStop(0.12 + stop.offset * 0.76, stop.color);
+      ray.addColorStop(1, 'transparent');
+      paint(ray, x(start), x(end) - x(start), 1);
+    }
+  }
+  const pulse = motion.origin.opacity ? motion.origin : motion.meeting;
+  if (pulse.opacity > 0) {
+    const radius = 12 * record.ratio * pulse.scale;
+    const flash = context.createLinearGradient(center - radius, 0, center + radius, 0);
+    flash.addColorStop(0, 'transparent');
+    flash.addColorStop(0.5, '#f6fff9');
+    flash.addColorStop(1, 'transparent');
+    paint(flash, center - radius, 2 * radius, pulse.opacity);
+  }
+  // Copy the finished row so gradient dithering cannot differ between edges.
+  context.globalAlpha = 1;
+  context.drawImage(canvas, 0, 0, width, 1, 0, height - 1, width, 1);
+  return motion;
+}
+
 function draw(record, elapsed, reference) {
-  const { context, width, height, ratio } = record;
+  if (record.social) return drawSocialEdges(record, elapsed, reference);
+  const { context, width, height, ratio, pad } = record;
   const frame = buildContourFrame(width - 1, height - 1, elapsed, record.timing, record.halfWidth, record.cornerRadius);
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  context.clearRect(0, 0, width + PAD * 2, height + PAD * 2);
+  context.clearRect(0, 0, width + pad * 2, height + pad * 2);
   context.save();
   context.globalCompositeOperation = 'source-over';
-  context.translate(PAD + 0.5, PAD + 0.5);
+  context.translate(pad + 0.5, pad + 0.5);
   const outline = [];
   for (let index = 0; index <= 48; index += 1) { const point = capsulePoint(width - 1, height - 1, index / 48, -1, record.cornerRadius); outline.push([point.x, point.y]); }
   for (let index = 48; index >= 0; index -= 1) { const point = capsulePoint(width - 1, height - 1, index / 48, 1, record.cornerRadius); outline.push([point.x, point.y]); }
@@ -237,15 +302,12 @@ function draw(record, elapsed, reference) {
   context.stroke();
   context.shadowColor = 'transparent';
   context.shadowBlur = 0;
-  if (reference.colorTime !== frame.hue) {
-    reference.colorTime = frame.hue;
-    reference.colorStops = contourGradientStops(reference.colors, frame.hue);
-  }
+  const colors = frameColors(reference, frame.hue);
   for (const branch of frame.branches) {
     if (branch.trail.length) {
       // Paint only the native Gaussian shadow. The solid source is off-canvas;
       // shadowBlur=2*sigma and offsets use backing pixels, independent of CTM.
-      const shift = width + PAD * 2;
+      const shift = width + pad * 2;
       context.save();
       context.translate(-shift, 0);
       context.globalAlpha = frame.trailOpacity * .72;
@@ -260,7 +322,7 @@ function draw(record, elapsed, reference) {
     if (polygon(context, branch.polygon)) {
       const { start, end } = branch.gradient;
       const gradient = context.createLinearGradient(start.x, start.y, end.x, end.y);
-      reference.colorStops.forEach(stop => gradient.addColorStop(stop.offset, stop.color));
+      colors.forEach(stop => gradient.addColorStop(stop.offset, stop.color));
       context.globalAlpha = 1;
       context.fillStyle = gradient;
       context.fill();
@@ -275,6 +337,12 @@ function draw(record, elapsed, reference) {
 }
 
 export const MENU_CONTOUR_STYLES = `
+.header .social-bar,
+.weather-forecast-card__rim {
+  --social-rgb-stops: ${MENU_CONTOUR_COLORS.join(', ')};
+  --social-rgb-cycle: ${MENU_CONTOUR_TIMING.cycleMs}ms;
+  --social-rgb-hue: ${MENU_CONTOUR_TIMING.hueMs}ms;
+}
 :is([data-price-breeds-toggle], .weather-header-card__toggle)[data-menu-contour] { position:relative; overflow:visible!important; isolation:isolate; border-radius:999px!important; }
 :is([data-opening-contour], #mobile-nav, [data-price-breeds-toggle], .weather-header-card__toggle)[data-menu-contour] > canvas.site-menu-contour,
 .weather-header-preview :is([data-price-breeds-toggle], .weather-header-card__toggle)[data-menu-contour] > canvas.site-menu-contour {
@@ -296,6 +364,7 @@ export function initMenuContours(environment = globalThis) {
   const Mutation = environment.MutationObserver || window.MutationObserver;
   const Intersection = environment.IntersectionObserver || window.IntersectionObserver;
   const Resize = environment.ResizeObserver || window.ResizeObserver;
+  const reducedOpeningMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const bindings = new WeakMap(), failed = new WeakSet(), records = new Set(), roots = new Map();
   let reference = readContourReference(document, window);
   let disposed = false, suspended = false, frameId = 0, scanPending = false, origin = null;
@@ -323,20 +392,40 @@ export function initMenuContours(environment = globalThis) {
     const ratio = Math.min(3, positive(window.devicePixelRatio, 1) * positive(window.visualViewport?.scale, 1));
     record.width = width; record.height = height; record.ratio = ratio;
     record.timing = { cycleMs: milliseconds(style.getPropertyValue('--menu-contour-cycle'), reference.cycleMs), hueMs: reference.hueMs };
+    if (record.social) {
+      const inset = Number.parseFloat(style.getPropertyValue('--social-divider-inset')) || 0;
+      record.canvas.width = Math.round(width * ratio);
+      record.canvas.height = Math.max(2, Math.round((height - 2 * inset) * ratio));
+      // One device pixel with fractional coverage instead of a snapped CSS border.
+      record.canvas.style.setProperty('opacity', String(Math.min(1, 0.3 * ratio)));
+      record.dirty = false;
+      return true;
+    }
     record.halfWidth = positive(Number.parseFloat(style.getPropertyValue('--menu-contour-half-width')), record.panel ? .17 : reference.halfWidth);
-    record.cornerRadius = record.panel || isOpeningContour(record.target) ? Math.max(0, (Number.parseFloat(style.borderTopLeftRadius) || 0) - 0.5) : undefined;
-    record.canvas.width = Math.ceil((width + PAD * 2) * ratio);
-    record.canvas.height = Math.ceil((height + PAD * 2) * ratio);
+    const opening = isOpeningContour(record.target);
+    if (record.target.classList.contains('opening-button-contour') || record.target.classList.contains('weather-header-card__toggle')) record.halfWidth *= 0.5;
+    record.cornerRadius = record.panel || opening ? Math.max(0, (Number.parseFloat(style.borderTopLeftRadius) || 0) - 0.5) : undefined;
+    // The opening dialog has only 4px below the card on short phones.
+    const pad = opening ? 4 : PAD;
+    record.pad = pad;
+    record.canvas.width = Math.ceil((width + pad * 2) * ratio);
+    record.canvas.height = Math.ceil((height + pad * 2) * ratio);
     record.canvas.style.setProperty('--menu-contour-filter', reference.filter);
     for (const [name, value] of Object.entries({
-      left: -PAD - (Number.parseFloat(style.borderLeftWidth) || 0), top: -PAD - (Number.parseFloat(style.borderTopWidth) || 0),
-      width: width + PAD * 2, height: height + PAD * 2,
+      left: -pad - (Number.parseFloat(style.borderLeftWidth) || 0), top: -pad - (Number.parseFloat(style.borderTopWidth) || 0),
+      width: width + pad * 2, height: height + pad * 2,
     })) record.canvas.style.setProperty(name, `${value}px`, 'important');
     record.dirty = false;
     return true;
   };
-  const active = record => !record.panel || (record.target.classList.contains('active') &&
-    record.target.getAttribute('aria-hidden') === 'false' && !record.target.hidden && !record.target.inert);
+  const active = record => {
+    // IntersectionObserver still reports the underlying price buttons and
+    // the translated header as visible while the mobile curtain is open.
+    if (window.innerWidth <= 900 && document.body?.classList.contains('header-weather-expanded') &&
+        !record.panel && !isOpeningContour(record.target)) return false;
+    return !record.panel || (record.target.classList.contains('active') &&
+      record.target.getAttribute('aria-hidden') === 'false' && !record.target.hidden && !record.target.inert);
+  };
   const hasVisible = () => [...records].some(record => record.visible && record.target.isConnected && active(record));
   const inView = target => {
     const bounds = target.getBoundingClientRect();
@@ -352,10 +441,14 @@ export function initMenuContours(environment = globalThis) {
     frameId = 0;
     if (disposed || suspended || document.hidden) return;
     if (origin === null) origin = timestamp;
+    const noticeOpen = document.documentElement.classList.contains('booking-opening-notice-open');
     for (const record of [...records]) {
       // React can reuse a recovery DIV as the card without removing our attributes.
       if (!record.target.isConnected || !isContourTarget(record.target)) { remove(record); continue; }
-      if (!record.visible || !active(record)) { record.lastTimestamp = null; continue; }
+      if (!record.visible || !active(record) || (noticeOpen && !isOpeningContour(record.target))) {
+        record.lastTimestamp = null;
+        continue;
+      }
       try {
         const ratio = Math.min(3, positive(window.devicePixelRatio, 1) * positive(window.visualViewport?.scale, 1));
         if ((record.dirty || ratio !== record.ratio) && !measure(record)) { record.visible = false; record.lastTimestamp = null; continue; }
@@ -386,14 +479,14 @@ export function initMenuContours(environment = globalThis) {
   });
   const bind = target => {
     if (bindings.has(target) || failed.has(target) || !target.isConnected || !isContourTarget(target)) return;
-    if (isOpeningContour(target) && target.querySelector(':scope > .opening-rim')) return;
     const canvas = document.createElement('canvas');
     let context;
     try { context = canvas.getContext?.('2d'); } catch { failed.add(target); return; }
     if (!context) { failed.add(target); return; }
-    canvas.className = 'site-menu-contour';
+    const social = isSocialBar(target);
+    canvas.className = social ? 'social-divider-edges' : 'site-menu-contour';
     canvas.setAttribute('aria-hidden', 'true');
-    const record = { target, canvas, context, visible: inView(target), panel: target.id === 'mobile-nav',
+    const record = { target, canvas, context, social, visible: inView(target), panel: target.id === 'mobile-nav',
       dirty: true, ratio: 0, width: 0, height: 0,
       elapsed: 0, lastTimestamp: null };
     bindings.set(target, record); records.add(record);
@@ -411,6 +504,16 @@ export function initMenuContours(environment = globalThis) {
       record.stateObserver.observe(target, { attributes: true, attributeFilter: ['class', 'aria-hidden', 'hidden', 'inert'] });
     }
   };
+  // A text tick, canvas swap or animated forecast must not force a new
+  // document-wide scan and a synchronous read of the launcher's CSS.
+  const affectsContours = (mutations, selector) => {
+    if (!mutations.length) return true;
+    const relevant = node => node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector));
+    return mutations.some(mutation => mutation.type === 'attributes' ||
+      Array.from(mutation.addedNodes).some(relevant) || Array.from(mutation.removedNodes).some(relevant));
+  };
+  const pageTargets = WEATHER_HOST + ', [data-price-breeds-toggle], .social-bar, #mobile-nav, [data-opening-contour], ' +
+    '.site-menu-contour, .social-divider-edges, #hundesalon-ai-chat, .hn-ai-launcher-rim, #hundesalon-ai-chat-rim-gradient, stop';
   const scheduleScan = () => {
     if (scanPending || disposed) return;
     scanPending = true;
@@ -433,13 +536,19 @@ export function initMenuContours(environment = globalThis) {
     }
     for (const [root, entry] of roots) if (!entry.host.isConnected || entry.host.shadowRoot !== root) { entry.observer?.disconnect(); roots.delete(root); }
     document.querySelectorAll('[data-price-breeds-toggle]').forEach(bind);
+    document.querySelectorAll('.header .social-bar').forEach(bind);
     document.querySelectorAll('#mobile-nav').forEach(bind);
-    document.querySelectorAll('[data-opening-contour]').forEach(bind);
+    document.querySelectorAll('[data-opening-contour]').forEach(target => {
+      if (!reducedOpeningMotion?.matches) bind(target);
+      else if (bindings.has(target)) remove(bindings.get(target));
+    });
     document.querySelectorAll(WEATHER_HOST).forEach(host => {
       const root = host.shadowRoot;
       if (!root) return;
       if (!roots.has(root)) {
-        const observer = Mutation && new Mutation(scheduleScan);
+        const observer = Mutation && new Mutation(records => {
+          if (affectsContours(records, '.weather-header-card__toggle, .site-menu-contour')) scheduleScan();
+        });
         observer?.observe(root, { childList: true, subtree: true });
         roots.set(root, { host, observer });
       }
@@ -447,7 +556,9 @@ export function initMenuContours(environment = globalThis) {
     });
     run();
   };
-  const observer = Mutation && new Mutation(scheduleScan);
+  const observer = Mutation && new Mutation(records => {
+    if (affectsContours(records, pageTargets)) scheduleScan();
+  });
   const pause = () => {
     if (frameId) window.cancelAnimationFrame(frameId);
     frameId = 0;
@@ -468,7 +579,9 @@ export function initMenuContours(environment = globalThis) {
       roots.clear();
       for (const record of [...records]) remove(record);
       document.removeEventListener('visibilitychange', visibility);
+      reducedOpeningMotion?.removeEventListener('change', scheduleScan);
       window.removeEventListener('site-shell:weather-ready', scheduleScan);
+      window.removeEventListener('site-shell:weather-toggle', run);
       window.removeEventListener('pagehide', pageHide); window.removeEventListener('pageshow', pageShow);
       window.removeEventListener('resize', viewport); window.visualViewport?.removeEventListener('resize', viewport);
       instances.delete(document);
@@ -477,7 +590,9 @@ export function initMenuContours(environment = globalThis) {
   instances.set(document, api);
   observer?.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-weather-mounted'] });
   document.addEventListener('visibilitychange', visibility);
+  reducedOpeningMotion?.addEventListener('change', scheduleScan);
   window.addEventListener('site-shell:weather-ready', scheduleScan);
+  window.addEventListener('site-shell:weather-toggle', run);
   window.addEventListener('pagehide', pageHide); window.addEventListener('pageshow', pageShow);
   window.addEventListener('resize', viewport, { passive: true }); window.visualViewport?.addEventListener('resize', viewport, { passive: true });
   scan();

@@ -121,7 +121,7 @@ test('AI chat keeps the composer above mobile virtual keyboards', async () => {
   assert.match(styles, /bottom:\s*calc\(max\(1\.15rem, env\(safe-area-inset-bottom\)\) \+ var\(--hn-ai-viewport-bottom\)\)/);
   assert.match(styles, /top:\s*calc\(var\(--hn-ai-viewport-top\)/);
   assert.match(styles, /max-height:\s*min\(20rem, calc\(var\(--hn-ai-viewport-height\) - 8rem\)\)/);
-  assert.match(styles, /font-size:\s*max\(1rem, calc\(0\.94rem \+ var\(--hn-ai-font-adjust\)\)\)/);
+  assert.match(styles, /font-size:\s*max\(16px, 1rem, calc\(0\.94rem \+ var\(--hn-ai-font-adjust\)\)\)/);
 });
 
 test('AI chat does not load a second SendPulse chats launcher', async () => {

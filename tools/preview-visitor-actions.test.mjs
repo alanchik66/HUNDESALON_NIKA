@@ -19,7 +19,7 @@ test('guest actions keep local browsing and open official localized forms withou
     if (url.pathname === PREVIEW_VISITOR_ACTIONS_PATH) {
       await route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: PREVIEW_VISITOR_ACTIONS_SCRIPT });
     } else {
-      await route.fulfill({ contentType: 'text/html', body: fixture(url.searchParams.get('off') || '') });
+      await route.fulfill({ contentType: 'text/html', body: fixture(url.searchParams.get('off') || '', url.searchParams.get('stage') || '') });
     }
   });
 
@@ -87,14 +87,25 @@ test('guest actions keep local browsing and open official localized forms withou
   await officialBooking.tap();
   await bookingNavigation;
   assert.equal(requests.filter(req => req.url.origin === official && req.url.pathname.endsWith('/onlayn-bronirovanie')).at(-1).referrer, undefined);
+  for (const stage of ['pet', 'schedule', 'contacts', 'submit']) {
+    for (const path of ['prays-list', 'onlayn-bronirovanie']) {
+      await page.goto(preview + '/ru/' + path + '?stage=' + stage);
+      assert.equal(await page.locator('[data-price-modal-booking]').getAttribute('href'), 'onlayn-bronirovanie.html');
+      assert.equal(await bookingForm.getAttribute('data-preview-walkthrough'), 'true');
+      assert.equal(await bookingForm.locator('[type="submit"]').count(), 1);
+      assert.equal(await bookingForm.evaluate(form => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))), false);
+      assert.equal(await bookingForm.getAttribute('data-submit-ran'), 'true', 'the local summary must still run');
+      assert.equal(await page.locator('a[data-preview-visitor-action="contact"]').count(), 1);
+    }
+  }
   await page.goto(preview + '/ru/?off=booking+contacts+reviews+newsletter+aiChat');
   assert.equal(await page.locator('a[data-preview-visitor-action]').count(), 0);
   assert.ok(requests.every(req => req.method === 'GET'));
   assert.ok(requests.filter(req => req.url.origin === official).every(req => !req.url.search));
 });
 
-function fixture(disabled) {
-  return '<!doctype html><html data-disabled-sections="' + disabled + '"><head><meta name="viewport" content="width=device-width, initial-scale=1"><script defer src="' + PREVIEW_VISITOR_ACTIONS_PATH + '"></script></head><body>' + [
+function fixture(disabled, stage) {
+  return '<!doctype html><html data-booking-stage="' + stage + '" data-disabled-sections="' + disabled + '"><head><meta name="viewport" content="width=device-width, initial-scale=1"><script defer src="' + PREVIEW_VISITOR_ACTIONS_PATH + '"></script></head><body>' + [
     '<a href="onlayn-bronirovanie.html" class="header-online-btn online-order-pill">Order online</a>',
     '<div class="booking-actions"><button id="open-booking-btn">Book</button><a href="prays-list.html">View prices</a></div>',
     '<a href="galereya" data-read-only>Gallery</a>',

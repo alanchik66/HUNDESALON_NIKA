@@ -1562,7 +1562,7 @@ document.addEventListener('DOMContentLoaded', () => {
         Math.abs(pointerGlowVelocityX) < 0.08 &&
         Math.abs(pointerGlowVelocityY) < 0.08;
 
-      if (!pointerGlowActive || (isSettled && pointerGlow.classList.contains('is-idle'))) {
+      if (!pointerGlowActive || isSettled) {
         pointerGlowRafId = null;
         return;
       }

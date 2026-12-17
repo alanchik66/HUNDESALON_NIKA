@@ -24,7 +24,7 @@ function brightSkyFixture(overrides = {}) {
   } };
 }
 
-function metFixture(entries = Array.from({ length: 4 }, (_, index) => ({
+function metFixture(entries = Array.from({ length: 5 }, (_, index) => ({
   time: new Date(CURRENT_TIME + index * 24 * 60 * 60_000).toISOString(), temperature: 8 + index,
 }))) {
   return { properties: {
@@ -38,7 +38,7 @@ function metFixture(entries = Array.from({ length: 4 }, (_, index) => ({
   } };
 }
 
-function brightSkyForecastFixture(days = 4) {
+function brightSkyForecastFixture(days = 5) {
   return { weather: Array.from({ length: days }, (_, index) => [
     { timestamp: `2026-11-${String(3 + index).padStart(2, '0')}T12:00:00Z`, temperature: 10 + index,
       relative_humidity: 62, wind_speed: 12, precipitation: 0.4, cloud_cover: 25, icon: 'partly-cloudy-day' },
@@ -57,7 +57,7 @@ function cachedWeatherFixture(timeZone = 'Europe/Berlin') {
     weatherMeta: { time: new Date().toISOString(), forecastProviderLabel: 'MET Norway' },
     provider: { forecast: 'MET Norway' },
     forecastStatus: 'complete',
-    forecast: { forecastday: Array.from({ length: 4 }, (_, index) => ({
+    forecast: { forecastday: Array.from({ length: 5 }, (_, index) => ({
       date: new Date(today + index * 24 * 60 * 60_000).toISOString().slice(0, 10),
       day: { mintemp_c: 5 + index, maxtemp_c: 10 + index },
     })) },
@@ -168,7 +168,7 @@ test('neutral nighttime API observations return a night icon without changing th
   const utc = '2026-11-03T20:30:00Z';
   const harness = weatherHarness(t, {
     now: Date.parse(utc), bright: brightSkyFixture({ timestamp: utc, icon: 'cloudy', cloud_cover: 100 }),
-    met: metFixture(Array.from({ length: 4 }, (_, index) => ({
+    met: metFixture(Array.from({ length: 5 }, (_, index) => ({
       time: new Date(Date.parse(utc) + index * 24 * 60 * 60_000).toISOString(), temperature: 8 + index,
     }))),
   });
@@ -180,8 +180,49 @@ test('neutral nighttime API observations return a night icon without changing th
   assert.equal(payload.current.condition.code, 1009);
   assert.equal(payload.current.cloud, 100);
   assert.equal(payload.weatherMeta.time, utc);
-  assert.deepEqual(payload.forecast.forecastday.map(day => day.date), ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06']);
+  assert.deepEqual(payload.forecast.forecastday.map(day => day.date), ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07']);
   for (const day of payload.forecast.forecastday) assert.match(day.day.condition.icon, /\/day\/122\.png$/);
+});
+
+test('mixed sky summaries use the same local period cloud average as the tile without rewriting hours', async t => {
+  const samples = [
+    [3, 12, 100, 'cloudy'],
+    [4, 8, 87.5, 'cloudy'], [4, 9, 91.4, 'cloudy'],
+    [4, 10, 44.5, 'partlycloudy_day'], [4, 11, 72.7, 'partlycloudy_day'],
+    [4, 12, 30.5, 'fair_day'], [4, 13, 27.3, 'fair_day'],
+    [4, 14, 2.3, 'clearsky_day'], [4, 15, 3.9, 'clearsky_day'],
+    [4, 19, 100, 'cloudy'], [4, 20, 80, 'partlycloudy_night'],
+    [5, 10, 20, 'fair_day'], [5, 11, null, 'cloudy'],
+    [6, 12, 45, 'cloudy'],
+  ];
+  const met = metFixture(samples.map(([date, hour, cloud]) => ({
+    time: new Date(Date.UTC(2026, 10, date, hour)).toISOString(), temperature: 10, cloud,
+  })));
+  for (const [index, entry] of met.properties.timeseries.entries()) {
+    entry.data.next_1_hours.summary.symbol_code = samples[index][3];
+  }
+  const harness = weatherHarness(t, { met });
+  const { forecast } = await (await harness.request()).json();
+  const [, mixed, incomplete, single] = forecast.forecastday;
+  const { day, night } = mixed.day.periods;
+  assert.deepEqual([day.avgcloud, day.weatherCode, day.condition.code], [45, 2, 1003]);
+  assert.deepEqual([night.avgcloud, night.weatherCode, night.condition.code], [90, 3, 1009]);
+  assert.deepEqual(mixed.hour.filter(hour => hour.is_day).map(hour => hour.weatherCode), [3, 3, 2, 2, 1, 1, 0, 0]);
+  assert.equal(incomplete.day.periods.day.weatherCode, 3, 'a missing cover cannot count as clear sky');
+  assert.equal(single.day.periods.day.weatherCode, 3, 'keep an unambiguous provider symbol');
+});
+
+test('fog, rain, snow and thunder keep priority over a mostly clear period', async t => {
+  const events = ['fog', 'rain', 'snow', 'rainandthunder'];
+  const met = metFixture(events.flatMap((_, index) => [5, 50].map((cloud, offset) => ({
+    time: new Date(Date.UTC(2026, 10, 3 + index, 12 + offset)).toISOString(), temperature: 5, cloud,
+  }))));
+  for (const [index, entry] of met.properties.timeseries.entries()) {
+    entry.data.next_1_hours.summary.symbol_code = index % 2 ? events[Math.floor(index / 2)] : 'clearsky_day';
+  }
+  const harness = weatherHarness(t, { met });
+  const { forecast } = await (await harness.request()).json();
+  assert.deepEqual(forecast.forecastday.map(entry => entry.day.periods.day.weatherCode), [45, 63, 73, 95]);
 });
 
 test('MET daily forecasts expose measured local daylight and nighttime periods independently', async t => {
@@ -639,7 +680,8 @@ test('independent model layers survive the combined cache without replacing obse
   assert.equal(first.weatherMeta.cloudLayers.source, 'met-norway-locationforecast');
   assert.equal(first.weatherMeta.cloudLayers.total, 80);
   assert.equal(first.weatherMeta.cloudLayers.low, 0);
-  assert.equal(first.forecast.forecastday[0].day.cloudLayers, undefined, 'current model layers are not daily forecast layers');
+  assert.equal(first.forecast.forecastday[0].day.cloudLayers.total, 80);
+  assert.equal(first.forecast.forecastday[1].day.cloudLayers, undefined, 'a date without samples does not borrow current layer evidence');
   assert.equal(harness.requests.find(url => url.hostname === 'api.met.no').pathname, '/weatherapi/locationforecast/2.0/complete');
   await Promise.all(harness.pending);
   const networkCalls = harness.calls.length;
@@ -701,7 +743,7 @@ test('merged cloud measurements update only sky conditions and retain precipitat
     await t.test(`${icon} with ${cloud}% fallback cloud`, async t => {
       const harness = weatherHarness(t, {
         bright: brightSkyFixture({ cloud_cover: null, icon }),
-        met: metFixture(Array.from({ length: 4 }, (_, index) => ({
+        met: metFixture(Array.from({ length: 5 }, (_, index) => ({
           time: new Date(CURRENT_TIME + index * 86400000).toISOString(), temperature: 8, cloud,
         }))),
       });
@@ -738,6 +780,69 @@ test('genuine zero-zero coordinates remain a valid point for current weather', a
   assert.equal(payload.location.lat, 0);
   assert.equal(payload.location.lon, 0);
   assert.equal(harness.calls.length, 2);
+});
+
+test('a weather cache hit ages each satellite layer independently of the station', async t => {
+  const harness = weatherHarness(t, { cache: {
+    match: async request => new URL(request.url).hostname === 'weather-cache.hundesalon-nika.internal'
+      ? Response.json(cached) : null,
+    put: async () => {},
+  } });
+  const cached = cachedWeatherFixture();
+  const iso = minutes => new Date(CURRENT_TIME - minutes * 60_000).toISOString();
+  cached.current = { cloud: 88, condition: { code: 1009, skyProfile: 'thin-high' } };
+  Object.assign(cached.weatherMeta, {
+    time: iso(18), observedAt: Date.parse(iso(18)), fetchedAt: CURRENT_TIME,
+    cloudCover: 88, weatherCode: 3, skyProfile: 'thin-high', skyOpticalThickness: .4,
+    cloudObservation: { source: 'dwd-synop', time: iso(18), baseMeters: 6800, totalPct: 88 },
+    satelliteClouds: {
+      pixel: { source: 'knmi-mtg-cpp', time: iso(29.5), cloudy: true, opticalThickness: .4, topMeters: 9000 },
+      mask: { source: 'eumetsat-msg-clm', time: iso(15), cloudy: true },
+    },
+  });
+  const early = await harness.request();
+  assert.equal(early.headers.get('X-Weather-Cache'), 'HIT');
+  assert.equal((await early.json()).weatherMeta.skyOpticalThickness, .4);
+  Date.now = () => CURRENT_TIME + 60_000;
+  const late = await harness.request();
+  assert.equal(late.headers.get('X-Weather-Cache'), 'HIT');
+  const body = await late.json();
+  assert.equal(body.weatherMeta.satelliteClouds.pixel, undefined);
+  assert.equal(body.weatherMeta.satelliteClouds.mask.time, iso(15));
+  assert.equal(body.weatherMeta.cloudObservation.baseMeters, 6800);
+  assert.equal(body.weatherMeta.skyOpticalThickness, undefined);
+  assert.equal(body.weatherMeta.skyProfile, 'high');
+  assert.equal(body.current.condition.skyProfile, 'high');
+  assert.equal(body.current.cloud, 88);
+  assert.match(early.headers.get('Cache-Control'), /max-age=30,/);
+  delete cached.weatherMeta.cloudObservation;
+  delete cached.weatherMeta.satelliteClouds.mask;
+  const alone = await (await harness.request()).json();
+  assert.equal(alone.weatherMeta.satelliteClouds, undefined);
+  assert.equal(alone.weatherMeta.skyProfile, undefined);
+  assert.equal(alone.current.condition.skyProfile, undefined);
+  assert.equal(harness.calls.length, 0);
+});
+
+test('a cached forecast ending on day three cannot hide the fourth future date', async t => {
+  const harness = weatherHarness(t, { cache: {
+    match: async request => {
+      if (new URL(request.url).hostname !== 'weather-cache.hundesalon-nika.internal') return null;
+      const cached = cachedWeatherFixture();
+      cached.weatherMeta.time = new Date(CURRENT_TIME).toISOString();
+      cached.forecast.forecastday.pop();
+      return Response.json(cached);
+    },
+    put: async () => {},
+  } });
+  const response = await harness.request();
+  assert.equal(response.headers.get('X-Weather-Cache'), 'MISS');
+  const { forecast, forecastStatus } = await response.json();
+  assert.equal(forecastStatus, 'complete');
+  assert.equal(forecast.forecastday[0].hour[0].time, '2026-11-03 13:00');
+  assert.deepEqual(forecast.forecastday.slice(1).map(day => day.date), [
+    '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07',
+  ]);
 });
 
 test('cached observations that have aged beyond the current window are refreshed', async t => {
@@ -943,7 +1048,7 @@ test('cached weather coordinates avoid upstream requests even when the rate limi
     default: {
       match: async request => {
         assert.equal(new URL(request.url).hostname, 'weather-cache.hundesalon-nika.internal');
-         assert.match(new URL(request.url).pathname, /^\/v10\//);
+         assert.match(new URL(request.url).pathname, /^\/v15\//);
         return Response.json(cachedWeatherFixture());
       },
       put: async () => assert.fail('Cache hits must not consume a rate-limit allowance'),
@@ -1002,7 +1107,7 @@ test('a named location consumes one rate-limit allowance before reading cached w
   }
 });
 
-test('weather forecast returns four successive real days and preserves partial provider data', async t => {
+test('weather forecast returns today plus four future dates and preserves partial provider data', async t => {
   const originalFetch = globalThis.fetch;
   const originalCaches = globalThis.caches;
   const originalNow = Date.now;
@@ -1014,7 +1119,7 @@ test('weather forecast returns four successive real days and preserves partial p
     Date.now = originalNow;
   });
 
-  for (const days of [5, 2]) {
+  for (const days of [6, 5, 4, 2]) {
     await t.test(`${days} available days`, async () => {
       const timeseries = Array.from({ length: days }, (_, index) => ({
         time: `2026-11-${String(3 + index).padStart(2, '0')}T06:00:00Z`,
@@ -1047,7 +1152,7 @@ test('weather forecast returns four successive real days and preserves partial p
         default: {
           match: async request => {
             if (new URL(request.url).hostname === 'weather-cache.hundesalon-nika.internal') {
-               assert.match(new URL(request.url).pathname, /^\/v10\//);
+               assert.match(new URL(request.url).pathname, /^\/v15\//);
             }
             return null;
           },
@@ -1062,14 +1167,14 @@ test('weather forecast returns four successive real days and preserves partial p
       const payload = await response.json();
       assert.deepEqual(
         payload.forecast.forecastday.map(day => day.date),
-        ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06'].slice(0, days)
+        ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07'].slice(0, days)
       );
       assert.deepEqual(
         payload.forecast.forecastday.map(day => day.day.maxtemp_c),
-        [10, 11, 12, 13].slice(0, days)
+        [10, 11, 12, 13, 14].slice(0, days)
       );
-      assert.equal(payload.forecastStatus, days >= 4 ? 'complete' : 'partial');
-      assert.equal(providerCalls, days >= 4 ? 2 : 3);
+      assert.equal(payload.forecastStatus, days >= 5 ? 'complete' : 'partial');
+      assert.equal(providerCalls, days >= 5 ? 2 : 3);
     });
   }
 });
@@ -1092,10 +1197,10 @@ test('MET failure or an empty successful response uses real Bright Sky forecast 
       assert.equal(payload.provider.forecast, 'DWD via Bright Sky');
       assert.equal(payload.weatherMeta.forecastProviderLabel, 'DWD via Bright Sky');
       assert.deepEqual(payload.forecast.forecastday.map(day => day.date), [
-        '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06',
+        '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07',
       ]);
-      assert.deepEqual(payload.forecast.forecastday.map(day => day.day.mintemp_c), [10, 11, 12, 13]);
-      assert.deepEqual(payload.forecast.forecastday.map(day => day.day.maxtemp_c), [14, 15, 16, 17]);
+      assert.deepEqual(payload.forecast.forecastday.map(day => day.day.mintemp_c), [10, 11, 12, 13, 14]);
+      assert.deepEqual(payload.forecast.forecastday.map(day => day.day.maxtemp_c), [14, 15, 16, 17, 18]);
       assert.equal(payload.forecast.forecastday[0].day.maxwind_kph, 18);
       assert.equal(payload.forecast.forecastday[0].day.totalprecip_mm, 1);
       assert.equal(payload.forecast.forecastday[0].day.avghumidity, 70);
@@ -1114,7 +1219,7 @@ test('MET failure or an empty successful response uses real Bright Sky forecast 
       const backup = harness.requests.filter(url => url.pathname === '/weather');
       assert.equal(backup.length, 1);
       assert.equal(backup[0].searchParams.get('date'), '2026-11-03');
-      assert.equal(backup[0].searchParams.get('last_date'), '2026-11-07');
+      assert.equal(backup[0].searchParams.get('last_date'), '2026-11-08');
       assert.equal(backup[0].searchParams.get('tz'), 'Europe/Berlin');
       assert.equal(backup[0].searchParams.get('units'), 'dwd');
       assert.equal(backup[0].searchParams.get('max_dist'), '50000');
@@ -1270,9 +1375,9 @@ test('partial forecasts retain only real source days and are not cached as a hea
   }
 });
 
-test('four MET dates with a missing target day use the complete backup forecast', async t => {
+test('five MET dates with a missing target day use the complete backup forecast', async t => {
   const harness = weatherHarness(t, {
-    met: metFixture([0, 2, 3, 4].map(index => ({
+    met: metFixture([0, 2, 3, 4, 5].map(index => ({
       time: new Date(CURRENT_TIME + index * 24 * 60 * 60_000).toISOString(), temperature: 1 + index,
     }))),
     brightForecast: brightSkyForecastFixture(),
@@ -1281,20 +1386,23 @@ test('four MET dates with a missing target day use the complete backup forecast'
   assert.equal(payload.forecastStatus, 'complete');
   assert.equal(payload.provider.forecast, 'DWD via Bright Sky');
   assert.deepEqual(payload.forecast.forecastday.map(day => day.date), [
-    '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06',
+    '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07',
   ]);
   assert.equal(harness.requests.filter(url => url.pathname === '/weather').length, 1);
 });
 
-test('provider cache with future expiry still requires four valid consecutive target dates', async t => {
+test('provider cache with future expiry still requires five valid consecutive target dates', async t => {
   for (const [coverage, entries] of [
     ['legacy malformed payload without an unavailable marker', null],
     ['empty', []],
     ['partial', [{ time: '2026-11-03T12:00:00Z', temperature: 1 }]],
-    ['missing target day', [0, 2, 3, 4].map(index => ({
+    ['missing target day', [0, 2, 3, 4, 5].map(index => ({
       time: new Date(CURRENT_TIME + index * 24 * 60 * 60_000).toISOString(), temperature: 1,
     }))],
-    ['invalid temperatures', [0, 1, 2, 3].map(index => ({
+    ['only today plus three days', [0, 1, 2, 3].map(index => ({
+      time: new Date(CURRENT_TIME + index * 24 * 60 * 60_000).toISOString(), temperature: 1,
+    }))],
+    ['invalid temperatures', [0, 1, 2, 3, 4].map(index => ({
       time: new Date(CURRENT_TIME + index * 24 * 60 * 60_000).toISOString(), temperature: null,
     }))],
   ]) {
@@ -1311,7 +1419,7 @@ test('provider cache with future expiry still requires four valid consecutive ta
       const payload = await (await harness.request()).json();
       assert.equal(payload.forecastStatus, 'complete');
       assert.equal(payload.provider.forecast, 'MET Norway');
-      assert.deepEqual(payload.forecast.forecastday.map(day => day.day.maxtemp_c), [8, 9, 10, 11]);
+      assert.deepEqual(payload.forecast.forecastday.map(day => day.day.maxtemp_c), [8, 9, 10, 11, 12]);
       assert.equal(harness.calls.filter(host => host === 'api.met.no').length, 1);
       assert.equal(harness.requests.filter(url => url.pathname === '/weather').length, 0);
     });
@@ -1354,8 +1462,11 @@ test('an empty MET 200 stores only cooldown metadata and recovers after its adve
   assert.equal(harness.calls.filter(host => host === 'api.met.no').length, 2);
   const healthyCache = [...records.entries()].find(([key]) => new URL(key).hostname === 'weather-cache.hundesalon-nika.internal');
   assert.ok(healthyCache);
-  assert.match(new URL(healthyCache[0]).pathname, /^\/v10\//);
-  assert.equal(healthyCache[1].headers.get('Cache-Control'), 'max-age=300');
+  assert.match(new URL(healthyCache[0]).pathname, /^\/v15\//);
+  // The recovered model is 20 minutes + 1 ms old. Keep it only for the
+  // remaining reserve window, with a five-minute soft refresh.
+  assert.equal(healthyCache[1].headers.get('Cache-Control'), 'max-age=599');
+  assert.equal((await healthyCache[1].clone().json()).weatherMeta.source, 'met-norway-locationforecast');
 
   const hit = await harness.request();
   assert.equal(hit.headers.get('X-Weather-Cache'), 'HIT');
@@ -1370,17 +1481,17 @@ test('forecast days start at local today across a UTC date boundary and exclude 
     bright: brightSkyFixture({ timestamp: new Date(now - 30 * 60_000).toISOString() }),
     met: metFixture([
       { time: new Date(now - 60 * 60_000).toISOString(), temperature: -99 },
-      ...Array.from({ length: 4 }, (_, index) => ({
+      ...Array.from({ length: 5 }, (_, index) => ({
         time: new Date(now + index * 24 * 60 * 60_000).toISOString(), temperature: 10 + index,
       })),
-      { time: new Date(now + 4 * 24 * 60 * 60_000).toISOString(), temperature: 99 },
+      { time: new Date(now + 5 * 24 * 60 * 60_000).toISOString(), temperature: 99 },
     ]),
   });
   const payload = await (await harness.request()).json();
   const dates = payload.forecast.forecastday.map(day => day.date);
-  assert.deepEqual(dates, ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07']);
-  assert.equal(new Set(dates).size, 4);
-  assert.deepEqual(payload.forecast.forecastday.map(day => day.day.maxtemp_c), [10, 11, 12, 13]);
+  assert.deepEqual(dates, ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08']);
+  assert.equal(new Set(dates).size, 5);
+  assert.deepEqual(payload.forecast.forecastday.map(day => day.day.maxtemp_c), [10, 11, 12, 13, 14]);
   assert.equal(payload.forecastStatus, 'complete');
   assert.equal(payload.provider.forecast, 'MET Norway');
   assert.equal(harness.requests.filter(url => url.pathname === '/weather').length, 0);
@@ -1457,7 +1568,7 @@ test('partial and invalid MET 200 responses retain first-call real data but only
       const recovered = await (await harness.request()).json();
       assert.equal(recovered.forecastStatus, 'complete');
       assert.equal(recovered.provider.forecast, 'MET Norway');
-      assert.equal(recovered.forecast.forecastday.length, 4);
+      assert.equal(recovered.forecast.forecastday.length, 5);
       assert.equal(harness.calls.filter(host => host === 'api.met.no').length, 2);
     });
   }
@@ -1510,9 +1621,109 @@ test('MET failures honor retry headers or a 30-second default cooldown while bac
       const recovered = await (await harness.request()).json();
       assert.equal(recovered.forecastStatus, 'complete');
       assert.equal(recovered.provider.forecast, 'MET Norway');
-      assert.equal(recovered.forecast.forecastday.length, 4);
+      assert.equal(recovered.forecast.forecastday.length, 5);
       assert.equal(harness.calls.filter(host => host === 'api.met.no').length, 2);
       assert.equal(harness.requests.filter(url => url.pathname === '/weather').length, 2);
     });
   }
+});
+
+test('observation freshness follows source time and newer model data replace a delayed station only after 30 minutes', async t => {
+  for (const [minutes, expected, provider] of [[15, 'recent', 'dwd-bright-sky'], [16, 'current', 'dwd-bright-sky'],
+    [30, 'current', 'dwd-bright-sky'], [31, 'recent', 'met-norway-locationforecast'], [45, 'delayed', 'dwd-bright-sky']]) {
+    await t.test(String(minutes), async t => {
+      const stationTime = new Date(CURRENT_TIME - minutes * 60_000).toISOString();
+      const harness = weatherHarness(t, { bright: brightSkyFixture({ timestamp: stationTime }),
+        met: minutes === 45 ? null : metFixture() });
+      const response = await harness.request();
+      const data = await response.json();
+      assert.equal(data.weatherMeta.source, provider);
+      assert.equal(data.weatherMeta.freshness, expected);
+      assert.equal(response.headers.get('X-Weather-Freshness'), expected);
+      assert.equal(data.weatherMeta.time, provider === 'dwd-bright-sky' ? stationTime : new Date(CURRENT_TIME).toISOString());
+      if (minutes === 31) assert.equal(data.weatherMeta.observedAt, undefined);
+    });
+  }
+});
+
+test('outage reserve revalidates after five minutes, never relabels or renews an old report', async t => {
+  const records = new Map();
+  let outage = false;
+  const harness = weatherHarness(t, {
+    bright: () => outage ? new Response(null, { status: 503 }) : Response.json(brightSkyFixture({ timestamp: new Date(CURRENT_TIME).toISOString() })),
+    met: () => outage ? new Response(null, { status: 503 }) : Response.json(metFixture()),
+    cache: {
+      match: async request => records.get(request.url)?.clone() || null,
+      put: async (request, response) => records.set(request.url, response.clone()),
+    },
+  });
+  assert.equal((await harness.request()).status, 200);
+  await Promise.all(harness.pending);
+  outage = true;
+  Date.now = () => CURRENT_TIME + 4 * 60_000;
+  assert.equal((await harness.request()).headers.get('X-Weather-Cache'), 'HIT');
+  for (const age of [5, 23, 30]) {
+    Date.now = () => CURRENT_TIME + age * 60_000;
+    const response = await harness.request();
+    assert.equal(response.headers.get('X-Weather-Cache'), 'RESERVE');
+    const data = await response.json();
+    assert.equal(data.reserve, true);
+    assert.equal(data.weatherMeta.observedAt, CURRENT_TIME);
+    assert.equal(data.weatherMeta.fetchedAt, CURRENT_TIME);
+    assert.equal(data.weatherMeta.freshness, age <= 15 ? 'recent' : 'current');
+  }
+  Date.now = () => CURRENT_TIME + 31 * 60_000;
+  assert.equal((await harness.request()).status, 502);
+});
+
+test('sparse fourth-day MET hours are supplemented without delaying a valid current reading', async t => {
+  const met = metFixture();
+  const fourth = met.properties.timeseries[4];
+  delete fourth.data.next_1_hours;
+  fourth.data.next_6_hours = { summary: { symbol_code: 'heavyrain' }, details: { precipitation_amount: 18 } };
+  const last = metFixture([{ time: '2026-11-07T18:00:00Z', temperature: 2 }]);
+  met.properties.timeseries.push(last.properties.timeseries[0]);
+  const records = new Map();
+  let resolveBackup;
+  const slow = new Promise(resolve => { resolveBackup = resolve; });
+  const harness = weatherHarness(t, {
+    met, brightForecast: () => slow,
+    cache: {
+      match: async request => records.get(request.url)?.clone(),
+      put: async (request, response) => records.set(request.url, response),
+    },
+  });
+  const primary = await (await harness.request()).json();
+  assert.equal(primary.forecastStatus, 'complete');
+  assert.equal(primary.provider.forecast, 'MET Norway');
+  assert.equal(primary.forecast.forecastday[4].hour[0].precip_mm, null);
+  const backup = brightSkyForecastFixture();
+  backup.weather.push({ timestamp: '2026-11-07T15:00:00Z', temperature: 6, icon: 'rain', precipitation: 1.5 });
+  resolveBackup(Response.json(backup));
+  await Promise.all(harness.pending);
+  const hit = await harness.request();
+  assert.equal(hit.headers.get('X-Weather-Cache'), 'HIT');
+  const result = await hit.json();
+  assert.equal(result.provider.forecast, 'MET Norway + DWD via Bright Sky');
+  const days = result.forecast.forecastday;
+  assert.deepEqual(days.slice(0, 4), primary.forecast.forecastday.slice(0, 4));
+  assert.deepEqual(days[4].day, primary.forecast.forecastday[4].day);
+  assert.deepEqual(days[4].hour.map(hour => hour.temp_c), [14, 6, 2]);
+  assert.equal(days[4].hour[1].source, 'brightsky');
+  assert.equal(days[4].hour[1].precipitationRateMmPerHour, 1.5);
+  assert.equal(harness.requests.filter(url => url.pathname === '/weather').length, 1);
+});
+
+test('supplementing a coarse day never fabricates hourly rainfall when the optional station forecast fails', async t => {
+  const met = metFixture();
+  const last = met.properties.timeseries[4].data;
+  delete last.next_1_hours;
+  last.next_6_hours = { summary: { symbol_code: 'rain' }, details: { precipitation_amount: 6 } };
+  const harness = weatherHarness(t, { met, brightForecast: new Error('Station unavailable') });
+  const payload = await (await harness.request()).json();
+  await Promise.all(harness.pending);
+  assert.equal(payload.provider.forecast, 'MET Norway');
+  assert.equal(payload.forecast.forecastday[4].hour.length, 1);
+  assert.equal(payload.forecast.forecastday[4].hour[0].precip_mm, null);
+  assert.equal(harness.requests.filter(url => url.pathname === '/weather').length, 1);
 });

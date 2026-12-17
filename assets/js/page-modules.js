@@ -79,6 +79,7 @@ document.addEventListener('DOMContentLoaded', () => {
       paymentConfirmed: "Салон подтвердил запись. Подтверждение с датой и временем отправляется на ваш email.",
       paymentAttention: "Предоплата получена, но запись требует проверки салоном. Мы свяжемся с вами по указанным контактам.",
       paymentCancelled: "Оплата не завершена. Можно продолжить её по той же ссылке; новую заявку создавать не нужно.",
+      paymentPaused: "Оплата временно приостановлена. Если вы уже оплатили, обновите статус чуть позже, не создавая повторную заявку.",
       paymentPending: "Ожидаем подтверждение оплаты от Stripe. Не создавайте повторную заявку; обновите статус чуть позже.",
       paymentExpired: "Срок этой платёжной ссылки истёк. Откройте форму, чтобы оформить новую заявку.",
       paymentFailed: "Не удалось завершить онлайн-предоплату. Проверьте статус или попробуйте снова.",
@@ -184,6 +185,7 @@ document.addEventListener('DOMContentLoaded', () => {
       paymentConfirmed: "Салон підтвердив запис. Підтвердження з датою й часом надсилається на ваш email.",
       paymentAttention: "Передоплату отримано, але запис потребує перевірки салоном. Ми зв’яжемося з вами за вказаними контактами.",
       paymentCancelled: "Оплату не завершено. Можна продовжити її за тим самим посиланням; нову заявку створювати не потрібно.",
+      paymentPaused: "Оплату тимчасово призупинено. Якщо ви вже сплатили, оновіть статус трохи пізніше. Не створюйте повторну заявку.",
       paymentPending: "Очікуємо підтвердження оплати від Stripe. Не створюйте повторну заявку; оновіть статус трохи пізніше.",
       paymentExpired: "Строк цього платіжного посилання минув. Відкрийте форму, щоб оформити нову заявку.",
       paymentFailed: "Не вдалося завершити онлайн-передоплату. Перевірте статус або спробуйте знову.",
@@ -290,6 +292,7 @@ document.addEventListener('DOMContentLoaded', () => {
       paymentConfirmed: "The salon has confirmed your appointment. A confirmation with the date and time is being sent to your email.",
       paymentAttention: "Deposit received, but your booking needs the salon’s review. We will contact you using the details you provided.",
       paymentCancelled: "Payment was not completed. You can continue using the same link; there is no need to create another request.",
+      paymentPaused: "Payments are temporarily paused. If you have already paid, refresh the status shortly. Please do not submit another request.",
       paymentPending: "Waiting for Stripe to confirm payment. Please do not create another request; refresh the status shortly.",
       paymentExpired: "This payment link has expired. Open the form to create a new request.",
       paymentFailed: "Could not complete the online deposit. Check the status or try again.",
@@ -396,6 +399,7 @@ document.addEventListener('DOMContentLoaded', () => {
       paymentConfirmed: "Der Salon hat Ihren Termin bestätigt. Die Bestätigung mit Datum und Uhrzeit wird an Ihre E-Mail-Adresse gesendet.",
       paymentAttention: "Anzahlung erhalten. Ihre Buchung muss vom Salon geprüft werden. Wir melden uns über Ihre angegebenen Kontaktdaten.",
       paymentCancelled: "Die Zahlung wurde nicht abgeschlossen. Sie können denselben Link weiterverwenden; eine neue Anfrage ist nicht nötig.",
+      paymentPaused: "Zahlungen sind vorübergehend ausgesetzt. Wenn Sie bereits bezahlt haben, aktualisieren Sie bitte den Status etwas später. Stellen Sie keine neue Anfrage.",
       paymentPending: "Wir warten auf die Zahlungsbestätigung von Stripe. Bitte keine weitere Anfrage erstellen; aktualisieren Sie den Status in Kürze.",
       paymentExpired: "Dieser Zahlungslink ist abgelaufen. Öffnen Sie das Formular, um eine neue Anfrage zu stellen.",
       paymentFailed: "Die Online-Anzahlung konnte nicht abgeschlossen werden. Prüfen Sie den Status oder versuchen Sie es erneut.",
@@ -456,7 +460,7 @@ document.addEventListener('DOMContentLoaded', () => {
       clientTypeNew: 'Первое посещение / новый клиент',
       clientTypeReturning: 'Постоянный клиент',
       coatLabel: 'Состояние шерсти',
-      coatPlaceholder: 'Выберите состояние шерсти',
+      coatPlaceholder: 'Состояние шерсти',
       coatGood: 'Хорошее состояние',
       coatSlightMats: 'Есть небольшие колтуны',
       coatManyMats: 'Много колтунов',
@@ -1125,6 +1129,8 @@ document.addEventListener('DOMContentLoaded', () => {
       form.addEventListener('submit', async event => {
         event.preventDefault();
         const submitBtn = form.querySelector('[type="submit"]');
+        if ((formType === 'booking' || formType === 'client_registration') &&
+            !allowBookingStage(await readBookingAvailability(), 'submit', submitBtn)) return;
         await submitSendmailForm(form, submitBtn);
       });
     });
@@ -1190,6 +1196,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     forms.forEach(form => {
       if (form.dataset.disableDraft === 'true') return;
+      if (form.id === 'booking-form' && document.documentElement.dataset.previewLocalBooking === 'true') return;
       const messageField = form.querySelector('textarea[name="message"]');
       if (!messageField) return;
       if (form.dataset.messageDraftReady === 'true') return;
@@ -1447,7 +1454,6 @@ document.addEventListener('DOMContentLoaded', () => {
     let statusPanel = null;
     let statusMessage = null;
     let refreshButton = null;
-    let resumeLink = null;
     let retryCheckoutButton = null;
 
     const validCredentials = value =>
@@ -1609,11 +1615,8 @@ document.addEventListener('DOMContentLoaded', () => {
         statusAttempts = 0;
         void refreshStatus();
       });
-      resumeLink = document.createElement('a');
-      resumeLink.className = 'btn-neon';
-      resumeLink.textContent = copy.paymentResume;
-      resumeLink.referrerPolicy = 'no-referrer';
-      resumeLink.style.display = 'none';
+      // Revalidate the order on the server even when it already has a Checkout
+      // session. A link left in an older tab could skip a later booking pause.
       retryCheckoutButton = document.createElement('button');
       retryCheckoutButton.type = 'button';
       retryCheckoutButton.className = 'btn-neon';
@@ -1622,6 +1625,10 @@ document.addEventListener('DOMContentLoaded', () => {
       retryCheckoutButton.addEventListener('click', async () => {
         if (statusPending || !validCredentials(resumeCredentials)) return;
         statusPending = true;
+        if (!allowBookingStage(await readBookingAvailability(), 'submit', retryCheckoutButton)) {
+          statusPending = false;
+          return;
+        }
         refreshButton.disabled = true;
         retryCheckoutButton.disabled = true;
         statusMessage.textContent = copy.paymentRedirect;
@@ -1639,7 +1646,7 @@ document.addEventListener('DOMContentLoaded', () => {
           retryCheckoutButton.disabled = false;
         }
       });
-      actions.append(refreshButton, resumeLink, retryCheckoutButton);
+      actions.append(refreshButton, retryCheckoutButton);
       statusPanel.append(title, statusMessage, actions);
       if (returnMount) returnMount.append(statusPanel);
       else (document.querySelector('.booking-hero') || modal).before(statusPanel);
@@ -1651,8 +1658,6 @@ document.addEventListener('DOMContentLoaded', () => {
       statusPending = true;
       refreshButton.disabled = true;
       statusMessage.textContent = copy.paymentChecking;
-      resumeLink.style.display = 'none';
-      resumeLink.removeAttribute('href');
       retryCheckoutButton.style.display = 'none';
       try {
         const params = new URLSearchParams({ order: resumeCredentials.orderId, token: resumeCredentials.statusToken });
@@ -1676,13 +1681,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 : copy.paymentSuccess;
         } else if (result.paymentStatus === 'expired' || result.paymentStatus === 'failed') {
           statusMessage.textContent = result.paymentStatus === 'expired' ? copy.paymentExpired : copy.paymentFailed;
+        } else if (result.checkoutPaused === true) {
+          statusMessage.textContent = copy.paymentPaused;
         } else {
           statusMessage.textContent = cancelledReturn ? copy.paymentCancelled : copy.paymentPending;
-          const checkoutUrl = safeCheckoutUrl(result.checkoutUrl);
-          if (checkoutUrl) {
-            resumeLink.href = checkoutUrl;
-            resumeLink.style.display = '';
-          } else if (result.retryable === true && form) {
+          if (safeCheckoutUrl(result.checkoutUrl) || (result.retryable === true && form)) {
             retryCheckoutButton.style.display = '';
           }
           if (!cancelledReturn && ++statusAttempts < 10 && !document.hidden)
@@ -1727,14 +1730,15 @@ document.addEventListener('DOMContentLoaded', () => {
     return {
       ready: configuration,
       label: () => depositLabel,
-      submit: async submitBtn => {
+      submit: async (submitBtn, isConfirmed) => {
         await configuration;
+        if (!isConfirmed()) return;
         if (!enabled) {
           showValidationMessage(copy.paymentUnavailable, submitBtn);
           return;
         }
         if (form.querySelector('input[name="payment_choice"]:checked')?.value !== 'online') return;
-        if (!(await verification.verify())) return;
+        if (!(await verification.verify()) || !isConfirmed()) return;
         const originalText = submitBtn?.textContent || '';
         if (submitBtn) submitBtn.textContent = copy.paymentRedirect;
         attempt ||= newAttempt();
@@ -1762,6 +1766,8 @@ document.addEventListener('DOMContentLoaded', () => {
     ru: {
       title: 'Салон готовится к открытию',
       description: 'Онлайн-запись пока закрыта. Вы можете посмотреть услуги и цены.',
+      paused: 'Онлайн-запись временно приостановлена',
+      unsent: 'Заявка не отправлена. Время не забронировано, оплата не списана. Вы можете вернуться к выбранным услугам.',
       unavailable: 'Онлайн-запись временно недоступна',
       retry: 'Пожалуйста, попробуйте позже. Прайс-лист и условия салона доступны.',
       prices: 'Прайс-лист', terms: 'Условия салона', continue: 'Продолжить', social: 'Соцсети', close: 'Закрыть',
@@ -1769,6 +1775,8 @@ document.addEventListener('DOMContentLoaded', () => {
     uk: {
       title: 'Салон готується до відкриття',
       description: 'Онлайн-запис поки закрито. Ви можете переглянути послуги та ціни.',
+      paused: 'Онлайн-запис тимчасово призупинено',
+      unsent: 'Заявку не надіслано. Час не заброньовано, кошти не списано. Ви можете повернутися до вибраних послуг.',
       unavailable: 'Онлайн-запис тимчасово недоступний',
       retry: 'Будь ласка, спробуйте пізніше. Прайс-лист та умови салону доступні.',
       prices: 'Прайс-лист', terms: 'Умови салону', continue: 'Продовжити', social: 'Соцмережі', close: 'Закрити',
@@ -1776,6 +1784,8 @@ document.addEventListener('DOMContentLoaded', () => {
     de: {
       title: 'Der Salon bereitet die Eröffnung vor',
       description: 'Die Online-Buchung ist noch geschlossen. Sie können sich über Leistungen und Preise informieren.',
+      paused: 'Online-Buchung vorübergehend pausiert',
+      unsent: 'Ihre Anfrage wurde nicht gesendet. Kein Termin wurde gebucht und kein Geld abgebucht. Ihre Auswahl bleibt erhalten.',
       unavailable: 'Online-Buchung vorübergehend nicht verfügbar',
       retry: 'Bitte versuchen Sie es später erneut. Die Preisliste und die Salonbedingungen sind verfügbar.',
       prices: 'Preisliste', terms: 'Salonbedingungen', continue: 'Weiter', social: 'Soziale Netzwerke', close: 'Schließen',
@@ -1783,6 +1793,8 @@ document.addEventListener('DOMContentLoaded', () => {
     en: {
       title: 'The salon is preparing to open',
       description: 'Online booking is currently closed. You can still browse services and prices.',
+      paused: 'Online booking is temporarily paused',
+      unsent: 'Your request was not sent. No appointment was reserved and no payment was taken. You can return to your selected services.',
       unavailable: 'Online booking is temporarily unavailable',
       retry: 'Please try again later. You can still view the price list and salon terms.',
       prices: 'Price list', terms: 'Salon terms', continue: 'Continue', social: 'Social media', close: 'Close',
@@ -1792,36 +1804,37 @@ document.addEventListener('DOMContentLoaded', () => {
     '#open-booking-btn,.header-online-btn,.select-service-btn,.online-order-btn,[data-open-booking],' +
     '[data-price-modal-booking],[data-client-registration-booking],[data-booking-draft-resume]';
   const bookingRoute = /^\/(?:de|en|ru|uk)\/onlayn-bronirovanie(?:\.html)?\/?$/;
-  let bookingAvailability;
+  const bookingStages = ['entry', 'pet', 'schedule', 'contacts', 'submit', 'open'];
   let bookingAvailabilityRequest;
+  let pendingBookingAction;
+  let checkedBookingStage;
   let openingNotice;
   let openingNoticeOpener;
 
-  const showBookingOpeningNotice = (opener = document.activeElement) => {
+  const showBookingOpeningNotice = (opener = document.activeElement, stage = 'entry', target) => {
     const locale = Object.hasOwn(openingNoticeCopy, pageLang) ? pageLang : 'en';
     const copy = openingNoticeCopy[locale];
     if (!openingNotice) {
       openingNotice = document.createElement('dialog');
       openingNotice.className = 'booking-opening-notice opening-portrait';
+      const pageModules = document.querySelector('script[src*="/assets/js/page-modules.js"]');
+      const versionQuery = pageModules ? new URL(pageModules.src).search : '';
       if (!document.querySelector('link[href*="/opening-material.css"]')) {
         const style = document.createElement('link');
         style.rel = 'stylesheet';
-        const pageModules = document.querySelector('script[src*="/assets/js/page-modules.js"]');
-        const versionQuery = pageModules ? new URL(pageModules.src).search : '';
         style.href = `/assets/css/opening-material.css${versionQuery}`;
         document.head.append(style);
       }
       const homeLabels = { ru: 'На главную', uk: 'На головну', en: 'Back to home', de: 'Zur Startseite' };
-      const openingRim = radius => `<svg class="opening-rim" aria-hidden="true" focusable="false"><rect width="100%" height="100%" rx="${radius}" pathLength="100" fill="none" stroke-linecap="round" stroke-dasharray="29 21"/></svg>`;
       openingNotice.setAttribute('aria-labelledby', 'booking-opening-notice-title');
       openingNotice.setAttribute('aria-describedby', 'booking-opening-notice-description');
       openingNotice.innerHTML = `
         <div class="opening-photo-frame"><img class="opening-photo" src="/assets/images/brand/hero-dog.webp" width="960" height="640" alt=""></div>
-        <section class="opening-card" data-opening-material data-opening-contour>${openingRim(20)}<div class="opening-content">
+        <section class="opening-card" data-opening-material data-opening-contour><div class="opening-content">
           <button type="button" class="booking-opening-notice__close" aria-label="${copy.close}">×</button>
           <h2 class="booking-opening-notice__title" id="booking-opening-notice-title" tabindex="-1"></h2>
           <p class="booking-opening-notice__description" id="booking-opening-notice-description"></p>
-          <div class="opening-button-contour" data-opening-contour>${openingRim(21)}<div class="nav-main"><a data-nav-pill href="/${locale}/">${homeLabels[locale]}</a></div></div>
+          <div class="opening-button-contour" data-opening-contour><div class="nav-main"><a data-nav-pill href="/${locale}/">${homeLabels[locale]}</a></div></div>
           <div class="booking-opening-notice__links">
             <div class="booking-opening-notice__actions nav-main">
               <a class="btn-neon" href="/${locale}/prays-list.html">${copy.prices}</a>
@@ -1833,7 +1846,9 @@ document.addEventListener('DOMContentLoaded', () => {
         </div></section>`;
       const social = document.querySelector('footer .footer-socials')?.cloneNode(true);
       const socialSlot = openingNotice.querySelector('.booking-opening-notice__social');
-      if (social) {
+      if (document.documentElement.dataset.disabledSections?.split(/\s+/).includes('social')) {
+        socialSlot.remove();
+      } else if (social) {
         socialSlot.append(social);
       } else {
         const socialLink = document.createElement('a');
@@ -1864,48 +1879,76 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       document.body.append(openingNotice);
       window.HundesalonNavPill?.scan?.(openingNotice);
+      // Reuse the launcher's module instance even in unversioned source previews.
+      const launcher = document.querySelector('script[src*="/ai-chat.js"]');
+      const contourQuery = launcher ? new URL(launcher.src).search : versionQuery;
+      void import(`/assets/js/menu-contour.js${contourQuery}`).then(({ initMenuContours }) => initMenuContours()).catch(() => {
+        // The notice remains functional if the optional effect is unavailable.
+      });
     }
 
     if (openingNotice.open) return;
     openingNoticeOpener = opener instanceof HTMLElement ? opener : null;
     const title = openingNotice.querySelector('h2');
-    title.textContent = bookingAvailability === 'closed' ? copy.title : copy.unavailable;
+    const unavailable = stage === 'unavailable' || stage === 'hidden' || stage === 'open';
+    const unsent = stage === 'submit' && target === 'submit' && opener?.form?.id === 'booking-form';
+    title.textContent = unavailable ? copy.unavailable : stage === 'entry' ? copy.title : copy.paused;
     openingNotice.querySelector('.booking-opening-notice__description').textContent =
-      bookingAvailability === 'closed' ? copy.description : copy.retry;
+      unavailable ? copy.retry : unsent ? copy.unsent : copy.description;
     openingNotice.showModal();
     document.documentElement.classList.add('booking-opening-notice-open');
     title.focus({ preventScroll: true });
   };
 
   const readBookingAvailability = () => {
+    const { bookingStage, disabledSections } = document.documentElement.dataset;
+    if (bookingStage === 'hidden' || disabledSections?.split(/\s+/).includes('booking')) return Promise.resolve('hidden');
     bookingAvailabilityRequest ??= fetch('/config/booking-status.json', {
       cache: 'no-store', signal: window.AbortSignal?.timeout?.(5000),
     }).then(async response => {
       if (!response.ok) return 'unavailable';
-      const { open } = await response.json();
-      return typeof open === 'boolean' ? (open ? 'open' : 'closed') : 'unavailable';
-    }).catch(() => 'unavailable').then(status => {
-      bookingAvailability = status;
-      if (status === 'unavailable') bookingAvailabilityRequest = null;
-      return status;
+      const { open, stage = open ? 'open' : 'entry' } = await response.json();
+      if (open !== (stage === 'open') || (!bookingStages.includes(stage) && stage !== 'hidden')) return 'unavailable';
+      return stage;
+    }).catch(() => 'unavailable').finally(() => {
+      // Only concurrent checks share a response. Changes in the admin panel apply on the next action.
+      bookingAvailabilityRequest = null;
     });
     return bookingAvailabilityRequest;
   };
 
-  const requestBookingAccess = (proceed, opener) => {
-    if (bookingAvailability === 'closed') {
-      showBookingOpeningNotice(opener);
+  const allowBookingStage = (stage, target, opener) => {
+    const previewSubmit = target === 'submit' && (document.documentElement.dataset.previewLocalBooking === 'true' ||
+      opener?.form?.dataset?.previewWalkthrough === 'true');
+    if (!previewSubmit && bookingStages.includes(target) && bookingStages.indexOf(stage) > bookingStages.indexOf(target)) return true;
+    showBookingOpeningNotice(opener, stage, target);
+    return false;
+  };
+
+  const requestBookingAccess = (target, proceed, opener = document.activeElement) => {
+    if (openingNotice?.open || pendingBookingAction) return;
+    // A replayed click may synchronously enter a more restricted step (e.g. a saved draft).
+    if (checkedBookingStage) {
+      if (allowBookingStage(checkedBookingStage, target, opener)) proceed();
       return;
     }
-    void readBookingAvailability().then(status => {
-      if (status === 'open') proceed();
-      else showBookingOpeningNotice(opener);
+    pendingBookingAction = proceed;
+    void readBookingAvailability().then(stage => {
+      if (pendingBookingAction !== proceed) return;
+      pendingBookingAction = null;
+      if (!allowBookingStage(stage, target, opener)) return;
+      checkedBookingStage = stage;
+      try {
+        proceed();
+      } finally {
+        checkedBookingStage = null;
+      }
     });
   };
 
   const guardBookingEntries = () => {
     window.addEventListener('click', event => {
-      if (bookingAvailability === 'open') return;
+      if (checkedBookingStage) return;
       const control = event.target.closest?.('a[href],button,[data-booking-draft-resume]');
       if (!control) return;
       const isBookingLink = control.matches('a[href]') && bookingRoute.test(control.pathname) &&
@@ -1913,12 +1956,67 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!control.matches(bookingEntrySelector) && !isBookingLink) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      requestBookingAccess(() => control.click(), control);
+      const target = control.matches('[data-price-modal-booking]') ? 'pet' : 'entry';
+      requestBookingAccess(target, () => {
+        if (control.isConnected) control.click();
+      }, control);
     }, true);
-    void readBookingAvailability().then(status => {
-      const url = new URL(location.href);
-      if (status === 'closed' && bookingRoute.test(url.pathname) && !url.searchParams.has('order') && !url.hash)
-        showBookingOpeningNotice();
+    const url = new URL(location.href);
+    if (bookingRoute.test(url.pathname) && !url.searchParams.has('order') && !url.hash) {
+      void readBookingAvailability().then(stage => {
+        if (stage === 'entry') showBookingOpeningNotice();
+      });
+    }
+  };
+
+  const bindBookingBreedPhoto = (picker, select, catalog) => {
+    const data = window.AnimalBreedPhotoData;
+    if (!data) return;
+    const [sourceLabel, illustration] = {
+      ru: ['Источник', 'Иллюстрация'], uk: ['Джерело', 'Ілюстрація'],
+      de: ['Quelle', 'Illustration'], en: ['Source', 'Illustration'],
+    }[pageLang];
+    const frame = document.createElement('figure');
+    frame.className = 'booking-selection__photo';
+    frame.hidden = true;
+    picker.append(frame);
+    let activeId;
+    select.addEventListener('site-select:preview', ({ detail: id }) => {
+      if (id === activeId) return;
+      activeId = id;
+      const breed = catalog.getBreed(id);
+      const category = breed && catalog.getCategory(breed.categoryId);
+      // Localised breed lists have different sort orders. Only use stable keys.
+      const key = breed && (data.keyByBreedKey?.[category?.source.breedKeys?.[breed.index]]
+        || data.keyByMetadataId?.[breed.metadata?.id]);
+      const photo = data.entriesByKey?.[key];
+      frame.hidden = !photo?.localAsset;
+      frame.replaceChildren();
+      if (frame.hidden) return;
+
+      const image = new Image();
+      image.decoding = 'async';
+      image.alt = breed.label;
+      image.addEventListener('error', () => {
+        if (image.parentNode === frame) frame.hidden = true;
+      }, { once: true });
+      image.src = photo.localAsset;
+      frame.style.setProperty('--breed-image', `url("${photo.localAsset}")`);
+      const source = photo.sourceUrl || photo.licenseUrl;
+      const credit = document.createElement(/^https:\/\//i.test(source) ? 'a' : 'span');
+      const illustrated = photo.sourceType === 'generated' || photo.exactness?.startsWith('illustrative');
+      credit.textContent = illustrated ? illustration : [photo.author, photo.license].filter(Boolean).join(' · ');
+      credit.dataset.short = illustrated ? illustration : sourceLabel;
+      credit.title = `${breed.label} — ${credit.textContent}`;
+      if (credit.tagName === 'A') {
+        credit.href = source;
+        credit.target = '_blank';
+        credit.rel = 'noopener noreferrer';
+        // This reference lives inside .nav-main but is not a navigation item.
+        credit.dataset.nikaTooltip = credit.title;
+        credit.setAttribute('aria-label', `${sourceLabel}: ${credit.title}`);
+      }
+      frame.append(image, credit);
     });
   };
 
@@ -2620,16 +2718,21 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const navigateToStep = targetStep => {
-      if (targetStep === state.step) {
-        return;
-      }
-
-      if (targetStep < state.step) {
-        setStep(targetStep);
+      if (targetStep === state.step || bookingSubmissionPending) return;
+      if (targetStep === 0) {
+        setStep(0);
         return;
       }
       if (isPriceFlow && state.step === 0) {
         modal.querySelector('[data-price-modal-booking]')?.click();
+        return;
+      }
+      requestBookingAccess(bookingStages[targetStep], () => enterBookingStep(targetStep));
+    };
+
+    const enterBookingStep = targetStep => {
+      if (targetStep < state.step) {
+        setStep(targetStep);
         return;
       }
       if (isPriceFlow && state.step === 1 && targetStep > 1) {
@@ -3044,7 +3147,9 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       try {
+        const session = state.uploadSessionId;
         const result = await uploadPetPhotoFile(file);
+        if (state.uploadSessionId !== session || bookingFileInput.files?.[0] !== file) return false;
         const safeFileUrl = normalizeUploadedFileUrl(result.fileUrl);
         const safeFileId = String(result.fileId || '').slice(0, 220);
         const safeFileProof = String(result.fileProof || '').slice(0, 128);
@@ -3076,7 +3181,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const file = bookingFileInput?.files?.[0];
       const choice = getPaymentChoice();
       const paymentLabel =
-        choice === 'online' ? [labels.payOnline, bookingPayments.label()].filter(Boolean).join(' · ') : choice === 'salon_card' ? labels.paySalonCard : labels.paySalonCash;
+        choice === 'online' ? [labels.payOnline, bookingPayments?.label()].filter(Boolean).join(' · ') : choice === 'salon_card' ? labels.paySalonCard : labels.paySalonCash;
       const petSpeciesField = form.querySelector('[name="pet_species"]');
       const petSpeciesValue = petSpeciesField?.type === 'hidden'
         ? resolveBookingPetProfile().label
@@ -3158,6 +3263,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const setStep = (step, { checkAvailability = true } = {}) => {
+      pendingBookingAction = null;
       const prevStep = state.step;
       const previousPanel = panels[prevStep];
       if (isPriceFlow && previousPanel) {
@@ -3259,7 +3365,7 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     };
     flowBackButton?.addEventListener('click', () => {
-      if (state.step > 0) setStep(state.step - 1);
+      if (state.step > 0) navigateToStep(state.step - 1);
     });
 
     const renderServiceList = (restoredCoat = '') => {
@@ -3461,6 +3567,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
+      bindBookingBreedPhoto(selection.querySelector('[data-booking-breed-picker]'), breedSelect, bookingCatalog);
       bookingCatalog.categories.forEach(category => {
         if (!category.breeds.length) return;
         const group = document.createElement('optgroup');
@@ -4185,10 +4292,11 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const openModal = (preset = {}, draft = null) => {
-      if (bookingAvailability !== 'open') {
-        requestBookingAccess(() => openModal(preset, draft));
-        return;
-      }
+      const target = draft?.step === 3 ? 'contacts' : draft?.step >= 2 ? 'schedule' : 'pet';
+      requestBookingAccess(target, () => initializeBooking(preset, draft));
+    };
+
+    const initializeBooking = (preset, draft) => {
       if (bookingDraft) {
         form.reset();
         resetBookingUpload();
@@ -4259,7 +4367,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!bookingDraft || form.hidden || form.inert) return false;
       if (draftActive && modal.classList.contains('active') && !minimized) return true;
       if (minimized) {
-        showBookingModal(true);
+        requestBookingAccess(bookingStages[state.step], () => showBookingModal(true));
         return true;
       }
       const saved = bookingDraft.read();
@@ -4275,10 +4383,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const closeModal = ({ minimize = false } = {}) => {
       if (!modal.classList.contains('active') || modal.classList.contains('is-closing') ||
-          (bookingDraft && bookingSubmissionPending)) {
+          bookingSubmissionPending) {
         return;
       }
 
+      pendingBookingAction = null;
       if (openingTimer) {
         window.clearTimeout(openingTimer);
         openingTimer = null;
@@ -4348,12 +4457,7 @@ document.addEventListener('DOMContentLoaded', () => {
         modal.classList.add('active', 'is-alive');
         modal.setAttribute('aria-hidden', 'false');
       });
-      const startPriceBooking = event => {
-        if (bookingAvailability !== 'open') {
-          requestBookingAccess(() => startPriceBooking(event));
-          return;
-        }
-        const preset = event.detail || {};
+      const startPriceBooking = preset => {
         const serviceIds = [...new Set((Array.isArray(preset.serviceIds)
           ? preset.serviceIds
           : String(preset.serviceIds || preset.serviceId || '').split(','))
@@ -4405,7 +4509,9 @@ document.addEventListener('DOMContentLoaded', () => {
         renderServiceList();
         setStep(1);
       };
-      window.addEventListener('price:booking-start', startPriceBooking);
+      window.addEventListener('price:booking-start', event => {
+        requestBookingAccess('pet', () => startPriceBooking(event.detail || {}), modal.querySelector('[data-price-modal-booking]'));
+      });
       window.addEventListener('price:close-request', closeModal);
       modal.addEventListener('keydown', event => {
         if (event.key !== 'Tab' || !modal.classList.contains('active') || modal.inert) return;
@@ -4484,10 +4590,10 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     });
 
-    nextStep1?.addEventListener('click', moveToDateStep);
-    nextStep2?.addEventListener('click', moveToContactStep);
-    prevStep2?.addEventListener('click', () => setStep(1));
-    prevStep3?.addEventListener('click', () => setStep(2));
+    nextStep1?.addEventListener('click', () => navigateToStep(2));
+    nextStep2?.addEventListener('click', () => navigateToStep(3));
+    prevStep2?.addEventListener('click', () => navigateToStep(1));
+    prevStep3?.addEventListener('click', () => navigateToStep(2));
     closeTriggers.forEach(trigger => {
       trigger.addEventListener('click', () => {
         if (isPriceFlow && state.priceSelectionActive && trigger.closest('#step-1')) {
@@ -4529,7 +4635,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     const previewBooking = form.hasAttribute('data-preview-booking');
-    const bookingPayments = previewBooking ? null : initBookingPayments(form, {
+    const previewWalkthrough = form.dataset.previewWalkthrough === 'true' ||
+      document.documentElement.dataset.previewLocalBooking === 'true';
+    if (previewWalkthrough && !previewBooking) {
+      const hint = form.querySelector('[data-booking-payment-note]');
+      if (hint) hint.textContent = bookingCopy.paymentUnavailable;
+    }
+    const bookingPayments = previewBooking || previewWalkthrough ? null : initBookingPayments(form, {
       modal, showValidationMessage, resetSummaryConfirmation,
       onCheckout: orderId => {
         if (!draftActive) return;
@@ -4548,11 +4660,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     form.addEventListener('submit', async event => {
       event.preventDefault();
-      if (bookingAvailability !== 'open') {
-        requestBookingAccess(() => form.requestSubmit(event.submitter || undefined));
-        return;
-      }
-      if (previewBooking || bookingSubmissionPending) return;
+      if (previewBooking || bookingSubmissionPending || pendingBookingAction || openingNotice?.open) return;
       if (draftAvailability?.date === state.selectedDate) {
         showValidationMessage(bookingRiskCopy.availabilityLoading);
         return;
@@ -4633,7 +4741,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (submitBtn) {
           submitBtn.dataset.originalText = submitBtn.dataset.originalText || submitBtn.textContent;
           submitBtn.textContent = getPaymentChoice() === 'online'
-            ? bookingCopy.paymentContinue.replace('{amount}', bookingPayments.label())
+            ? bookingCopy.paymentContinue.replace('{amount}', bookingPayments?.label() || '')
             : bookingCopy.summaryConfirm;
         }
         window.requestAnimationFrame(() => bookingSummary?.focus?.({ preventScroll: true }));
@@ -4646,7 +4754,10 @@ document.addEventListener('DOMContentLoaded', () => {
       if (submitBtn) submitBtn.disabled = true;
 
       try {
+        const stage = await readBookingAvailability();
+        if (!allowBookingStage(stage, 'submit', submitBtn) || !state.summaryConfirmed || previewWalkthrough) return;
         const uploadedOk = await ensureBookingFileUploaded();
+        if (!state.summaryConfirmed) return;
         if (!uploadedOk) {
           setStep(3);
           showValidationMessage(bookingCopy.fileUploadFailed, bookingFileInput);
@@ -4655,7 +4766,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const paymentChoice = getPaymentChoice();
         if (paymentChoice === 'online') {
-          await bookingPayments.submit(submitBtn);
+          await bookingPayments.submit(submitBtn, () => state.summaryConfirmed);
           return;
         }
 
@@ -4742,10 +4853,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (!isPriceFlow && ['#open-booking-btn', '#booking-draft'].includes(window.location.hash)) {
       const openDirectBooking = () => {
-        if (bookingAvailability !== 'open') {
-          requestBookingAccess(openDirectBooking);
-          return;
-        }
+
         if (form.hidden || form.inert) return;
         if (window.location.hash === '#booking-draft') {
           resumeBookingDraft();

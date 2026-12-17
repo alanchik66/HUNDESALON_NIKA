@@ -1,8 +1,7 @@
-import { bookingIsOpen } from './booking-status.js';
 import { openingNotice, readOpeningAssetVersion } from './opening-notice.js';
 import { applyPreopeningCopy } from './preopening-copy.js';
 import { enforceRateLimit, readFormDataBody, readJsonBody, isRequestBodyTooLarge } from './http-security.js';
-import { MANAGED_LANGS, disabledSlugs, readSiteSettings, sectionForPath } from './site-settings.js';
+import { MANAGED_LANGS, disabledSlugs, effectiveBookingStage, readSiteSettings, sectionForPath } from './site-settings.js';
 import { applyPageCopy, escapeCopy, PAGE_LABELS, validLocale } from './page-copy.js';
 import { applyTelegramEditorCopy } from './page-editor-telegram.js';
 import { listPublishedSiteMedia } from './admin-media.js';
@@ -151,6 +150,7 @@ function protectPaymentReturn(rewriter, url) {
 }
 
 function transformHTML(response, state, url, path, privateReturn, paymentStatusOnly) {
+  const stage = effectiveBookingStage(state);
   const disabled = Object.entries(state.sections)
     .filter(([, enabled]) => !enabled)
     .map(([key]) => key);
@@ -159,10 +159,11 @@ function transformHTML(response, state, url, path, privateReturn, paymentStatusO
       el.setAttribute('style', (el.getAttribute('style') || '') + ';--opening-matte:' + state.matte);
       el.setAttribute('data-disabled-sections', disabled.join(' '));
       el.setAttribute('data-disabled-paths', disabledSlugs(state).join(' '));
+      el.setAttribute('data-booking-stage', stage);
     },
   });
-  if (!privateReturn && (!bookingIsOpen || !state.sections.booking)) {
-    applyPreopeningCopy(rewriter, path, TELEGRAM_MENU.test(path));
+  if (!privateReturn && stage !== 'open') {
+    applyPreopeningCopy(rewriter, path, TELEGRAM_MENU.test(path), stage);
   }
   if (privateReturn) protectPaymentReturn(rewriter, url);
   if (paymentStatusOnly) {
@@ -320,9 +321,17 @@ export async function managedSiteResponse(context, url) {
   const isDraft = route === '/message-draft';
   const submission = (isDraft || route === '/sendmail' || route === '/sendmail.php') && request.method === 'POST';
   const endpoint = endpointSections.get(route);
-  if (!document && !sitemap && !endpoint && !submission) return null;
+  const bookingStatus = path === '/config/booking-status.json';
+  if (!document && !sitemap && !endpoint && !submission && !bookingStatus) return null;
   try {
     const state = await readSiteSettings(env);
+    const stage = effectiveBookingStage(state);
+    if (bookingStatus) {
+      if (!['GET', 'HEAD'].includes(request.method)) return publicError(405, request.method, true);
+      return new Response(request.method === 'HEAD' ? null : JSON.stringify({ open: stage === 'open', stage }), {
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' },
+      });
+    }
     let section = endpoint || sectionForPath(path);
     if (submission && ['booking', 'reviews', 'contacts'].some(key => state.sections[key] === false)) {
       try {
@@ -333,14 +342,14 @@ export async function managedSiteResponse(context, url) {
     }
     const disabled = section && state.sections[section] === false;
     const closedBookingPage =
-      !bookingIsOpen && document && section === 'booking' && ['GET', 'HEAD'].includes(request.method);
+      stage === 'entry' && document && section === 'booking' && ['GET', 'HEAD'].includes(request.method);
     const privateReturn = PAYMENT_RETURN_PATH.test(url.pathname) && url.searchParams.has('order') && url.searchParams.has('token');
-    const paymentStatusOnly = section === 'booking' && (disabled || closedBookingPage) && privateReturn &&
+    const paymentStatusOnly = section === 'booking' && stage !== 'open' && privateReturn &&
       await canViewPaymentReturn(env, request, url);
     if (disabled && !paymentStatusOnly) return publicError(404, request.method, !document);
     if (closedBookingPage && !paymentStatusOnly) {
       const assetVersion = request.method === 'HEAD' ? '' : await readOpeningAssetVersion(env.ASSETS, url);
-      return openingNotice(path.split('/')[1], state.matte, request.method, url, assetVersion);
+      return openingNotice(path.split('/')[1], state.matte, request.method, url, assetVersion, state.sections.social !== false);
     }
     if (!document && !sitemap) return null;
     const response = uncacheable(await sourceRequest(context), privateReturn);
@@ -359,6 +368,6 @@ export async function managedSiteResponse(context, url) {
         : transformHTML(edited, state, url, path, privateReturn, paymentStatusOnly);
     return paymentStatusOnly ? marked : await applyPageMedia(marked, env, path);
   } catch {
-    return publicError(503, request.method, !!(endpoint || submission));
+    return publicError(503, request.method, !!(endpoint || submission || bookingStatus));
   }
 }

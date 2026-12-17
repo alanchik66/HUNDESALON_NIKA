@@ -675,6 +675,19 @@
   overflow: clip !important;
 }
 
+#booking-modal[data-price-booking-flow] .price-catalog-heading {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  margin: 0;
+  padding-inline: 52px;
+  color: var(--gold-face);
+  font-size: 1.125rem;
+  line-height: 1.25;
+  text-align: center;
+}
+
 #booking-modal[data-price-booking-flow] .step-indicator {
   position: relative !important;
   z-index: 10 !important;

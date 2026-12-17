@@ -119,16 +119,24 @@ body.light .booking-opening-notice {
   outline-offset: 2px;
 }
 
+.booking-opening-notice__social {
+  container-type: inline-size;
+  margin-block-start: 5px;
+}
+
 .booking-opening-notice__social:empty {
   display: none;
 }
 
 .booking-opening-notice__social > .footer-socials {
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  place-items: center;
+  gap: 2px;
   margin: 0;
   padding: 4px 0 0;
   border: 0;
-  border-block-start: 1px solid var(--booking-notice-border);
+  border-block-start: 1px solid var(--booking-notice-border, rgb(229 197 127 / 34%));
   border-radius: 0;
   background: none;
   box-shadow: none;
@@ -137,8 +145,39 @@ body.light .booking-opening-notice {
 }
 
 .booking-opening-notice__social .footer-socials .social-link {
+  box-sizing: border-box;
   min-inline-size: 44px;
   min-block-size: 44px;
+  margin: 0;
+}
+
+.booking-opening-notice__social .footer-socials :is(.social-link-icon, .social-link--icon) {
+  inline-size: 44px;
+  block-size: 44px;
+}
+
+.booking-opening-notice__social .footer-socials :is(.social-link-primary, .social-link--primary) {
+  grid-column: 1 / -1;
+  justify-content: center;
+  max-inline-size: 100%;
+  padding-inline: 0.625rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.booking-opening-notice__social .footer-socials :is(.social-link-primary, .social-link--primary)::after {
+  content: none;
+}
+
+.booking-opening-notice__social .social-link:focus-visible {
+  outline: 2px solid #f7dfa2;
+  outline-offset: 1px;
+}
+
+@container (width < 274px) {
+  .booking-opening-notice__social > .footer-socials {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 360px) {
@@ -184,7 +223,7 @@ body.light .booking-opening-notice {
 :is(.opening-page dialog, dialog.booking-opening-notice.opening-portrait)[open] {
   --opening-gutter: clamp(12px, 2.5vmin, 36px);
   display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(18rem, 27vw, 23rem);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(20.5rem, 27vw, 23rem);
   gap: clamp(14px, 2.5vw, 42px);
   padding: max(var(--opening-gutter), env(safe-area-inset-top))
     max(var(--opening-gutter), env(safe-area-inset-right))
@@ -286,7 +325,7 @@ body.light .booking-opening-notice {
     flex: 0 0 auto;
     width: min(100%, 27rem);
     overflow: clip;
-    overflow-clip-margin: 6px;
+    overflow-clip-margin: 4px;
   }
 
   .opening-content { --opening-content-padding: clamp(10px, 3.2vw, 16px); }
@@ -306,10 +345,8 @@ dialog.booking-opening-notice.opening-portrait:not([open]) { display: none; }
 .opening-portrait .opening-content { position: relative; }
 .opening-portrait .booking-opening-notice__title { padding-inline: calc(52px - var(--opening-content-padding)); }
 .booking-opening-notice__links { margin-block-start: 8px; }
-.opening-portrait .booking-opening-notice__social { margin-block-start: 5px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .opening-portrait .site-menu-contour { display: none !important; }
   .opening-portrait *, .opening-portrait *::after, .opening-portrait *::before { animation: none !important; transition: none !important; }
 }
 
@@ -328,29 +365,10 @@ dialog.booking-opening-notice.opening-portrait { font: 1rem/1.5 system-ui, sans-
   letter-spacing: normal;
 }
 
-.opening-portrait .booking-opening-notice__social > .footer-socials {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 2px;
-}
-
-.opening-portrait .booking-opening-notice__social .social-link {
-  flex: 0 0 44px;
-  margin: 0;
-}
-
-.opening-portrait .booking-opening-notice__social :is(.social-link-primary, .social-link--primary) {
-  flex: 0 0 auto;
-  inline-size: auto;
-  padding-inline: 0.625rem;
-  white-space: nowrap;
-}
-
 @media (max-width: 640px) {
   dialog.booking-opening-notice.opening-portrait[open] {
     display: grid;
-    grid-template: minmax(9rem, 1fr) auto / minmax(0, 1fr);
+    grid-template: minmax(6rem, 1fr) auto / minmax(0, 1fr);
     align-content: start;
     justify-items: center;
     gap: 4px;
@@ -385,35 +403,46 @@ dialog.booking-opening-notice.opening-portrait { font: 1rem/1.5 system-ui, sans-
   }
 }
 
-[data-opening-contour] > .opening-rim {
-  position: absolute;
-  inset: 2px;
-  z-index: 3;
-  width: calc(100% - 4px);
-  height: calc(100% - 4px);
-  overflow: visible;
-  pointer-events: none;
-}
+/* Keep the portrait beside the controls on short landscape screens. */
+@media (width >= 480px) and (height <= 580px) {
+  :is(.opening-page dialog, dialog.booking-opening-notice.opening-portrait)[open] {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(304px, 60vw, 430px);
+    gap: 8px;
+    padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
 
-.opening-rim rect {
-  stroke: #ff659a;
-  stroke-width: 3px;
-  animation: opening-rim-travel 6.4s linear infinite, opening-rim-color 12.8s linear infinite;
-}
+  :is(.opening-page, .opening-portrait) .opening-photo-frame {
+    align-self: center;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
 
-@keyframes opening-rim-travel {
-  to { stroke-dashoffset: -100; }
-}
+  :is(.opening-page, .opening-portrait) .opening-card {
+    align-self: safe center;
+    inline-size: 100%;
+  }
 
-@keyframes opening-rim-color {
-  0%, 100% { stroke: #ff659a; }
-  17% { stroke: #ffcb61; }
-  33% { stroke: #b8ff70; }
-  50% { stroke: #61ffe2; }
-  67% { stroke: #69b3ff; }
-  83% { stroke: #ce85ff; }
-}
+  :is(.opening-page, .opening-portrait) .opening-content {
+    --opening-content-padding: 12px;
+    padding-block: clamp(5px, 5vh - 11px, 8px);
+  }
 
-@media (prefers-reduced-motion: reduce) {
-  [data-opening-contour] > .opening-rim { display: none; }
+  :is(.opening-page h1, .opening-portrait .booking-opening-notice__title) {
+    font-size: clamp(1.0625rem, 5.4vh, 1.5rem);
+  }
+
+  .opening-portrait .booking-opening-notice__title { padding-inline: 0 34px; }
+
+  :is(.opening-page, .opening-portrait) .opening-content > p,
+  .opening-portrait .opening-content > .booking-opening-notice__description {
+    margin-block: 3px 5px;
+    font-size: clamp(0.875rem, 4vh, 1rem);
+    line-height: 1.25;
+  }
+
+  .opening-portrait .booking-opening-notice__links,
+  .opening-portrait .booking-opening-notice__social { margin-block-start: 2px; }
 }

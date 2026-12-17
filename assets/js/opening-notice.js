@@ -5,12 +5,17 @@ if (openingDialog && typeof openingDialog.showModal === 'function') {
   openingDialog.showModal();
   openingDialog.addEventListener('cancel', event => {
     event.preventDefault();
-    location.assign(openingDialog.querySelector('a').href);
+    location.assign(openingDialog.querySelector('[data-nav-pill]').href);
   });
 }
 
 const home = openingDialog?.querySelector('[data-nav-pill]');
 const assetQuery = new URL(import.meta.url).search;
+if (openingDialog) {
+  void import(`./menu-contour.js${assetQuery}`).then(({ initMenuContours }) => initMenuContours()).catch(() => {
+    // Keep the standalone notice and navigation usable without the decoration.
+  });
+}
 if (home) {
   import(`./nav-plasma.js${assetQuery}`).then(({ createNavPlasma, bindOpeningTouch }) => {
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');

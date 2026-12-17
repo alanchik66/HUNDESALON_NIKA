@@ -568,7 +568,7 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
     assertLayer(ui.preview.stars, 'preview', '1.000', true);
     assertDropdown(ui, '1.000', true);
     assert.deepEqual(ui.samples, [1000, 1000, 1000]);
-    assert.deepEqual(ui.rain.map(([region]) => region), [ui.header, ui.mobileNav, ui.preview, ui.dropdown, ui.hero]);
+    assert.deepEqual(ui.rain.map(([region]) => region), [ui.preview, ui.hero]);
     assert.ok(ui.rain.every(([, options]) => options.weather === ui.weather));
     assert.deepEqual(ui.preview.stack.moon.config.geoState, ui.hero.stack.moon.config.geoState, 'current preview and dropdown sample the same UTC and coordinates');
     for (const moon of [ui.preview.stack.moon, ui.hero.stack.moon]) {
@@ -2161,10 +2161,24 @@ test('geolocation leaves permission UI unbounded before the first browser callba
   await assert.rejects(task.promise, { name: 'AbortError' });
 });
 
+test('geolocation preserves fix time in milliseconds for both browser timestamp units', async t => {
+  for (const units of [1, 1000]) {
+    const h = await headerGeoRequestHarness(), task = h.start();
+    t.after(task.abort);
+    const fix = h.position();
+    await h.advance(2000);
+    h.once[0].success({ ...fix, timestamp: fix.timestamp * units });
+    assert.equal((await task.promise).updatedAt, fix.timestamp);
+    assert.equal(h.timers.size, 0);
+  }
+});
+
 test('geolocation bounds unusable one-shot success callbacks without starting another watch', async t => {
   for (const [label, invalid] of [
     ['stale timestamp', h => h.position({}, Date.parse('2026-11-08T11:54:59Z'))],
     ['future timestamp', h => h.position({}, Date.parse('2026-11-08T12:01:01Z'))],
+    ['stale microseconds', h => h.position({}, Date.parse('2026-11-08T11:54:59Z') * 1000)],
+    ['future microseconds', h => h.position({}, Date.parse('2026-11-08T12:01:01Z') * 1000)],
     ['invalid coordinates', h => h.position({ latitude: 91 })],
     ['null coordinate', h => h.position({ latitude: null })],
     ['missing timestamp', h => ({ ...h.position(), timestamp: undefined })],
@@ -2414,7 +2428,12 @@ test('a point change clears astronomy, readings and region from the previous cit
 
 test('coordinate location labels synchronize the menu title, preserve its other content, and recover after rerender', async () => {
   const declarations = await solarShellDeclarations(['restoreHeaderWeatherAreaLocationLabel', 'syncHeaderWeatherPublicLocationLabel']);
-  const node = (selector, textContent) => ({ selector, textContent, dataset: {}, attrs: {}, setAttribute(key, value) { this.attrs[key] = value; } });
+  const node = (selector, textContent) => ({
+    selector, textContent, dataset: {}, attrs: {},
+    matches(value) { return selector === value; },
+    setAttribute(key, value) { this.attrs[key] = value; },
+    removeAttribute(key) { delete this.attrs[key]; },
+  });
   for (const lang of ['ru', 'uk', 'de', 'en']) {
     const preview = node('.weather-header-card__location', '51.21, 6.77');
     const picker = node('.weather-location-selector__city', '51.21, 6.77');
@@ -2436,7 +2455,11 @@ test('coordinate location labels synchronize the menu title, preserve its other 
       parseHeaderWeatherCoordinates: () => ({ latitude: 51.21, longitude: 6.77 }), getHeaderWeatherLocationStatusCopy: (h, state) => `${h.dataset.weatherLocale}:${state}`,
     });
     api.sync(host);
-    assert.deepEqual([preview, picker, hero].map(item => item.textContent), Array(3).fill(`${lang}:resolving`));
+    assert.deepEqual([preview, picker, hero].map(item => item.textContent), ['', '', `${lang}:resolving`]);
+    assert.equal(preview.attrs['aria-label'], undefined, 'the compact card also omits a pending location announcement');
+    host.dataset.weatherGeoPending = 'true'; api.sync(host);
+    assert.deepEqual([preview, picker, hero].map(item => item.textContent), ['', '', ''], 'the menu toolbar owns the active GPS notice');
+    delete host.dataset.weatherGeoPending;
     host.dataset.weatherAreaState = 'unavailable'; api.sync(host);
     assert.equal(hero.textContent, `${lang}:unavailable`);
     host.dataset.weatherResolvedLocationLabel = 'Düsseldorf - Benrath'; api.sync(host);
@@ -2981,7 +3004,7 @@ test('both header Moon views paint a compact halo only after the lunar disk is r
 test('weather menu publishes a transition even when the widget updated its dataset first', async () => {
   const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
   const declaration = source.match(/  function syncHeaderWeatherExpandedState\([^)]*\) \{[\s\S]*?\n  \}/)[0];
-  const active = new Set(), events = [], focused = [], frames = new Map(), startingStates = [];
+  const active = new Set(), events = [], focused = [], frames = new Map(), startingStates = [], refreshed = [];
   let nextFrame = 0;
   const viewport = { innerWidth: 390,
     requestAnimationFrame: callback => { frames.set(++nextFrame, callback); return nextFrame; },
@@ -3001,9 +3024,11 @@ test('weather menu publishes a transition even when the widget updated its datas
     'document', 'window', 'emitHeaderWeatherEvent', 'syncHeaderWeatherDropdownPlacement',
     'applyHeaderWeatherSkyBackdrop',
     'syncHeaderWeatherShootingStars', 'syncHeaderWeatherToggleArrow',
+    'scheduleHeaderWeatherReadingsSync', 'syncHeaderWeatherCachedOrbPhase',
     `${declaration}\nreturn syncHeaderWeatherExpandedState;`,
   )({ body, activeElement: body }, viewport,
-    (type, expanded) => events.push([type, expanded]), () => {}, () => {}, () => {}, () => {});
+    (type, expanded) => events.push([type, expanded]), () => {}, () => {}, () => {}, () => {},
+    target => refreshed.push(['readings', target]), target => refreshed.push(['orb', target]));
   const attributes = new Map();
   const element = selector => ({
     isConnected: true,
@@ -3045,6 +3070,7 @@ test('weather menu publishes a transition even when the widget updated its datas
   sync(host);
   paintFrame();
   assert.equal(header.hasAttribute('data-weather-curtain-open'), false, 'a pending opening cannot resurrect the curtain');
+  assert.deepEqual(refreshed, [['readings', host], ['orb', host]], 'only closing a visible curtain refreshes the preview');
 });
 
 test('a late curtain timer keeps the exiting panel while its opacity is still changing', async () => {
@@ -3100,12 +3126,13 @@ test('a late curtain timer keeps the exiting panel while its opacity is still ch
 test('mobile weather menu uses the visual viewport with the header collapsed', async () => {
   const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
   const declaration = source.match(/  function syncHeaderWeatherDropdownPlacement\([^)]*\) \{[\s\S]*?\n  \}/)[0];
-  const position = new Map();
+  const frameStyle = new Map(), panelStyle = new Map();
+  const style = values => ({
+    getPropertyValue: name => values.get(name),
+    setProperty: (name, value) => values.set(name, value),
+  });
   const parent = { offsetHeight: 80, getBoundingClientRect: () => ({ top: 65, height: 80 }) };
-  const dropdown = { offsetParent: parent, style: {
-    getPropertyValue: name => position.get(name),
-    setProperty: (name, value) => position.set(name, value),
-  } };
+  const dropdown = { parentElement: { offsetParent: parent, style: style(frameStyle) }, style: style(panelStyle) };
   const row = { getBoundingClientRect: () => ({ width: 390, height: 40, bottom: 194 }) };
   const headerProperties = new Map(), headerAttributes = new Set();
   const header = { ...row, offsetHeight: 184, querySelectorAll: () => [row],
@@ -3120,12 +3147,20 @@ test('mobile weather menu uses the visual viewport with the header collapsed', a
   };
   const sync = new Function('window', `${declaration}\nreturn syncHeaderWeatherDropdownPlacement;`)(window);
   sync(host);
-  assert.deepEqual(Object.fromEntries(position), { top: '-31.00px', 'max-height': '480.00px' });
+  // The frame leaves 16px above the panel and the panel leaves 10px below.
+  assert.equal(frameStyle.get('top'), '-25.00px');
+  assert.equal(panelStyle.get('max-height'), '474.00px');
+  window.visualViewport.height = 330; // keyboard opens without changing viewport width
+  sync(host);
+  assert.equal(frameStyle.get('top'), '-25.00px');
+  assert.equal(panelStyle.get('max-height'), '304.00px');
+  window.visualViewport.height = 500;
   assert.equal(headerProperties.get('--weather-curtain-distance'), '184px');
 
   window.innerWidth = 1440;
   sync(host);
-  assert.deepEqual(Object.fromEntries(position), { top: '139.00px', 'max-height': 'min(78dvh, 310.00px)' });
+  assert.equal(frameStyle.get('top'), '145.00px');
+  assert.equal(panelStyle.get('max-height'), 'min(78dvh, 304.00px)');
 });
 
 test('weather menu arrow stays inside its pill and animates only actual expanded-state changes', async t => {

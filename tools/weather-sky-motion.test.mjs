@@ -686,3 +686,32 @@ test('the actual shell passes physical sky visibility to both source lifecycles 
   assert.equal(times.at(-1), selectedTime);
   assert.equal(satellite.at(-1).scene.appearanceTimeMs, selectedTime);
 });
+
+test('subpixel sky movement reuses the measured lane across 120 display callbacks', () => {
+  const h = motionHarness();
+  applySkyPosition(h.overlay, { sky: { x: .5, y: .4 } });
+  h.advance(1000);
+  applySkyPosition(h.overlay, { sky: { x: .5004, y: .4004 } });
+  h.overlay.getBoundingClientRect = () => assert.fail('forced layout between clock updates');
+  let lastX = .501;
+  for (let frame = 0; frame < 120; frame++) {
+    h.advance(1000 / 120);
+    const center = skyOpticalCenter(h.overlay);
+    assert.ok(center.x <= lastX);
+    lastX = center.x;
+  }
+  assert.ok(Math.abs(lastX - .4996) < .00001);
+});
+
+test('a dense deck dims the disc continuously and local optical depth only affects current weather', () => {
+  const geo = { latitude: 51.65, longitude: 7.8, timeMs: Date.parse('2026-12-17T11:30:00Z') };
+  const disc = (cover, tau, context = geo) => withSkyPresentation(presentation(true), context, astronomy, {
+    mode: 'overcast', starCloudCover: cover, columnOpticalThickness: tau,
+  }).sun;
+  assert.equal(disc(.5, 10.78).opacity, disc(0).opacity);
+  assert.ok(disc(.75).opacity > disc(.88).opacity);
+  assert.ok(disc(.88).opacity > disc(.94).opacity);
+  assert.ok(disc(.94).opacity < .01);
+  assert.equal(disc(.88, 10.78).active, false);
+  assert.equal(disc(.88, 10.78, { ...geo, appearanceTimeMs: geo.timeMs }).opacity, disc(.88).opacity);
+});

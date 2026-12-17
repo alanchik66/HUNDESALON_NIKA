@@ -78,6 +78,22 @@ body:has(#console:not([hidden])) .notice:not(:empty) { position: fixed; bottom: 
 .feature-table th { color: var(--muted); font-size: .82rem; font-weight: 600; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .feature-table td { padding: 14px 0; vertical-align: middle; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .feature-table tr:last-child td { border-bottom: 0; }
+.booking-settings { min-width: 0; margin: 20px 0; padding: 10px clamp(12px, 2vw, 22px) 18px; border: 1px solid var(--field-border); border-radius: 14px; background: var(--field); }
+.booking-settings > legend { padding-inline: 8px; font-size: 1.15rem; font-weight: 650; }
+#booking-current, #booking-draft { color: #ffda95; font-size: .92rem; font-weight: 600; }
+#booking-current[data-stage='open'] { color: #abe9c1; }
+.booking-hidden { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px; margin-top: 12px; border-radius: 8px; background: #45221f; color: #ffd1c1; font-size: .9rem; }
+.booking-hidden p { flex: 1 1 300px; }
+.booking-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin-block: 16px 10px; }
+.booking-modes { min-width: 0; margin: 0; padding: 0; border: 0; }
+.booking-modes legend { padding: 0; margin-bottom: 6px; font-size: .9rem; font-weight: 600; }
+.booking-modes > div { display: grid; grid-template-columns: 2fr 3fr; gap: 6px; }
+.booking-modes label { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 6px; border: 1px solid var(--field-border); border-radius: 8px; cursor: pointer; }
+.booking-modes label:has(:checked) { background: var(--forest); border-color: #abe9c1; }
+.booking-modes label:has(:focus-visible) { outline: 2px solid #ffda95; outline-offset: 2px; }
+.booking-modes input[type='radio'] { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: #abe9c1; outline: none; }
+.booking-settings .form-actions { margin-top: 14px; }
+.booking-settings .primary:enabled { border-color: #abe9c1; }
 .priority-setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; padding: 12px 15px; background: var(--inset); border-left: 3px solid #51745d; border-radius: 4px 10px 10px 4px; }
 .priority-setting .switch { flex-shrink: 0; }
 .feature-table .group-col { width: 20%; }
@@ -165,6 +181,9 @@ dialog form > label { margin: 20px 0 14px; }
 .admin-glass-area .workspace .panel-head h2 { color: var(--gold-face); }
 
 @media (max-width: 720px) {
+  .booking-options { grid-template-columns: minmax(0, 1fr); }
+  .booking-settings .form-actions button { flex: 1 1 auto; }
+  #booking-draft:not(:empty) { order: -1; width: 100%; }
   .page-workspace { grid-template-columns: minmax(0, 1fr); }
   .page-navigator { padding: 10px; }
   .page-mobile-select { display: grid; }

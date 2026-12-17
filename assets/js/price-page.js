@@ -7,15 +7,28 @@
 
   if (!root || !modal) return;
   const isPriceBookingFlow = modal.hasAttribute('data-price-booking-flow');
+  // The section switch can remove the booking link while the catalog stays public.
+  const bookingHidden = document.documentElement.dataset.bookingStage === 'hidden' ||
+    document.documentElement.dataset.disabledSections?.split(/\s+/).includes('booking');
+  const modalBooking = bookingHidden ? null : modal.querySelector('[data-price-modal-booking]');
 
   const lang = (() => {
     const value = document.documentElement.lang || 'en';
     return ['de', 'en', 'ru', 'uk'].includes(value) ? value : 'en';
   })();
 
-  const locale = { ...(catalog.locales[lang] || catalog.locales.en) };
+  const defaultLocale = catalog.locales[lang] || catalog.locales.en;
+  const locale = { ...defaultLocale };
   for (const field of document.querySelector('#price-editorial-copy')?.content.querySelectorAll('[data-price-copy]') || []) {
     locale[field.dataset.priceCopy] = field.textContent;
+  }
+  if (!modalBooking && locale.heroLead === defaultLocale.heroLead) {
+    locale.heroLead = {
+      de: 'Wählen Sie eine Kategorie, eine Rasse und eine Leistung aus, um den voraussichtlichen Preis zu sehen.',
+      en: 'Choose a category, breed and service to see the estimated price.',
+      ru: 'Выберите категорию, породу и услугу, чтобы увидеть ориентировочную стоимость.',
+      uk: 'Виберіть категорію, породу й послугу, щоб побачити орієнтовну вартість.',
+    }[lang];
   }
   const flowCopy = {
     de: { next: 'Weiter', species: 'Tierart auswählen' },
@@ -1158,7 +1171,6 @@
   const modalTitle = modal.querySelector('[data-price-modal-title]');
   const modalKicker = modal.querySelector('[data-price-modal-kicker]');
   const modalSummary = modal.querySelector('[data-price-modal-summary]');
-  const modalBooking = modal.querySelector('[data-price-modal-booking]');
   const modalClose = modal.querySelector('[data-price-modal-close]');
   const modalContent = modal.querySelector('.price-category-modal__content');
   modalContent?.classList.add('price-category-modal--compact');
@@ -1320,6 +1332,12 @@
     modalServiceConditionsBookingSlot.appendChild(modalBooking);
     modalBooking.classList.add('price-category-modal__service-conditions-register');
     modalBookingFooter?.remove();
+  } else if (!modalBooking && isPriceBookingFlow) {
+    modal.querySelector('.price-category-modal__footer')?.remove();
+    const heading = document.createElement('h2');
+    heading.className = 'price-catalog-heading';
+    heading.textContent = locale.heroKicker;
+    modal.querySelector('.step-indicator')?.replaceWith(heading);
   }
 
   const modalCopy = {
@@ -1633,10 +1651,11 @@
     }
     if (modalSelectionControls) modalSelectionControls.hidden = informationMode;
     if (modalSelectionHeader) modalSelectionHeader.hidden = informationMode;
-    if (modalServiceConditionsConsentWrap) modalServiceConditionsConsentWrap.hidden = !hasSelectedServices;
+    const needsConsent = Boolean(modalBooking && hasSelectedServices);
+    if (modalServiceConditionsConsentWrap) modalServiceConditionsConsentWrap.hidden = !needsConsent;
     if (modalServiceConditionsConsentLabel) modalServiceConditionsConsentLabel.textContent = conditions.consentLabel || '';
-    if (modalServiceConditionsConsent) modalServiceConditionsConsent.required = hasSelectedServices;
-    if (!hasSelectedServices) resetServiceConditionsConsent();
+    if (modalServiceConditionsConsent) modalServiceConditionsConsent.required = needsConsent;
+    if (!needsConsent) resetServiceConditionsConsent();
     const serviceLabels = selectedServices.map(service => service.label).filter(Boolean);
     if (modalBooking) modalBooking.hidden = informationMode;
     if (modalServiceConditionsKicker) modalServiceConditionsKicker.textContent = informationMode
@@ -1764,7 +1783,7 @@
   };
 
   const updateModalQuote = (category, primaryServices, additionalServices = []) => {
-    if (!bookingCatalog || !modalBreedSelect || !modalSelectedPrice || !modalBooking) return;
+    if (!bookingCatalog || !modalBreedSelect || !modalSelectedPrice) return;
     const sourceCategoryId = category.sourceId || category.id;
     const selectedBreed = bookingCatalog.getBreed(modalBreedSelect.value);
     const selectedPrimaryServices = getSelectedServices(primaryServices, modalServiceOptions);
@@ -1828,6 +1847,9 @@
       modalCalculationNote.textContent = calculationNotes.join(' ');
       modalCalculationNote.hidden = !calculationNotes.length;
     }
+    updateServiceConditions(category, selectedBreed, selectedServices, priceText, selectedPrimaryServices, selectedAdditionalServices);
+    if (!modalBooking) return;
+
     const firstService = selectedServices[0];
     const selectionSignature = `${category.id}|${modalBreedSelect.value}|${selectedServices.map(service => service.id).join(',')}`;
     if (selectionSignature !== registrationSelectionSignature) {
@@ -1848,7 +1870,6 @@
     modalBooking.dataset.bookingPromotionPrice = dentalDiscountAmount > 0 ? `−${formatExactAmount(dentalDiscountAmount)}` : '';
     modalBooking.dataset.bookingDentalWeightValid = String(dentalWeightValid);
     modalBooking.dataset.bookingPetSpecies = getPetSpecies(category, selectedBreed).key;
-    updateServiceConditions(category, selectedBreed, selectedServices, priceText, selectedPrimaryServices, selectedAdditionalServices);
     const hasConsent = Boolean(modalServiceConditionsConsent?.checked);
     modalBooking.setAttribute('aria-disabled', String(!selectedServices.length || !dentalWeightValid || !hasConsent));
     modalBooking.tabIndex = selectedServices.length ? 0 : -1;
@@ -1927,7 +1948,7 @@
   });
 
   const updateModalBookingSelection = (category, preferredBreedIndex = null, preferredServiceIndex = null, selectionMode = 'primary') => {
-    if (!bookingCatalog || !modalBreedSelect || !modalServiceOptions || !modalSelectedPrice || !modalBooking) return;
+    if (!bookingCatalog || !modalBreedSelect || !modalServiceOptions || !modalSelectedPrice) return;
     const sourceCategoryId = category.sourceId || category.id;
     const bookingCategory = bookingCatalog.getCategory(sourceCategoryId);
     if (!bookingCategory) return;

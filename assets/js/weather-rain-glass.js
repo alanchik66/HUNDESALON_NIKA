@@ -54,36 +54,27 @@ function paintRivulet(context, x, y, radius, length, angle, opacity) {
   context.fill();
 }
 
-function paintBead(context, x, y, rx, ry, bend, sparkle, opacity) {
-  const rim = context.createLinearGradient(x - rx * (.24 + bend * .26), y - ry, x + rx * (.36 - bend * .17), y + ry);
-  rim.addColorStop(0, `rgba(10,20,23,${opacity * .57})`);
-  rim.addColorStop(.21, `rgba(31,53,54,${opacity * .19})`);
-  rim.addColorStop(.40, 'rgba(103,140,132,0)');
-  rim.addColorStop(.58, 'rgba(151,184,177,0)');
-  rim.addColorStop(.75, `rgba(136,169,163,${opacity * .17})`);
-  rim.addColorStop(.91, `rgba(213,232,225,${opacity * (.43 + sparkle * .24)})`);
-  rim.addColorStop(1, `rgba(154,187,183,${opacity * .14})`);
-  context.fillStyle = rim;
+function paintWetContact(context, x, y, rx, ry, bend, sparkle, opacity) {
+  const width = rx * .58, height = ry * .83;
+  const sheen = context.createLinearGradient(x - width * .23, y - height, x + width * .28, y + height);
+  sheen.addColorStop(0, 'rgba(144,178,177,0)');
+  sheen.addColorStop(.28, `rgba(144,178,177,${opacity * .07})`);
+  sheen.addColorStop(.56, `rgba(174,199,196,${opacity * (.16 + sparkle * .10)})`);
+  sheen.addColorStop(.79, `rgba(154,183,181,${opacity * .10})`);
+  sheen.addColorStop(1, 'rgba(154,183,181,0)');
   if (rx < .94) {
-    ellipse(context, x, y, rx, ry, bend, rim);
+    ellipse(context, x, y, width, height, bend, sheen);
     return;
   }
+  context.fillStyle = sheen;
   context.beginPath();
-  context.moveTo(x + rx * bend * .42, y - ry);
-  context.bezierCurveTo(x + rx * .64, y - ry * .98, x + rx * 1.07, y - ry * (.48 - bend * .33), x + rx, y + ry * bend * .36);
-  context.bezierCurveTo(x + rx * .92, y + ry * .68, x + rx * .38, y + ry * .98, x - rx * bend * .43, y + ry);
-  context.bezierCurveTo(x - rx * .63, y + ry * .99, x - rx * .99, y + ry * (.54 + bend * .3), x - rx, y - ry * bend * .31);
-  context.bezierCurveTo(x - rx * 1.05, y - ry * .54, x - rx * .55, y - ry * .93, x + rx * bend * .42, y - ry);
+  context.moveTo(x - width * bend, y - height);
+  context.bezierCurveTo(x + width * .54, y - height, x + width, y - height * .32, x + width, y + height * .21);
+  context.bezierCurveTo(x + width, y + height * .72, x + width * .39, y + height, x, y + height);
+  context.bezierCurveTo(x - width * .59, y + height, x - width, y + height * .53, x - width, y + height * .1);
+  context.bezierCurveTo(x - width, y - height * .45, x - width * .54, y - height * .86, x - width * bend, y - height);
   context.closePath();
   context.fill();
-  if (rx > 1.32) {
-    ellipse(context, x + rx * (.24 + bend * .29), y + ry * .72, rx * (.21 + sparkle * .16), ry * .104, -.22 - bend * .6,
-      `rgba(218,237,230,${opacity * (.19 + sparkle * .23)})`);
-  }
-  if (rx > 2.15) {
-    ellipse(context, x - rx * .46, y - ry * (.52 + sparkle * .12), rx * .16, ry * .086, -.53 + bend * .5,
-      `rgba(207,227,226,${opacity * .24})`);
-  }
 }
 
 /** Optical foreground for wet glass. The existing scene stays visible through the beads. */
@@ -92,7 +83,7 @@ export function paintRainGlass(context, width, height, elapsed,
   if (!(width > 0 && height > 0 && Number.isFinite(elapsed) && elapsed >= 0 && strength > 0 && opacity > 0)) return;
   const amount = clamp(strength, 0, 1);
   const profile = compact ? surfaces.compact : surface === 'header' ? surfaces.header : surface === 'menu' ? surfaces.menu : surfaces.default;
-  const contrast = clamp(opacity, 0, 1);
+  const contrast = .46 * clamp(opacity, 0, 1);
   const count = clamp(Math.round(width * height / profile.areaPerDrop * (.58 + amount)), profile.min, profile.max);
   for (let index = 0; index < count; index++) {
     const key = seed + Math.imul(index + 1, 0x9e3779b9);
@@ -123,7 +114,7 @@ export function paintRainGlass(context, width, height, elapsed,
     const rx = radius * spread * (1 - stretch * .35);
     const ry = radius * ((.88 + sparkle * .19) / spread + stretch);
     if (run > 1.1) paintRivulet(context, x, y, rx, Math.min(run, ry * 6.2, profile.trail), angle, beadOpacity);
-    paintBead(context, x, y, rx, ry, bend, sparkle, beadOpacity);
+    paintWetContact(context, x, y, rx, ry, bend, sparkle, beadOpacity);
     if (impact < 1 && radius > 1.57) paintImpact(context, x, y, radius, angle, impact, beadOpacity);
   }
 }

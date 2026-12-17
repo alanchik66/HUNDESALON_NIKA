@@ -9,7 +9,7 @@ import { managedSiteResponse } from './public-site-settings.js';
 import { onRequest as middleware } from '../_middleware.js';
 import { hashPaymentStatusToken } from './payment-config.js';
 import { createPaymentOrder } from './payment-orders.js';
-import { readSiteSettings, saveSettingsChange, sectionForPath, settingsSnapshot } from './site-settings.js';
+import { bookingOpenFor, readSiteSettings, saveSettingsChange, sectionForPath, settingsSnapshot } from './site-settings.js';
 
 const origin = 'https://hundesalon-nika.com';
 const ownerOrigin = 'http://127.0.0.1:8796';
@@ -481,6 +481,60 @@ test('disabling bookings preserves only the authorized status view for existing 
   assert.equal(handlers.has('script[src]'), false, 'ordinary booking retains consented analytics');
 });
 
+test('booking pause is revisioned, independent of price visibility and enforced on every request', async () => {
+  const env = fixture();
+  const status = (method = 'GET') => middleware({
+    env, request: req('/config/booking-status.json', method),
+    next: () => assert.fail('never serve a stale static flag'),
+  });
+  let state = await readSiteSettings(env);
+  assert.equal(state.bookingStage, bookingIsOpen ? 'open' : 'entry');
+  for (const bookingStage of ['hidden', '', 'OPEN', true, null, {}, ['open']]) {
+    assert.equal((await saveSettingsChange(env, state, { revision: 0, bookingStage })).status, 400);
+  }
+  assert.equal((await saveSettingsChange(env, state, { revision: 0, bookingStage: 'open', matte: 50 })).status, 400);
+  const change = async patch => {
+    const result = await saveSettingsChange(env, state, { revision: state.revision, ...patch });
+    assert.equal(result.status, 200);
+    state = await readSiteSettings(env);
+    assert.deepEqual(result.state, state);
+  };
+  for (const stage of ['entry', 'pet', 'schedule', 'contacts', 'submit', 'open']) {
+    await change({ bookingStage: stage });
+    assert.equal(settingsSnapshot(state).bookingStage, stage);
+    const response = await status();
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    assert.deepEqual(await response.json(), { open: stage === 'open', stage });
+    assert.equal(await bookingOpenFor(env), stage === 'open');
+    for (const lang of ['de', 'en', 'ru', 'uk']) {
+      const request = req('/' + lang + '/onlayn-bronirovanie');
+      const page = await managedSiteResponse(
+        { env, request, next: () => new Response('booking app') }, new URL(request.url)
+      );
+      assert.equal(page.status, 200);
+      assert.equal((await page.text()) === 'booking app', stage !== 'entry');
+    }
+  }
+  assert.equal((await status('HEAD')).body, null);
+  assert.equal((await status('POST')).status, 405);
+  await change({ key: 'booking', enabled: false });
+  assert.deepEqual(await (await status()).json(), { open: false, stage: 'hidden' });
+  assert.equal(await bookingOpenFor(env), false);
+  assert.equal((await saveSettingsChange(env, state, { revision: 0, bookingStage: 'open' })).status, 409);
+  await change({ bookingStage: 'submit' });
+  await change({ key: 'booking', enabled: true });
+  await change({ key: 'shop', enabled: false });
+  await change({ matte: 40 });
+  assert.equal(settingsSnapshot(state).settings.find(row => row.key === 'prices').enabled, true);
+  assert.deepEqual(await (await status()).json(), { open: false, stage: 'submit' });
+  env.CHAT_DB.sqlite.exec("UPDATE site_settings SET payload = '{\"bookingStage\":\"invalid\"}' WHERE id = 1");
+  assert.equal(await bookingOpenFor(env), false);
+  env.CHAT_DB.sqlite.exec('DROP TABLE site_settings');
+  assert.equal(await bookingOpenFor(env), false);
+  assert.equal((await status()).status, 503);
+});
+
 test('material persists independently of booking and rejects invalid or stale edits', async () => {
   const env = fixture();
   let state = await readSiteSettings(env);
@@ -533,6 +587,11 @@ test('closed booking publishes a localized canonical notice only while the booki
         assert.ok(html.includes('hreflang="' + alternate + '" href="' + origin + bookingPath(target) + '"'));
       }
       assert.match(html, /<dialog open/);
+      const source = readFileSync(new URL(`../../${locale}/index.html`, import.meta.url), 'utf8');
+      const contacts = source.match(/<div class="footer-socials">([\s\S]*?)<\/div>/)[1];
+      for (const [, href] of contacts.matchAll(/href="([^"]+)"/g)) {
+        assert.ok(html.includes('href="' + (href === 'social.html' ? '/' + locale + '/' : '') + href + '"'));
+      }
       assert.doesNotMatch(html, /<form|booking-form|stripe|analytics|turnstile/i);
     }
     const head = await visit(path, origin, 'HEAD');
@@ -543,7 +602,12 @@ test('closed booking publishes a localized canonical notice only while the booki
     }
     assert.equal((await visit(path + '?from=campaign')).headers.get('X-Robots-Tag'), 'noindex, nofollow');
   }
-  await saveSettingsChange(env, state, { revision: state.revision, key: 'booking', enabled: false });
+  const hidden = await saveSettingsChange(env, state, { revision: state.revision, key: 'social', enabled: false });
+  const visibleContacts = await (await visit(bookingPath('ru'))).text();
+  assert.doesNotMatch(visibleContacts, /href="\/ru\/social\.html"/);
+  assert.match(visibleContacts, /href="tel:/);
+  assert.match(visibleContacts, /href="mailto:/);
+  await saveSettingsChange(env, hidden.state, { revision: hidden.state.revision, key: 'booking', enabled: false });
   assert.doesNotMatch(await (await visit('/sitemap.xml')).text(), /onlayn-bronirovanie/);
   for (const locale of locales) {
     assert.equal((await visit(bookingPath(locale))).status, 404);

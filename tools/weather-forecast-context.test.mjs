@@ -4,14 +4,343 @@ import { readFile } from 'node:fs/promises';
 import { parse } from 'espree';
 import {
   buildForecastSlots, resolveForecastCloudCover, resolveForecastNoonMs, resolveForecastSceneMeta, resolveForecastTileWeather,
-  forecastTileSceneProps, buildForecastSceneContext, formatWeatherObservationTime, forecastPeriodLabel, forecastSlotForPeriod,
+  forecastTileSceneProps, buildForecastSceneContext, formatWeatherObservationTime, weatherTimeLabel, forecastPeriodLabel, forecastSlotForPeriod,
   renderWeatherForecastTile, buildForecastHourEntries, forecastSlotForHour, formatWeatherForecastHour,
+  weatherHourIcon, createWeatherHourRuler, describeWeatherWind, renderWeatherWindReading, renderWeatherLocationProgress, renderWeatherSceneFallback,
 } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
-import { resolveCloudAppearance, cloudWind } from '../assets/js/weather-cloud-motion.js';
+import * as cloudMotion from '../assets/js/weather-cloud-motion.js';
+import { headerWeatherRainOptions } from '../assets/js/header-weather-rain-integration.js';
+import { hailParticleDiameter, hailScreenDiameter, normalizePrecipitationWind, precipitationFallTrack, precipitationTerminalMps,
+  rainExposureSeconds, reducedRainSpeedRatio } from '../assets/js/weather-precipitation-motion.js';
 import { solarPosition } from '../assets/js/weather-solar-time.js';
 
+const { resolveCloudAppearance, cloudWind } = cloudMotion;
 const filenames = ['widget.mjs', 'header-preview.mjs', 'header-dropdown.mjs'];
 const locales = ['ru', 'uk', 'de', 'en'];
+
+test('wind compass points toward the wind source and keeps missing direction distinct from north and calm', () => {
+  const cases = [
+    [0, 'n', 'Северный ветер'], [90, 'e', 'Восточный ветер'],
+    [180, 's', 'Южный ветер'], [270, 'w', 'Западный ветер'],
+    [315, 'nw', 'Северо-западный ветер'], [360, 'n', 'Северный ветер'],
+  ];
+  for (const [heading, sector, label] of cases) {
+    const wind = describeWeatherWind({ wind_kph: 27, wind_degree: heading }, 'ru');
+    assert.deepEqual([wind.sector, wind.bearing, wind.label], [sector, heading % 360, label]);
+  }
+  assert.equal(describeWeatherWind({ wind_kph: 27, wind_degree: 90 }, 'de').short, 'O');
+  assert.equal(describeWeatherWind({ wind_kph: 27, wind_degree: 90 }, 'uk').label, 'Східний вітер');
+  assert.equal(describeWeatherWind({ wind_kph: 27, wind_degree: 90 }, 'en').label, 'East wind');
+  for (const invalid of [undefined, null, '', ' ', false, -1, 361, Infinity]) {
+    const wind = describeWeatherWind({ wind_kph: 27, wind_degree: invalid }, 'ru');
+    assert.equal(wind.sector, 'unavailable');
+    assert.equal(wind.bearing, undefined);
+  }
+  assert.equal(describeWeatherWind({ wind_kph: 0, wind_degree: 180 }, 'ru').sector, 'calm');
+});
+
+test('the expanded wind reading keeps speed and a localized accessible compass together', () => {
+  const element = (type, props) => ({ type, props });
+  const wind = describeWeatherWind({ wind_kph: 27, wind_degree: 270 }, 'ru');
+  const reading = renderWeatherWindReading({ jsx: element, jsxs: element }, wind, '27 km/h', true);
+  const [speed, compass] = reading.props.children;
+  assert.equal(speed.props.children, '27 km/h');
+  assert.equal(compass.props.role, 'img');
+  assert.equal(compass.props['aria-label'], 'Западный ветер');
+  assert.equal(compass.props['data-weather-wind-bearing'], 270);
+  const [dial, point] = compass.props.children;
+  assert.equal(dial.type, 'svg');
+  assert.equal(dial.props['aria-hidden'], 'true');
+  assert.equal(dial.props.children.find(child => child.type === 'g').props.transform, 'rotate(270 12 12)');
+  assert.equal(point.props.children, 'Западный ветер');
+  const needle = dial.props.children.find(child => child.type === 'g');
+  const facets = needle.props.children.props.children;
+  assert.ok(new Set(facets.map(child => child.props.fill)).size >= 4);
+  assert.ok(facets.some(child => child.props.fill === '#DD0311' && child.props.fillOpacity === .78));
+  const diagonal = describeWeatherWind({ wind_kph: 27, wind_degree: 225 }, 'ru');
+  const diagonalReading = renderWeatherWindReading({ jsx: element, jsxs: element }, diagonal, '27 km/h', true);
+  assert.equal(diagonalReading.props.children[1].props.children[1].props.children, 'Юго-западный ветер');
+
+  for (const speedKph of [0, 27]) {
+    const unknownBearing = describeWeatherWind({ wind_kph: speedKph }, 'ru');
+    const compassWithoutBearing = renderWeatherWindReading({ jsx: element, jsxs: element }, unknownBearing, '0 km/h');
+    const icon = compassWithoutBearing.props.children[1].props.children[0];
+    assert.ok(icon.props.children.every(child => child.type !== 'g'));
+  }
+});
+
+test('the wind needle takes the short arc across north and stops animating with reduced motion', () => {
+  const jsx = (type, props) => ({ type, props });
+  let reduced = false;
+  const animations = [];
+  const needle = {
+    ownerDocument: { defaultView: { matchMedia: () => ({ matches: reduced }) } },
+    animate(frames) {
+      const animation = {
+        frames,
+        effect: { getComputedTiming: () => ({ progress: .5 }) },
+        cancel() { this.cancelled = true; },
+      };
+      animations.push(animation);
+      return animation;
+    },
+  };
+  const pointTo = bearing => {
+    const reading = renderWeatherWindReading({ jsx, jsxs: jsx }, describeWeatherWind({ wind_kph: 27, wind_degree: bearing }, 'ru'), '27 km/h', true);
+    const dial = reading.props.children[1].props.children[0];
+    const outer = dial.props.children.find(child => child.type === 'g');
+    assert.equal(outer.props.transform, `rotate(${bearing} 12 12)`);
+    outer.props.children.props.ref(needle);
+  };
+  pointTo(357.5);
+  pointTo(8.5);
+  assert.deepEqual(animations[0].frames.map(frame => frame.transform), ['rotate(-11deg)', 'rotate(0deg)']);
+  pointTo(27);
+  assert.equal(animations[0].cancelled, true);
+  assert.equal(animations[1].frames[0].transform, 'rotate(-24deg)');
+  reduced = true;
+  pointTo(42.4);
+  assert.equal(animations[1].cancelled, true);
+  assert.equal(animations.length, 2);
+});
+
+test('hourly icons distinguish the complete day, night and precipitation set', async () => {
+  const cases = {
+    sun: { code: 1000 }, moon: { code: 1000, night: true },
+    'partly-day': { code: 1003 }, 'partly-night': { code: 1003, night: true },
+    cloudy: { code: 1006 }, overcast: { code: 1009 }, fog: { code: 1135 },
+    rain: { code: 1183 }, drizzle: { code: 1153 }, downpour: { code: 1195 },
+    freezing: { code: 1198 }, mixed: { code: 1069, wmo: 68 }, snow: { code: 1213 },
+    'wet-snow': { code: 1213, text: 'мокрый снег' }, blizzard: { code: 1117 },
+    hail: { code: 1237, wmo: 89 }, storm: { code: 1273, wmo: 95 },
+    'storm-hail': { code: 1273, wmo: 96 },
+  };
+  for (const [icon, { code, wmo, night, text }] of Object.entries(cases)) {
+    assert.equal(weatherHourIcon({ condition: { code, text }, weatherCode: wmo, is_day: night ? 0 : 1 }), icon);
+    const root = '../assets/images/weather/hourly/';
+    const [still, motion] = await Promise.all([
+      readFile(new URL(`${root}${icon}.svg`, import.meta.url), 'utf8'),
+      readFile(new URL(`${root}motion/${icon}.svg`, import.meta.url), 'utf8'),
+    ]);
+    assert.match(still, /<(?:linear|radial)Gradient\b/);
+    assert.match(motion, /<animate(?:Transform)?\b|\banimation\s*:/);
+  }
+  assert.equal(weatherHourIcon({ condition: { code: 9999 } }), null);
+});
+
+test('hourly rain uses this hour’s rate or weather code, never probability or a longer accumulation', () => {
+  const cloudy = { weatherCode: 3, condition: { code: 1009 }, is_day: 0 };
+  const icon = fields => weatherHourIcon({ ...cloudy, ...fields });
+  assert.equal(icon({ precip_mm: .4, precipitationIntervalSeconds: 3600 }), 'rain');
+  assert.equal(icon({ precipitationRateMmPerHour: '0.1' }), 'rain');
+  assert.equal(icon({ precip_mm: 8 }), 'downpour');
+  for (const [weatherCode, expected] of [[51, 'drizzle'], [61, 'rain'], [63, 'rain'], [80, 'downpour'], [82, 'downpour']]) {
+    assert.equal(icon({ weatherCode, precip_mm: null }), expected);
+  }
+  for (const precip_mm of [null, 0, -1, '', 'not measured', false]) {
+    assert.equal(icon({ precip_mm, chance_of_rain: 100, pop: 1, totalprecip_mm: 9 }), 'overcast');
+  }
+  assert.equal(icon({ precip_mm: 4, precipitationIntervalSeconds: 21600 }), 'overcast');
+  assert.equal(icon({ precip_mm: 1, weatherCode: 73 }), 'snow');
+  assert.equal(icon({ precip_mm: 1, precipitationKind: 'snow' }), 'snow');
+  assert.equal(icon({ precip_mm: 1, condition: { code: 1279 } }), 'snow');
+  assert.equal(icon({ precip_mm: 1, weatherCode: 68 }), 'mixed');
+  assert.equal(icon({ precip_mm: 1, weatherCode: 89 }), 'hail');
+});
+
+test('a cloudy hour projects its own precipitation into the menu and tile without changing the observation', () => {
+  const cloudy = { timeMs: 1000, weatherCode: 3, condition: { code: 1009, text: 'Overcast' }, cloud: 96 };
+  for (const [fields, icon, sky, rain] of [
+    [{ precip_mm: .4, precipitationIntervalSeconds: 3600 }, 'rain', 'rain', 'rain'],
+    [{ precipitationRateMmPerHour: 8 }, 'downpour', 'rain', 'rain'],
+    [{ precipitationKind: 'drizzle' }, 'drizzle', 'rain', 'drizzle'],
+    [{ precipitationKind: 'snow', precip_mm: 1 }, 'snow', 'snow', 'none'],
+    [{ precip_mm: 0, chance_of_rain: 100 }, 'overcast', 'overcast', 'none'],
+    [{ precip_mm: 4, precipitationIntervalSeconds: 21600 }, 'overcast', 'overcast', 'none'],
+  ]) {
+    const hour = { ...cloudy, ...fields };
+    const slot = forecastSlotForHour([hour], hour.timeMs);
+    const tile = forecastTileSceneProps(slot);
+    const menu = headerWeatherRainOptions(null, slot);
+    assert.equal(weatherHourIcon(hour), icon);
+    assert.equal(tile['data-forecast-weather'], sky);
+    assert.equal(tile['data-forecast-cloud'], 96);
+    assert.equal(menu.kind, rain);
+    if (icon === 'rain') assert.equal(menu.precipitationMm, .4);
+    if (icon === 'downpour') assert.equal(tile['data-forecast-rain-tier'], 3);
+    assert.equal(hour.weatherCode, 3);
+    assert.equal(hour.condition.code, 1009);
+    assert.equal(headerWeatherRainOptions(null, null, { current: hour, weatherMeta: hour }).kind, 'none');
+  }
+});
+
+test('all forecast hours offer an inline icon with a lazily loaded still fallback away from the selected slot', () => {
+  const illustrations = [], targets = [];
+  const element = (type, props) => {
+    if (props['data-forecast-hour'] != null) targets.push(props);
+    if (props.className === 'weather-hour-ruler__illustration') illustrations.push(props.children);
+    return { type, props };
+  };
+  const React = {
+    useMemo: create => create(), useRef: current => ({ current }),
+    useState: create => [create(), () => {}],
+    useId: () => 'hourly-title', useEffect() {}, useLayoutEffect() {},
+  };
+  const render = createWeatherHourRuler(React, { jsx: element, jsxs: element });
+  const start = Date.UTC(2026, 11, 11);
+  const entries = Array.from({ length: 10 }, (_, index) => ({
+    date: '2026-12-11', timeMs: start + index * 3_600_000, temp_c: 5, wind_kph: 18, wind_degree: 270,
+    ...(index === 0 ? { condition: { code: 1009 }, precip_mm: .4, is_day: 0 } : { condition: { code: 1183 } }),
+  }));
+  render({ entries, initialTimeMs: start, locale: 'ru', timeZone: 'Europe/Berlin', conditionLabel: () => 'Дождь' });
+  assert.equal(illustrations.length, entries.length);
+  for (const [index, [image, host]] of illustrations.entries()) {
+    assert.equal(host.props['data-hour-icon'], 'rain');
+    assert.equal(host.props['data-hour-rain-tier'], 1);
+    assert.equal(host.props['data-hour-wind-kph'], 18);
+    assert.equal(host.props['data-hour-wind-degree'], 270);
+    assert.match(image.props.src, /\/hourly\/overcast\.svg/);
+    assert.equal(image.props.width, 32);
+    assert.equal(image.props.height, 32);
+    assert.equal(image.props.loading, index <= 2 ? 'eager' : 'lazy');
+  }
+  const extended = Array.from({ length: 120 }, (_, i) => ({ ...entries[0], timeMs: start + i * 3600000 }));
+  targets.length = illustrations.length = 0;
+  render({ entries: extended, initialTimeMs: extended[80].timeMs, locale: 'ru', timeZone: 'Europe/Berlin' });
+  assert.equal(targets.length, 120);
+  assert.ok(targets.every(hour => hour['aria-label']));
+  assert.equal(illustrations.length, 21);
+  assert.ok(targets[80].children && !targets[0].children);
+});
+
+test('a snow tile keeps its local atmospheric sample and distinguishes liquid rate from daily amount', () => {
+  const fields = day => forecastTileSceneProps({ available: true, day });
+  const sample = { weatherCode: 75, temp_c: 0, surfacePressure: 890, totalprecip_mm: 80 };
+  const heavy = fields(sample);
+  assert.equal(heavy['data-forecast-precipitation-form'], 'heavy-snow');
+  assert.equal(heavy['data-forecast-surface-pressure'], 890);
+  assert.equal(heavy['data-forecast-temperature'], 0);
+  assert.equal(heavy['data-forecast-rate'], undefined);
+  assert.equal(fields({ ...sample, precipitationRateMmPerHour: .8 })['data-forecast-rate'], .8);
+  assert.equal(fields({ ...sample, surfacePressure: null, pressure_mb: 950 })['data-forecast-surface-pressure'], undefined);
+});
+
+test('hourly rain projects terminal speed while preserving wind direction and gentler motion', async () => {
+  const source = await readFile(new URL('../3d-weather-codrops-main/src/weather-lifecycle.mjs', import.meta.url), 'utf8');
+  const ast = parse(source, { sourceType: 'module', ecmaVersion: 'latest', range: true });
+  const required = new Set(['hourlyRainUnitsPerMetre', 'hourlyPrecipitationStops',
+    'hourlyParticleWind', 'hourlyFlightCurve', 'planHourlyParticle']);
+  const code = ast.body.filter(node => required.has(node.id?.name ?? node.declarations?.[0]?.id?.name))
+    .map(node => source.slice(...node.range)).join('\n');
+  const plan = new Function('normalizePrecipitationWind', 'precipitationFallTrack', 'precipitationTerminalMps', 'rainExposureSeconds', 'reducedRainSpeedRatio',
+    'hailParticleDiameter', 'hailScreenDiameter', `${code}\nreturn planHourlyParticle;`)(normalizePrecipitationWind, precipitationFallTrack,
+    precipitationTerminalMps, rainExposureSeconds, reducedRainSpeedRatio, hailParticleDiameter, hailScreenDiameter);
+  const flight = (kind, { gentle = false, direction = 0, speed = 0, solid = false } = {}) => {
+    const drop = { kind, solid };
+    const host = { dataset: { hourWindKph: speed, hourWindDegree: direction } };
+    plan({ host, gentle, tier: 1, elapsed: 0, random: () => .5 }, drop);
+    const travel = ([first, , last]) => last.reduce((sum, term) => sum + term, 0) - first[0];
+    return { ...drop, speed: .5 * travel(drop.yCurve) / drop.duration, cross: travel(drop.xCurve) };
+  };
+  const rain = flight('rain');
+  assert.ok(rain.duration > .14 && rain.duration < .15);
+  assert.ok(Math.abs(rain.speed - 86.25) < .01);
+  assert.ok(rain.scale >= 1.25, 'the drop diameter must exceed one CSS pixel at 32px');
+  assert.ok(rain.trail > 2 && rain.trail <= 11);
+  assert.ok(flight('drizzle').trail > 0 && flight('drizzle').trail < rain.trail);
+  assert.equal(flight('rain', { gentle: true }).trail, 0);
+  assert.ok(flight('drizzle').speed < rain.speed * .4);
+  assert.ok(flight('heavy-rain').speed > rain.speed * 1.3);
+  assert.ok(flight('rain', { gentle: true }).speed < rain.speed);
+  assert.ok(flight('rain', { direction: 270, speed: 18 }).cross > 0);
+  assert.ok(flight('rain', { direction: 90, speed: 18 }).cross < 0);
+  for (const kind of ['snow', 'heavy-snow', 'wet-snow', 'hail']) {
+    const solid = flight(kind, { solid: true });
+    assert.ok(Math.abs(solid.speed - 15 * precipitationTerminalMps(kind)) < .01);
+    assert.ok(flight(kind, { solid: true, gentle: true }).speed < solid.speed);
+  }
+  assert.ok(flight('rain', { direction: 270, speed: 80 }).cross > flight('rain', { direction: 270, speed: 36 }).cross);
+  for (const kind of ['rain', 'hail']) {
+    const drop = { kind, solid: kind === 'hail', mass: .9 };
+    const state = { host: { dataset: { hourWindKph: 22, hourWindDegree: 270 } }, tier: 1, elapsed: 0, random: () => .6 };
+    const starts = new Set();
+    for (let pass = 0; pass < 6; pass++) {
+      plan(state, drop);
+      starts.add(Math.round(drop.xCurve[0][0]));
+      state.elapsed += drop.duration;
+    }
+    assert.ok(starts.size > 4, 'each flight must be able to leave its original lane');
+    if (kind === 'hail') {
+      const { scale, duration } = drop;
+      state.host.dataset.hourHailMm = '35';
+      plan(state, drop);
+      assert.ok(drop.scale > scale && drop.duration < duration);
+    }
+  }
+});
+
+test('fallback redistributes drops on invisible iteration boundaries and increases snowfall density', () => {
+  const particles = (code, extra) => renderWeatherSceneFallback((type, props) => props, {
+    layer: 'effects', weatherData: { current: { condition: { code }, ...extra } },
+  }).children[0].children;
+  for (const code of [1183, 1264]) {
+    const first = particles(code)[0];
+    let position = first.style['--rain-x'];
+    const currentTarget = { style: { setProperty(key, value) { assert.equal(key, '--rain-x'); position = value; } } };
+    first.onAnimationIteration({ currentTarget, animationName: 'weatherRecoverySnowTurn' });
+    assert.equal(position, first.style['--rain-x']);
+    first.onAnimationIteration({ currentTarget, animationName: 'weatherRecoveryRain' });
+    assert.notEqual(position, first.style['--rain-x']);
+  }
+  const maximum = list => Math.max(...list.map(drop => parseFloat(drop.style['--rain-size'])));
+  assert.ok(maximum(particles(1264)) < maximum(particles(1264, { hailDiameterMm: 35 })));
+  assert.ok(particles(1225).length >= 2 * particles(1213).length);
+  assert.ok(particles(1117).length >= particles(1225).length);
+});
+
+test('hourly cloud artwork advances with its wind and returns upstream only while transparent', async () => {
+  const source = await readFile(new URL('../3d-weather-codrops-main/src/weather-lifecycle.mjs', import.meta.url), 'utf8');
+  const ast = parse(source, { sourceType: 'module', ecmaVersion: 'latest', range: true });
+  const node = ast.body.find(item => item.type === 'FunctionDeclaration' && item.id.name === 'startHourlyCloudDrift');
+  const start = new Function(`${source.slice(...node.range)}; return startHourlyCloudDrift;`)();
+  function cloud(band) {
+    return {
+      classList: { contains: value => value === band },
+      animate: (frames, timing) => ({ frames, timing }),
+      cloneNode: () => cloud(band),
+      removeAttribute() {}, setAttribute() {}, after() {},
+    };
+  }
+  const hourWind = (low, middle = low, speed = 27) => ({
+    hourWindKph: '120', hourWindDegree: '90',
+    hourCloudWindLayers: JSON.stringify([
+      { heightMetres: 850, speedKph: speed, directionDegrees: low },
+      { heightMetres: 3000, speedKph: speed, directionDegrees: middle },
+      null,
+    ]),
+  });
+  const [near, repeat, far] = start([cloud('near'), cloud('far')], hourWind(270, 90), cloudMotion);
+  const coordinates = frame => frame.transform.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  const from = coordinates(near.frames[0]);
+  const to = coordinates(near.frames.at(-1));
+  assert.deepEqual(from, [-2.5, 0]);
+  assert.deepEqual(to, [2.5, 0]);
+  assert.equal(near.frames[0].opacity, 0);
+  assert.equal(near.frames.at(-1).opacity, 0);
+  assert.ok(near.frames.find(frame => frame.offset > .5).opacity === 1);
+  assert.ok(near.frames.findLast(frame => frame.offset < .5).opacity === 1);
+  assert.equal(repeat.timing.delay, -near.timing.duration / 2);
+  assert.ok(far.timing.duration > near.timing.duration * 3);
+  assert.ok(coordinates(far.frames[0])[0] > coordinates(far.frames.at(-1))[0], 'the farther cloud follows its separate easterly wind');
+  const [east] = start([cloud('near')], hourWind(90), cloudMotion);
+  assert.ok(coordinates(east.frames[0])[0] > coordinates(east.frames.at(-1))[0]);
+  const [north] = start([cloud('near')], hourWind(0), cloudMotion);
+  assert.deepEqual(coordinates(north.frames[0]), [0, 1.8]);
+  assert.deepEqual(coordinates(north.frames.at(-1)), [0, -1.8]);
+  for (const data of [{ hourWindKph: '27', hourWindDegree: '90' }, hourWind(null), hourWind(90, 90, 0), { hourCloudWindLayers: '{' }]) {
+    assert.deepEqual(start([cloud('near')], data, cloudMotion), []);
+  }
+});
 
 function binding(source, name, nextName) {
   const marker = `  ${name} = `;
@@ -36,20 +365,29 @@ function text(node) {
   return typeof node === 'object' ? text(node.props?.children) : String(node);
 }
 
-function jsxCallForClass(source, className) {
+function hasJsxClass(node, className) {
+  const props = node.type === 'CallExpression' ? node.arguments[1] : null;
+  return props?.type === 'ObjectExpression' && props.properties.some(property =>
+    property.key?.name === 'className' && property.value.type === 'TemplateLiteral' &&
+    property.value.quasis[0]?.value.cooked === className);
+}
+
+function findSourceNode(source, matches) {
   const pending = [parse(source, { ecmaVersion: 'latest', sourceType: 'module', range: true })];
   while (pending.length) {
     const node = pending.pop();
-    const props = node.type === 'CallExpression' ? node.arguments[1] : null;
-    if (props?.type === 'ObjectExpression' && props.properties.some(property =>
-      property.key?.name === 'className' && property.value.type === 'TemplateLiteral' &&
-      property.value.quasis[0]?.value.cooked === className)) return source.slice(node.start, node.end);
+    if (matches(node)) return node;
     for (const value of Object.values(node)) {
       if (Array.isArray(value)) pending.push(...value.filter(child => child && typeof child.type === 'string'));
       else if (value && typeof value.type === 'string') pending.push(value);
     }
   }
-  assert.fail(`Cannot find ${className} JSX`);
+  assert.fail('Cannot find the requested weather source node');
+}
+
+function jsxCallForClass(source, className) {
+  const node = findSourceNode(source, node => hasJsxClass(node, className));
+  return source.slice(node.start, node.end);
 }
 
 async function harness(filename) {
@@ -60,13 +398,13 @@ async function harness(filename) {
   const formatTime = new Function('localeTags', `return (${binding(source, 'formatLocalTime', 'formatForecastDate')});`)(localeTags);
   const project = new Function('resolveForecastSceneMeta',
     `return (${binding(source, 'weatherForForecastDay', 'weatherStatistics')});`)(resolveForecastSceneMeta);
-  const title = jsxBlock(source, 'weather-header-dropdown__hero-title', 'weather-header-dropdown__close');
+  const title = jsxCallForClass(source, 'weather-header-dropdown__hero-title');
   const condition = jsxBlock(source, 'weather-header-dropdown__hero-copy', 'weather-header-dropdown__hero-chips');
   const observedTime = source.match(/observedTime = (.+),\r?\n\s+le = /)?.[1];
   assert.ok(observedTime, 'observation time binding must be present');
   const locationHeading = source.match(/locationHeading = (.+),\r?\n/)?.[1];
   assert.ok(locationHeading, 'the selected forecast source must have a heading');
-  const render = new Function('Q', '$', 'u', 'U', 'B', 'de', 'ce', 'jsxRuntime', 'formatForecastDate', 'formatLocalTime', 'formatWeatherObservationTime', 'localeTags', 'salonForecast', 'forecastPeriodLabel', 'hourlySlot', 'forecastTimeZone', 'formatWeatherForecastHour',
+  const render = new Function('Q', '$', 'u', 'U', 'B', 'de', 'ce', 'jsxRuntime', 'formatForecastDate', 'formatLocalTime', 'formatWeatherObservationTime', 'weatherTimeLabel', 'localeTags', 'salonForecast', 'forecastPeriodLabel', 'hourlySlot', 'forecastTimeZone', 'formatWeatherForecastHour',
     `const controller = { getState: () => ({}) };
     const observedTime = (${observedTime}), locationHeading = (${locationHeading}); return { title: (${title}), condition: (${condition}) };`);
   const jsx = (type, props, key) => ({ type, props, key });
@@ -75,7 +413,8 @@ async function harness(filename) {
     render(data, selected, locale, salonForecast = false) {
       const weather = project(data, selected);
       return render(selected, weather, locale, copy[locale], selected ? 3 : null, 'Region', weather.current.condition.text,
-        { jsx, jsxs: jsx, Fragment: 'Fragment' }, formatDate, formatTime, formatWeatherObservationTime, localeTags, salonForecast, forecastPeriodLabel,
+        { jsx, jsxs: jsx, Fragment: 'Fragment' }, formatDate, formatTime, formatWeatherObservationTime,
+        (data, lang, fallback) => weatherTimeLabel(data, lang, fallback, Date.parse('2026-11-04T20:45:00Z')), localeTags, salonForecast, forecastPeriodLabel,
         selected?.forecastHour ? selected : null, weather.location.tz_id || weather.location.timezone, formatWeatherForecastHour);
     },
   };
@@ -86,7 +425,7 @@ function weather() {
     current: { temp_c: 7, is_day: 0, last_updated_epoch: Date.parse('2026-11-04T20:30:00Z') / 1000, condition: { code: 1000, text: 'Current clear' } },
     location: { name: 'Current place', tz_id: 'Europe/Berlin', localtime: '2026-11-04 22:39' },
     weatherMeta: { observedAt: Date.parse('2026-11-04T20:30:00Z'), fetchedAt: Date.parse('2026-11-04T21:39:00Z') },
-    forecast: { forecastday: ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07'].map((date, index) => ({
+    forecast: { forecastday: ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08'].map((date, index) => ({
       date, day: { maxtemp_c: 10 + index, mintemp_c: 3, condition: { code: 1009, text: `Forecast ${date}` } },
     })) },
   };
@@ -125,7 +464,7 @@ for (const filename of filenames) {
       const [eyebrow, place, meta] = view.title.props.children;
       const expectedDate = new Intl.DateTimeFormat(h.localeTags[locale], {
         weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
-      }).format(new Date(2026, 10, 7));
+      }).format(new Date(2026, 10, 8));
       assert.equal(eyebrow.props.children, h.copy[locale].forecast, locale);
       assert.equal(place.props.children, data.location.name);
       assert.equal(text(meta), `${expectedDate} · ${forecastPeriodLabel(locale, 'day')}`, locale);
@@ -136,7 +475,7 @@ for (const filename of filenames) {
       assert.equal(updated.props.hidden, true);
       assert.equal(updated.props.children, '', 'the retained node must not contain a fictional Updated 12:00 label');
       assert.ok(!text([view.title, view.condition]).includes(`${h.copy[locale].updated}:`));
-      assert.equal(h.formatDate(selected.date, locale), new Intl.DateTimeFormat(h.localeTags[locale], { weekday: 'long' }).format(new Date(2026, 10, 7)), 'tile weekday uses its full localized name');
+      assert.equal(h.formatDate(selected.date, locale), new Intl.DateTimeFormat(h.localeTags[locale], { weekday: 'long' }).format(new Date(2026, 10, 8)), 'tile weekday uses its full localized name');
 
       const current = h.render(data, null, locale);
       assert.equal(current.title.props.children[0].props.children, h.copy[locale].headerLabel);
@@ -158,9 +497,9 @@ for (const filename of filenames) {
     const end = h.source.indexOf('    return (mountedWidgets.set', start);
     assert.ok(mount >= 0 && start > mount && end > start, 'mounted API must be present');
     const renderTimeMs = Date.parse('2026-11-04T21:39:00Z');
-    const api = new Function('n', 'c', 'runtimeController', 'resolveForecastCloudCover', 'resolveForecastNoonMs', 'buildForecastSceneContext', 'buildForecastSlots', 'weatherForForecastDay', 'formatWeatherObservationTime', 'mountedWidgets', 'syncClock', 'now', 'weatherService', 'forecastSlotForPeriod', 'buildForecastHourEntries', 'forecastSlotForHour',
+    const api = new Function('n', 'c', 'runtimeController', 'resolveForecastCloudCover', 'resolveForecastNoonMs', 'buildForecastSceneContext', 'buildForecastSlots', 'weatherForForecastDay', 'formatWeatherObservationTime', 'weatherTimeLabel', 'mountedWidgets', 'syncClock', 'now', 'weatherService', 'forecastSlotForPeriod', 'buildForecastHourEntries', 'forecastSlotForHour',
       `${h.source.slice(start, end)}; return l;`)(
-      { shadowRoot: {}, dataset: {} }, {}, {}, resolveForecastCloudCover, resolveForecastNoonMs, buildForecastSceneContext, buildForecastSlots, h.project, formatWeatherObservationTime, new WeakMap(), () => {}, () => renderTimeMs, {}, forecastSlotForPeriod,
+      { shadowRoot: {}, dataset: {} }, {}, {}, resolveForecastCloudCover, resolveForecastNoonMs, buildForecastSceneContext, buildForecastSlots, h.project, formatWeatherObservationTime, weatherTimeLabel, new WeakMap(), () => {}, () => renderTimeMs, {}, forecastSlotForPeriod,
       buildForecastHourEntries, forecastSlotForHour
     );
     assert.equal(api.getForecastWeather, h.project);
@@ -168,10 +507,27 @@ for (const filename of filenames) {
     assert.equal(api.getForecastNoonMs, resolveForecastNoonMs);
     assert.equal(api.getForecastSceneContext, buildForecastSceneContext);
     assert.equal(api.observationTime, formatWeatherObservationTime);
-    assert.equal(api.getForecastNoonMs('2026-11-07', 'Europe/Berlin'), Date.parse('2026-11-07T11:00:00Z'));
+    assert.equal(api.observationLabel, weatherTimeLabel);
+    assert.equal(api.getForecastNoonMs('2026-11-08', 'Europe/Berlin'), Date.parse('2026-11-08T11:00:00Z'));
     const data = weather();
-    assert.deepEqual(api.getForecastSlots(data, renderTimeMs), buildForecastSlots(data, renderTimeMs));
-    const selected = api.getForecastSlots(data, renderTimeMs)[3];
+    const todayHour = Date.parse('2026-11-04T22:00:00Z');
+    data.forecast.forecastday[0].hour = [{ appearanceTimeMs: todayHour, temp_c: 6, is_day: 0 }];
+    const cards = api.getForecastSlots(data, renderTimeMs);
+    assert.deepEqual(cards, buildForecastSlots(data, renderTimeMs));
+    assert.deepEqual(cards.map(slot => slot.date), ['2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08']);
+    const timeline = api.getForecastSlots(data, renderTimeMs, { includeToday: true });
+    assert.deepEqual(timeline.slice(1), cards);
+    assert.equal(api.getForecastSlotForHour(timeline, todayHour).date, '2026-11-04');
+    const shell = await shellContextHarness();
+    const host = {
+      __weatherWidgetInstance: api,
+      shadowRoot: { querySelector: selector => selector === '.weather-header-dropdown[data-forecast-hour-time]'
+        ? { dataset: { forecastHourTime: String(todayHour) } } : null },
+    };
+    const hourly = shell.selected(host, data, renderTimeMs);
+    assert.equal(hourly.forecastHour.timeMs, todayHour, 'today remains selectable without an active daily tile');
+    assert.equal(hourly.day.temp_c, 6);
+    const selected = cards[3];
     const projected = api.getForecastWeather(data, selected);
     assert.equal(api.observationTime(data, 'ru-RU'), '21:30');
     assert.equal(projected.current.condition, selected.day.condition);
@@ -179,7 +535,7 @@ for (const filename of filenames) {
     assert.equal(api.getForecastWeather(data, null), data);
     assert.equal(api.getForecastWeather(data, { date: selected.date, available: false }), data);
     assert.equal(data.current.condition.text, 'Current clear');
-    const exactTime = Date.parse('2026-11-07T04:00:00Z');
+    const exactTime = Date.parse('2026-11-08T04:00:00Z');
     const withHour = [{ ...selected, hour: [{ appearanceTimeMs: exactTime, temp_c: 3, is_day: 0 }] }];
     assert.deepEqual(api.getForecastSlotForHour(withHour, exactTime), forecastSlotForHour(buildForecastHourEntries(withHour), exactTime));
     assert.equal(api.getForecastSlotForHour(withHour, exactTime + 3600000), null, 'a missing hour must not show a neighboring forecast');
@@ -203,20 +559,26 @@ for (const filename of filenames) {
     const h = await harness(filename);
     const start = h.source.indexOf('  weatherStatistics = ');
     const end = h.source.indexOf(';\nfunction WeatherApp(', start);
-    const statistics = new Function(`return (${h.source.slice(start + '  weatherStatistics = '.length, end)});`)();
+    const statistics = new Function('describeWeatherWind', `return (${h.source.slice(start + '  weatherStatistics = '.length, end)});`)(describeWeatherWind);
     const hero = jsxCallForClass(h.source, 'weather-header-dropdown__hero-chips');
     const compact = jsxCallForClass(h.source, 'weather-header-card__chips');
-    const render = new Function('jsxRuntime', 'U', 'd', '$', 'oe', 'currentStatistics', `return { hero: (${hero}), compact: (${compact}) };`);
+    const render = new Function('jsxRuntime', 'U', 'd', '$', 'oe', 'currentStatistics', 'renderWeatherWindReading', `return { hero: (${hero}), compact: (${compact}) };`);
     const jsx = (type, props) => ({ type, props });
     const data = weather();
     const selected = { date: '2026-11-07', day: { temp_c: 13, maxwind_kph: 18, condition: { code: 1000 } } };
     for (const locale of locales) {
       const copy = h.copy[locale], projected = h.project(data, selected);
-      const view = render({ jsx, jsxs: jsx }, copy, data, projected, statistics(projected, copy), statistics(data, copy));
+      const snowy = h.project(data, { ...selected, day: { ...selected.day, avgvis_km: .24 } });
+      const suffix = locale === 'ru' || locale === 'uk' ? ' м' : ' m';
+      assert.equal(statistics(snowy, copy, locale)[3].value, '240' + suffix);
+      assert.equal(statistics(projected, copy, locale)[3].value, copy.dataUnavailable);
+      assert.equal(statistics({ current: { vis_km: 0 } }, copy, locale)[3].value, '0' + suffix);
+      assert.equal(statistics({ current: { vis_km: 1 } }, copy, locale)[3].value, '1 km');
+      const view = render({ jsx, jsxs: jsx }, copy, data, projected, statistics(projected, copy, locale), statistics(data, copy, locale), renderWeatherWindReading);
       assert.deepEqual(view.hero.props.children.map(text), [`${copy.feels}: ${copy.dataUnavailable}`, `${copy.wind}: 18 km/h`, `${copy.humidity}: ${copy.dataUnavailable}`]);
-      assert.deepEqual(view.compact.props.children.map(text), [`${copy.feels}${copy.dataUnavailable}`, `${copy.wind}${copy.dataUnavailable}`]);
+      assert.deepEqual(view.compact.props.children.map(text), [`${copy.feels}${copy.dataUnavailable}`, `${copy.wind}${copy.dataUnavailable}—`]);
       const measured = h.project(data, { ...selected, day: { ...selected.day, feelslike_c: 0, maxwind_kph: 0, avghumidity: 0 } });
-      const measuredView = render({ jsx, jsxs: jsx }, copy, data, measured, statistics(measured, copy), statistics(data, copy));
+      const measuredView = render({ jsx, jsxs: jsx }, copy, data, measured, statistics(measured, copy, locale), statistics(data, copy, locale), renderWeatherWindReading);
       assert.deepEqual(measuredView.hero.props.children.map(text), [`${copy.feels}: 0°C`, `${copy.wind}: 0 km/h`, `${copy.humidity}: 0%`]);
     }
   });
@@ -227,7 +589,7 @@ for (const filename of filenames) {
     const original = structuredClone(data);
     const selected = buildForecastSlots(data, Date.parse('2026-11-04T21:39:00Z'))[3];
     const projected = h.project(data, selected);
-    assert.equal(projected.weatherMeta.appearanceTimeMs, Date.parse('2026-11-07T11:00:00Z'));
+    assert.equal(projected.weatherMeta.appearanceTimeMs, Date.parse('2026-11-08T11:00:00Z'));
     assert.equal(projected.weatherMeta.observedAt, data.weatherMeta.observedAt);
     assert.equal(projected.current.last_updated_epoch, data.current.last_updated_epoch);
     assert.deepEqual(data, original);
@@ -251,7 +613,7 @@ for (const filename of filenames) {
     assert.equal(projected.weatherMeta.precipitationRateMmPerHour, undefined);
     assert.equal(resolveCloudAppearance(projected).measured, false);
     assert.equal(resolveCloudAppearance(projected).coverage, 40, 'infer clouds from the chosen condition when its coverage is missing');
-    assert.deepEqual(cloudWind(projected), { speed: 0, degree: 0 });
+    assert.deepEqual(cloudWind(projected), { speed: null, degree: null });
     assert.equal(Number(projected.current.precip_mm ?? 0), 0);
     assert.equal(h.project(data, { ...day, day: { ...day.day, avgcloud: 0 } }).weatherMeta.cloudCover, 0);
     assert.deepEqual(data, original);
@@ -296,6 +658,33 @@ for (const filename of filenames) {
     }
   });
 }
+
+test('geolocation leaves the weather panel and manual city search available in all entry variants', async () => {
+  const jsx = (type, props) => ({ type, props });
+  for (const filename of filenames) {
+    const { source, copy } = await harness(filename);
+    const slice = node => source.slice(node.start, node.end);
+    const recovery = findSourceNode(source, node => node.type === 'VariableDeclarator' && node.id.name === 'canRecover');
+    const panel = findSourceNode(source, node => node.type === 'LogicalExpression' && node.right.callee?.name === 'renderHeaderWeatherDropdown');
+    const canRenderPanel = new Function('d', 'R', 'geoPending', '_', 'y', 'panelPresent',
+      `const canRecover = ${slice(recovery.init)}; return (${slice(panel.left)});`);
+    const renderToolbar = new Function('options', 'renderWeatherLocationProgress', `
+      const { jsxRuntime, U, LocationSearch, K, q, O, _, geoPending, y, u } = options;
+      return (${jsxCallForClass(source, 'weather-header-dropdown__toolbar')});`);
+
+    assert.equal(canRenderPanel(null, true, true, true, null, true), true, filename);
+    assert.equal(canRenderPanel(null, true, false, true, null, true), true, 'Keep an open panel during the city request');
+    assert.equal(canRenderPanel(weather(), true, true, true, null, true), true, 'Keep access to the prior forecast');
+    const [title, search, progress] = renderToolbar({
+      jsxRuntime: { jsx, jsxs: jsx }, U: copy.ru, LocationSearch: 'LocationSearch',
+      K: () => {}, q: () => {}, O: '', _: true, geoPending: true, y: null, u: 'ru',
+    }, renderWeatherLocationProgress).props.children;
+    assert.equal(title.props.children, copy.ru.forecast);
+    assert.equal(search.type, 'LocationSearch');
+    assert.equal(search.props.isLoading, false, filename);
+    assert.equal(progress.props.role, 'status', filename);
+  }
+});
 
 test('all entry variants expose the same forecast calendar and hero text', async () => {
   const entries = await Promise.all(filenames.map(harness));
@@ -369,6 +758,8 @@ test('forecast art follows the daily condition and stays neutral when the condit
     'data-forecast-cloud': 35,
     'data-forecast-wind': 0,
     'data-forecast-direction': undefined,
+    'data-forecast-gust': undefined,
+    'data-forecast-vertical-wind': undefined,
     'data-forecast-precipitation': 0,
     'data-forecast-precipitation-form': undefined,
   });
@@ -405,6 +796,8 @@ test('shell renders the committed observation timestamp with its own readings', 
   assert.equal(h.time(host), '21:30');
   assert.equal(h.readings(host).meta, '21:30');
   assert.equal(h.readings(host).temp, 7, 'a stale metadata response cannot overwrite the committed readings');
+  data.weatherMeta.visibilityMeters = 170;
+  assert.equal(h.readings(host).visibility, '170 м');
   data.weatherMeta.observedAt = Date.parse('2026-11-04T20:45:00Z');
   assert.equal(h.readings(host).meta, '21:45', 'a new observation can advance Updated independently of the widget clock');
   delete data.weatherMeta.observedAt;
@@ -425,7 +818,7 @@ async function shellContextHarness() {
   );
 }
 
-function contextHost(project, { date = '2026-11-07', disabled = false } = {}) {
+function contextHost(project, { date = '2026-11-08', disabled = false } = {}) {
   const data = weather();
   const original = structuredClone(data);
   const slots = buildForecastSlots(data, Date.parse('2026-11-04T21:39:00Z'));
@@ -468,15 +861,15 @@ test('shell selects a real available forecast by calendar date rather than tile 
   const h = await shellContextHarness();
   const entry = await harness('header-dropdown.mjs');
   const fixture = contextHost(entry.project);
-  fixture.slots.unshift({ date: '2026-11-07', available: false, day: { condition: { text: 'Unavailable duplicate' } } });
+  fixture.slots.unshift({ date: '2026-11-08', available: false, day: { condition: { text: 'Unavailable duplicate' } } });
   const selected = h.selected(fixture.host);
   assert.equal(selected, fixture.slots.at(-1));
-  assert.equal(selected.day.condition.text, 'Forecast 2026-11-07');
+  assert.equal(selected.day.condition.text, 'Forecast 2026-11-08');
   assert.deepEqual(fixture.data, fixture.original);
   fixture.active.disabled = true;
   assert.equal(h.selected(fixture.host), null);
   fixture.active.disabled = false;
-  fixture.active.dataset.forecastDate = '2026-11-08';
+  fixture.active.dataset.forecastDate = '2026-11-09';
   assert.equal(h.selected(fixture.host), undefined, 'an absent real forecast must not reuse an adjacent tile');
 });
 
@@ -495,7 +888,7 @@ test('shell daily context changes a nighttime dropdown to daytime without mutati
   assert.equal(context.presentation.sun.opacity, 1);
   assert.equal(context.presentation.moon.active, false);
   assert.equal(context.presentation.moon.opacity, 0);
-  assert.equal(context.geoState.appearanceTimeMs, Date.parse('2026-11-07T11:00:00Z'));
+  assert.equal(context.geoState.appearanceTimeMs, Date.parse('2026-11-08T11:00:00Z'));
   assert.equal(context.geoState.timeMs, geoState.timeMs, 'forecast colour cannot replace the live animation time');
   assert.equal(context.presentation.sun.dropdownLayout, presentation.sun.dropdownLayout);
   assert.equal(context.presentation.moon.previewLayout, presentation.moon.previewLayout);
@@ -511,7 +904,7 @@ test('shell projects the committed forecast with the current scene time', async 
   const { host, data } = contextHost(entry.project);
   const { presentation, geoState } = currentScene();
   const committed = structuredClone(data);
-  committed.forecast.forecastday[3].day.condition.text = 'Committed forecast';
+  committed.forecast.forecastday[4].day.condition.text = 'Committed forecast';
   Object.assign(host.__weatherWidgetInstance, {
     getState() { assert.fail('the scene already has the committed weather payload'); },
     getForecastSlots(payload, timeMs) {
@@ -539,7 +932,7 @@ test('Now, disabled, missing and invalid forecast contexts retain original prese
     { label: 'Now', options: { date: null } },
     { label: 'disabled slot', options: { disabled: true } },
     { label: 'unavailable forecast', alter: fixture => { fixture.slots[3].available = false; } },
-    { label: 'missing date', options: { date: '2026-11-08' } },
+    { label: 'missing date', options: { date: '2026-11-09' } },
     { label: 'missing mounted projection', alter: fixture => { delete fixture.host.__weatherWidgetInstance.getForecastWeather; } },
     { label: 'missing mounted scene helper', alter: fixture => { delete fixture.host.__weatherWidgetInstance.getForecastSceneContext; } },
     { label: 'projection returned current', alter: fixture => { fixture.host.__weatherWidgetInstance.getForecastWeather = () => fixture.data; } },
@@ -776,7 +1169,7 @@ test('compact and selected forecast precipitation can synchronize without an ast
     sourceBlock(source, '  function syncHeaderWeatherPrecipitation(', '\n  function updateHeaderWeatherSunSceneGeo('),
     sourceBlock(source, '  function syncHeaderWeatherCachedOrbPhase(', '\n  function syncHeaderWeatherSatelliteClouds('),
   ];
-  const updates = [], preview = {}, hero = {}, header = {}, drawer = {};
+  const updates = [], preview = {}, hero = {};
   const weather = { current: { condition: { text: 'Light rain' } } };
   const selected = { day: { condition: { text: 'Heavy rain' } } };
   const dropdown = { hasAttribute: () => true, querySelector: () => hero };
@@ -784,7 +1177,6 @@ test('compact and selected forecast precipitation can synchronize without an ast
     isConnected: true,
     dataset: { weatherMounted: 'true', weatherExpanded: 'true' },
     hasAttribute: () => false,
-    closest: selector => selector === 'header.header' ? header : null,
     __weatherWidgetInstance: { getState: () => ({ weather }) },
     shadowRoot: { querySelector: selector => ({
       '.weather-header-preview': preview,
@@ -792,19 +1184,16 @@ test('compact and selected forecast precipitation can synchronize without an ast
       '.weather-header-trigger': { getAttribute: () => 'true' },
     })[selector] },
   };
-  const syncCached = new Function('window', 'document', 'getHeaderWeatherNowMs', 'resolveHeaderWeatherSelectedForecast',
+  const syncCached = new Function('window', 'getHeaderWeatherNowMs', 'resolveHeaderWeatherSelectedForecast',
     'syncHeaderWeatherRainLayer', `${blocks.join('\n')}\nreturn syncHeaderWeatherCachedOrbPhase;`)(
-    { innerWidth: 390 }, { getElementById: id => id === 'mobile-nav' ? drawer : null }, () => 123,
+    { innerWidth: 390 }, () => 123,
     (...args) => { assert.deepEqual(args, [host, weather, 123]); return selected; },
     (region, options) => updates.push([region, options])
   );
   assert.equal(syncCached(host), false, 'astronomy remains unavailable');
   assert.deepEqual(updates, [
-    [header, { host: null, weather, surface: 'header' }],
-    [drawer, { host: null, weather, surface: 'drawer' }],
-    [preview, { host: null, weather, glassRegion: header }],
-    [dropdown, { host: null, weather, forecast: selected, surface: 'menu' }],
-    [hero, { host: null, weather, forecast: selected, glassRegion: dropdown }],
+    [preview, { host: null, weather }],
+    [hero, { host: null, weather, forecast: selected }],
   ]);
 
   dropdown.hasAttribute = () => false;
@@ -869,7 +1258,7 @@ test('night projection uses the same local calendar date and measured period whe
   assert.equal(forecastSlotForPeriod({ ...original, day: { ...original.day, periods: {} } }, 'night').day.temp_c, 1);
   assert.deepEqual(original, snapshot);
   const meta = resolveForecastSceneMeta(data.weatherMeta, night, 'Europe/Berlin');
-  assert.equal(meta.appearanceTimeMs, Date.parse('2026-11-06T23:00:00Z'));
+  assert.equal(meta.appearanceTimeMs, Date.parse('2026-11-07T23:00:00Z'));
   assert.equal(meta.cloudCover, 4);
   const projected = { current: { is_day: 0 }, weatherMeta: meta };
   const context = buildForecastSceneContext(projected, night.date, {}, {}, 'Europe/Berlin');
@@ -879,9 +1268,11 @@ test('night projection uses the same local calendar date and measured period whe
   assert.equal(buildForecastSceneContext(projected, night.date, {}, {}, 'Invalid/Timezone').forecast, false);
 });
 
-test('hourly forecast keeps real UTC instants across repeated local hours and leaves gaps unfilled', async () => {
+test('forecast preserves supplied half-hour instants across repeated local hours and leaves gaps unfilled', async () => {
   const firstTime = Date.parse('2026-10-25T00:00:00Z');
+  const halfTime = Date.parse('2026-10-25T00:30:00Z');
   const repeatedTime = Date.parse('2026-10-25T01:00:00Z');
+  const missingHalfTime = Date.parse('2026-10-25T01:30:00Z');
   const laterTime = Date.parse('2026-10-25T06:00:00Z');
   const later = { appearanceTimeMs: laterTime, temp_c: 10, is_day: 1, condition: { code: 1000, text: 'Clear' } };
   const repeated = {
@@ -889,13 +1280,18 @@ test('hourly forecast keeps real UTC instants across repeated local hours and le
     humidity: 84, wind_kph: 12, cloud: 91, precip_mm: 2, precipitationRateMmPerHour: 2,
     precipitationKind: 'rain', condition: { code: 1183, text: 'Rain' },
   };
+  const halfHour = { ...repeated, appearanceTimeMs: halfTime, time: '2026-10-25 02:30', temp_c: 8.5 };
   const entries = buildForecastHourEntries([{
     date: '2026-10-25', available: true,
-    hour: [later, repeated, { ...repeated, appearanceTimeMs: undefined, time_epoch: firstTime / 1000 }, repeated],
+    hour: [later, repeated, halfHour, { ...repeated, appearanceTimeMs: undefined, time_epoch: firstTime / 1000 }, repeated],
   }]);
-  assert.deepEqual(entries.map(hour => hour.timeMs), [firstTime, repeatedTime, laterTime]);
-  assert.deepEqual(entries.slice(0, 2).map(hour => formatWeatherForecastHour(hour, 'ru', 'Europe/Berlin')), ['02:00', '02:00']);
+  assert.deepEqual(entries.map(hour => hour.timeMs), [firstTime, halfTime, repeatedTime, laterTime]);
+  assert.deepEqual(entries.slice(0, 3).map(hour => formatWeatherForecastHour(hour, 'ru', 'Europe/Berlin')), ['02:00', '02:30', '02:00']);
+  assert.equal(formatWeatherForecastHour(entries[0], 'en', 'Asia/Kolkata'), '05:30', 'an hourly UTC sample can also fall on a local half hour');
+  assert.equal(forecastSlotForHour(entries, missingHalfTime), null);
   assert.equal(forecastSlotForHour(entries, repeatedTime + 3600000), null);
+  const selectedHalf = forecastSlotForHour(entries, halfTime);
+  assert.equal(selectedHalf.day.temp_c, 8.5);
   const selected = forecastSlotForHour(entries, repeatedTime);
   assert.equal(selected.period, 'night');
   assert.equal(selected.day.temp_c, 6);
@@ -910,10 +1306,18 @@ test('hourly forecast keeps real UTC instants across repeated local hours and le
     assert.equal(projected.weatherMeta.precipitationRateMmPerHour, 2);
     assert.equal(projected.current.condition.text, 'Rain');
     assert.equal(projected.current.wind_kph, 12);
-    assert.equal(source.current.condition.text, 'Current clear');
+    assert.equal(h.project(source, selectedHalf).current.temp_c, 8.5);
     assert.equal(buildForecastSceneContext(projected, selected.date, {}, {}, 'Europe/Berlin').geoState.appearanceTimeMs, repeatedTime);
     const { title, condition } = h.render(source, selected, 'ru');
     assert.match(text(title.props.children[2]), /· 02:00$/u);
     assert.equal(condition.props.children[1].props.hidden, true, 'a forecast hour is not a new weather observation');
+    const halfView = h.render(source, selectedHalf, 'ru');
+    assert.equal(halfView.title.props.children[1].props.children, source.location.name);
+    assert.match(text(halfView.title.props.children[2]), /· 02:30$/u);
+    assert.equal(halfView.condition.props.children[1].props.hidden, true);
+    const currentView = h.render(source, null, 'ru');
+    assert.equal(source.current.temp_c, 7);
+    assert.equal(currentView.condition.props.children[0].props.children, 'Current clear');
+    assert.equal(text(currentView.condition.props.children[1]), `${h.copy.ru.updated}: 21:30`);
   }
 });

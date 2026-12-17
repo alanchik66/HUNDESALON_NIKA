@@ -1,5 +1,7 @@
 import { enforceRateLimit, jsonResponse } from './_lib/http-security.js';
 import { getAuthorizedPaymentOrder } from './_lib/payment-orders.js';
+import { paymentConfiguration } from './_lib/payment-config.js';
+import { bookingOpenFor } from './_lib/site-settings.js';
 
 function respond(payload, status = 200) {
   const response = jsonResponse(payload, status);
@@ -22,6 +24,9 @@ export async function onRequest({ request, env }) {
       (Date.parse(order.expiresAt) <= Date.now() ||
         (!order.sessionId && Date.parse(order.expiresAt) - Date.now() < 30 * 60 * 1000));
     const paymentStatus = expired ? 'expired' : order.paymentStatus;
+    const config = paymentConfiguration(env);
+    const canResume =
+      paymentStatus === 'pending' && config.enabled && config.mode === order.mode && (await bookingOpenFor(env));
     const bookingStatus =
       order.bookingStatus === 'confirmed'
         ? 'confirmed'
@@ -34,8 +39,9 @@ export async function onRequest({ request, env }) {
       bookingStatus,
       amountCents: order.amount,
       currency: order.currency,
-      ...(paymentStatus === 'pending' && order.url ? { checkoutUrl: order.url } : {}),
-      ...(paymentStatus === 'pending' && !order.url ? { retryable: true } : {}),
+      ...(paymentStatus === 'pending' && !canResume ? { checkoutPaused: true } : {}),
+      ...(canResume && order.url ? { checkoutUrl: order.url } : {}),
+      ...(canResume && !order.url ? { retryable: true } : {}),
     });
   } catch {
     console.error(JSON.stringify({ event: 'payment_status_unavailable' }));

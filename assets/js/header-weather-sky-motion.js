@@ -17,9 +17,15 @@ export function withSkyPresentation(presentation, geoState, clock, atmosphere) {
   const moon = clock.projectSkyPosition(clock.moonPosition(timeMs, latitude, longitude));
   // A condition label is a fallback. Broken cloud can still cross the rendered disc.
   const cloudCover = astronomy.solarSkyCloudCover(atmosphere);
-  const overcast = cloudCover >= .95;
-  const sunOpacity = sun.valid && !overcast && (forecast || presentation?.phase === 'day')
-    ? (presentation?.sun?.opacity || 0) * astronomy.solarDiscOpacity(solar.elevationDeg) : 0;
+  // Fade the disc continuously under a dense deck. This is display contrast,
+  // not direct irradiance along the Sun's path. Fog has its own extinction.
+  const dense = atmosphere?.mode === 'fog' ? 0 : clamp((cloudCover - .68) / .27, 0, 1);
+  const veil = dense * dense * (3 - 2 * dense);
+  const tau = !forecast && Number.isFinite(atmosphere?.columnOpticalThickness)
+    ? Math.max(0, atmosphere.columnOpticalThickness) : 0;
+  const contrast = (1 - veil) / (1 + veil * tau);
+  const sunOpacity = sun.valid && (forecast || presentation?.phase === 'day')
+    ? (presentation?.sun?.opacity || 0) * astronomy.solarDiscOpacity(solar.elevationDeg) * contrast : 0;
   // Preserve the physical horizon and lunar portrait at the chart rim.
   // Blend continuously into the boundary indicator through moonset.
   const daylight = Number.isFinite(solar?.elevationDeg) ? clamp((solar.elevationDeg + 6) / 18, 0, 1) : 1;
@@ -71,6 +77,13 @@ function measureSkyFrame(overlay, localLane) {
 export function skyOpticalCenter(overlay) {
   const position = opticalTargets.get(overlay);
   if (!position) return null;
+  // Between clock samples the subpixel movement is a linear CSS translate.
+  // Reading DOM rectangles here would flush unrelated weather styles at 120 Hz.
+  const path = position.path;
+  if (path) {
+    const t = clamp((path.clock.now() - path.start) / 1000, 0, 1);
+    return { x: 1 - path.x - t * path.dx, y: path.y + t * path.dy, space: 'logical' };
+  }
   // Text ranges are refreshed by the existing position clock. Optical animation
   // reuses that lane and reads only moving bounds, including scroll and scale.
   const frame = measureSkyFrame(overlay, position.localLane);
@@ -152,16 +165,30 @@ function prepareSkyPosition(overlay, part, fixedLayout, lang) {
   const baseY = orb.top + orb.height / 2 - (translate[1] || 0) * scale;
   const target = { x: lane.left + (lane.right - lane.left) * clamp(sky.x, 0, 1),
     y: lane.top + (lane.bottom - lane.top) * clamp(sky.y, 0, 1) };
-  return { overlay, part, moon, target, lane, radius, baseX, baseY, scale, window };
+  return { overlay, part, moon, target, lane, radius, baseX, baseY, scale, window,
+    centerX: orb.left + orb.width / 2, centerY: orb.top + orb.height / 2 };
 }
 
-function commitSkyPosition({ overlay, target, baseX, baseY, scale, window }) {
+function commitSkyPosition({ overlay, target, baseX, baseY, scale, window, centerX, centerY, lane }) {
   // DOM bounds include an ancestor's scale; CSS translate remains in local pixels.
   const x = (target.x - baseX) / scale, y = (target.y - baseY) / scale;
   const now = window.performance.now(), previous = updates.get(overlay);
   const key = `${x.toFixed(3)}px|${y.toFixed(3)}px`;
-  overlay.dataset.orbSky = 'true';
-  overlay.style.setProperty('--orb-sky-duration', previous && now - previous.time < 2500 ? '1s' : '0s');
+  const continuous = previous && now - previous.time < 2500;
+  const w = lane.right - lane.left, h = lane.bottom - lane.top;
+  // Re-measure major moves (location, forecast, resize) during their transition.
+  // Common scroll/curtain transforms cancel in the normalized camera coordinates.
+  if (continuous && w > 0 && h > 0 &&
+      Math.hypot(target.x - centerX, target.y - centerY) < .25 * scale &&
+      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    opticalTargets.get(overlay).path = {
+      clock: window.performance, start: now,
+      x: clamp((centerX - lane.left) / w, 0, 1), y: clamp((centerY - lane.top) / h, 0, 1),
+      dx: (target.x - centerX) / w, dy: (target.y - centerY) / h,
+    };
+  }
+  if (overlay.dataset.orbSky !== 'true') overlay.dataset.orbSky = 'true';
+  overlay.style.setProperty('--orb-sky-duration', continuous ? '1s' : '0s');
   if (key !== previous?.key) {
     overlay.style.setProperty('--orb-sky-x', `${x.toFixed(3)}px`);
     overlay.style.setProperty('--orb-sky-y', `${y.toFixed(3)}px`);

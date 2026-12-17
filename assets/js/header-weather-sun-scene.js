@@ -502,7 +502,9 @@ export class HeaderWeatherSunScene {
       timeMs: Date.now(),
     };
     this.running = false;
-    this.visibilityHeader = canvas.closest?.('header.header') || canvas.getRootNode?.().host?.closest?.('header.header');
+    const host = canvas.getRootNode?.().host;
+    this.visibilityHeader = canvas.closest?.('header.header') || host?.closest?.('header.header');
+    this.previewHost = this.visibilityHeader && canvas.closest?.('.weather-header-preview') ? host : null;
     this.inViewport = true;
     this.visibilityObserver = null;
     this.headerStateObserver = null;
@@ -555,6 +557,7 @@ export class HeaderWeatherSunScene {
     this.onContextRestored = () => {
       if (this.disposed) return;
       this.contextLost = false;
+      this.lastSurface = null;
       this.resize();
       const resume = this.resumeAfterRestore;
       this.resumeAfterRestore = false;
@@ -595,8 +598,9 @@ export class HeaderWeatherSunScene {
 
   isVisible() {
     const document = this.canvas.ownerDocument;
-    return this.canvas.isConnected !== false && !document?.hidden && this.inViewport && (!this.visibilityHeader ||
-      (!document?.body?.classList?.contains('hide-header') && !document?.documentElement?.classList?.contains('site-loading')));
+    return this.canvas.isConnected !== false && !document?.hidden && this.inViewport &&
+      !this.previewHost?.hasAttribute('data-weather-curtain-open') && (!this.visibilityHeader ||
+        (!document?.body?.classList?.contains('hide-header') && !document?.documentElement?.classList?.contains('site-loading')));
   }
 
   observeVisibility() {
@@ -611,6 +615,9 @@ export class HeaderWeatherSunScene {
     }
     if (typeof MutationObserver === 'function') {
       this.headerStateObserver = new MutationObserver(this.onVisibility);
+      if (this.previewHost) {
+        this.headerStateObserver.observe(this.previewHost, { attributes: true, attributeFilter: ['data-weather-curtain-open'] });
+      }
       for (const target of [document?.body, document?.documentElement]) {
         if (target) this.headerStateObserver.observe(target, { attributes: true, attributeFilter: ['class'] });
       }
@@ -873,9 +880,17 @@ ${mapChunk}
     this.rayLengthScaleUniform.value = 0.80 + 0.50 * Math.max(0, Math.min(1, (92 - logicalWidth) / 24));
     const pixelRatio = resolveSolarPixelRatio(width, height, (window.devicePixelRatio || 1) * this.renderScale,
       window.visualViewport?.scale || 1, this.renderer.capabilities?.maxTextureSize || 1024);
-    this.renderer.setPixelRatio(pixelRatio);
+    // The solar clock also calls resize. Avoid clearing and reallocating a
+    // high-DPI drawing buffer when only the ephemeris has changed.
+    const last = this.lastSurface;
+    if (last?.renderer === this.renderer && last.width === width && last.height === height &&
+        last.pixelRatio === pixelRatio && this.canvas.width === last.backingWidth &&
+        this.canvas.height === last.backingHeight) return;
+    if (last?.renderer !== this.renderer || last.pixelRatio !== pixelRatio) this.renderer.setPixelRatio(pixelRatio);
     // WebGLRenderer applies its pixel ratio to these CSS dimensions itself.
     this.renderer.setSize(width, height, false);
+    this.lastSurface = { renderer: this.renderer, width, height, pixelRatio,
+      backingWidth: this.canvas.width, backingHeight: this.canvas.height };
     this.camera.aspect = width / height;
     this.camera.setViewOffset(logicalWidth, logicalHeight, (logicalWidth - width) / 2, (logicalHeight - height) / 2, width, height);
     this.camera.updateProjectionMatrix();
@@ -977,7 +992,10 @@ ${mapChunk}
     }
     this.resumeAfterPage = false;
     this.running = true;
-    const tick = () => {
+    // Use the next frame gap as a load signal, not the deliberate wait. On slow
+    // devices give the layered sky time to move between full-resolution draws.
+    let drawnAt, resumeAt = 0;
+    const tick = timestamp => {
       if (this.canvas.isConnected === false) {
         this.dispose();
         return;
@@ -989,8 +1007,18 @@ ${mapChunk}
         this.onPageHide();
         return;
       }
+      if (Number.isFinite(drawnAt)) {
+        const gap = timestamp - drawnAt;
+        if (gap > 60 && gap < 1000) resumeAt = timestamp + Math.min(gap * 1.25, 220);
+        drawnAt = undefined;
+      }
+      if (timestamp < resumeAt) {
+        this.rafId = requestAnimationFrame(tick);
+        return;
+      }
       try {
         this.renderFrame();
+        drawnAt = timestamp;
         this.setState('ready');
       } catch (error) {
         this.lastError = error;

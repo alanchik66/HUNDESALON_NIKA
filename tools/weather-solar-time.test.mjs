@@ -98,7 +98,7 @@ test('the 16:03 Hamm sunset keeps blue and gold through broken clouds', () => {
   assert.deepEqual(sunset, solarSkyBackdrop(position, { mode: 'partly', starCloudCover: .50 }));
 });
 
-test('late twilight concentrates a cool horizon glow below a darker sky and attenuates it behind solid clouds', () => {
+test('late twilight tints the horizon below a darker sky and attenuates it behind solid clouds', () => {
   const brokenClouds = { starCloudCover: .75 };
   const late = backdropAt(-9, 80, brokenClouds);
   const [red, green, blue] = colorChannels(late.top);
@@ -111,6 +111,17 @@ test('late twilight concentrates a cool horizon glow below a darker sky and atte
   assert.equal(backdropAt(-18, 100, brokenClouds).horizonGlow, 0);
   assert.equal(backdropAt(1, 60, brokenClouds).horizonGlow, 0);
   assert.equal(late.horizonGlow, backdropAt(-9, -80, brokenClouds).horizonGlow);
+});
+
+test('Hamm at 17:16 retains a restrained blue horizon during peak twilight', () => {
+  const sun = solarPosition(Date.parse('2026-12-16T16:16:00Z'), 51.68, 7.82);
+  const sky = solarSkyBackdrop(sun, { starCloudCover: .55 });
+  assert.equal(sky.phase, 'nautical-twilight');
+  assert.ok(sky.horizonGlow > .8);
+  const top = colorChannels(sky.top);
+  const bottom = colorChannels(sky.bottom);
+  assert.ok(bottom.every((v, i) => v > top[i] && v - top[i] < 60));
+  assert.ok(bottom[2] > bottom[1] && bottom[1] > bottom[0]);
 });
 
 const sceneClock = readFile(new URL('../3d-weather-codrops-main/src/scene.mjs', import.meta.url), 'utf8').then(source => {

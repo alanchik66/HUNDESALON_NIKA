@@ -380,9 +380,11 @@ export function solarSkyBackdrop(position, atmosphere) {
   };
   const surface = interpolateBackdrop(
     [mutedColor(palette[0]), mutedColor(palette[1]), palette[2]], BACKDROP_OVERCAST_DAY, overcastDaylight);
+  // Tint the lower endpoint only. A light peak inside a short header looks like a bank of fog.
+  const bottom = interpolateColor(surface[1], [105, 151, 180], .10 * horizonGlow);
   return {
     phase: skyBackdropPhase(elevationDeg, hourAngleDeg),
-    top: surface[0].map(Math.round).join(' '), bottom: surface[1].map(Math.round).join(' '),
+    top: surface[0].map(Math.round).join(' '), bottom: bottom.map(Math.round).join(' '),
     opacity: Number(surface[2].toFixed(3)),
     horizonGlow: Number(horizonGlow.toFixed(3)),
     daylight: Number(solarSmooth(1, 12, elevationDeg).toFixed(3)),

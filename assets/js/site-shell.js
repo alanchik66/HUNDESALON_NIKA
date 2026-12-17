@@ -326,47 +326,234 @@
   const HEADER_WEATHER_SKY_BACKDROP_STYLES = `
 /* Rear sky layer shared by the site header and the weather menu. */
 .weather-sky-backdrop {
-  --weather-sky-edge-scale: calc(1 - 0.24 * var(--weather-sky-daylight, 0));
-  --weather-sky-side-fade: linear-gradient(90deg,
-    transparent 0%, rgb(0 0 0 / 12%) calc(4% * var(--weather-sky-edge-scale)),
-    rgb(0 0 0 / 55%) calc(10% * var(--weather-sky-edge-scale)),
-    rgb(0 0 0 / 88%) calc(16% * var(--weather-sky-edge-scale)),
-    #000 calc(23% * var(--weather-sky-edge-scale)) calc(100% - 23% * var(--weather-sky-edge-scale)),
-    rgb(0 0 0 / 88%) calc(100% - 16% * var(--weather-sky-edge-scale)),
-    rgb(0 0 0 / 55%) calc(100% - 10% * var(--weather-sky-edge-scale)),
-    rgb(0 0 0 / 12%) calc(100% - 4% * var(--weather-sky-edge-scale)), transparent 100%);
-  --weather-sky-vertical-fade: linear-gradient(180deg,
-    transparent 0%, rgb(0 0 0 / 12%) calc(8% * var(--weather-sky-edge-scale)),
-    rgb(0 0 0 / 52%) calc(18% * var(--weather-sky-edge-scale)),
-    rgb(0 0 0 / 89%) calc(31% * var(--weather-sky-edge-scale)),
-    #000 calc(40% * var(--weather-sky-edge-scale)) calc(100% - 44% * var(--weather-sky-edge-scale)),
-    rgb(0 0 0 / 86%) calc(100% - 32% * var(--weather-sky-edge-scale)),
-    rgb(0 0 0 / 47%) calc(100% - 18% * var(--weather-sky-edge-scale)),
-    rgb(0 0 0 / 12%) calc(100% - 6% * var(--weather-sky-edge-scale)), transparent 100%);
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
   opacity: var(--weather-sky-opacity, 0);
-  background:
-    linear-gradient(180deg, transparent 40%, rgb(105 151 180 / var(--weather-sky-horizon-glow, 0)) 67%, transparent 91%),
-    linear-gradient(180deg, rgb(var(--weather-sky-top)) 0%, rgb(var(--weather-sky-bottom)) 100%);
-  background-size: 100% var(--weather-sky-horizon-height, 100%), 100% 100%;
-  background-repeat: no-repeat;
-  -webkit-mask-image: var(--weather-sky-vertical-fade), var(--weather-sky-side-fade);
-  mask-image: var(--weather-sky-vertical-fade), var(--weather-sky-side-fade);
-  -webkit-mask-composite: source-in;
-  mask-composite: intersect;
+  background: linear-gradient(180deg, rgb(var(--weather-sky-top)) 0%, rgb(var(--weather-sky-bottom)) 100%);
+}
+
+/* Only weather artwork reaches the header edge. The navigation and controls
+   must remain unmasked, including the close button outside the menu. */
+.header:has(> .weather-sky-backdrop:not([hidden])),
+.header:has(.header-weather-widget[data-weather-opaque-sky]) {
+  --header-glass-corners: 0 0 16px 16px / 0 0 11px 11px;
+  --header-overcast-fallback: none;
+  border-radius: var(--header-glass-corners);
+  /* A filter here blurs the page even where the sky itself is transparent. */
+  background: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.header:has(> .weather-sky-backdrop:not([hidden]))::before,
+.header:has(.header-weather-widget[data-weather-opaque-sky])::before {
+  display: none !important;
+}
+
+.header > .weather-sky-backdrop:not([hidden]),
+:host([data-weather-variant='header']) .weather-header-preview [data-weather-cloud-ceiling] {
+  border-radius: var(--header-glass-corners) !important;
+}
+
+/* Frost only what is visible through the sky. The solid ceiling already
+   covers the centre, so it needs no second layer behind its feather. */
+.header > .weather-sky-backdrop:not([hidden]) {
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+/* One shared opacity floor after the horizontal and vertical fades
+   intersect. Corners stay soft without a separate rim or a dark outline. */
+.header > .weather-sky-backdrop:not([hidden]),
+:host([data-weather-variant='header']) .weather-header-preview [data-weather-cloud-ceiling],
+.weather-header-dropdown-frame > .weather-header-dropdown,
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date]:not(:focus-visible),
+.weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card::before {
+  --weather-edge-floor: 5%;
+  --weather-edge-ramp:
+    transparent, rgb(0 0 0 / 2%) 3px, rgb(0 0 0 / 9%) 7px,
+    rgb(0 0 0 / 21%) 12px, rgb(0 0 0 / 44%) 18px, rgb(0 0 0 / 68%) 24px,
+    rgb(0 0 0 / 86%) 30px, rgb(0 0 0 / 97%) 37px, #000 44px,
+    #000 calc(100% - 44px), rgb(0 0 0 / 97%) calc(100% - 37px),
+    rgb(0 0 0 / 86%) calc(100% - 30px), rgb(0 0 0 / 68%) calc(100% - 24px),
+    rgb(0 0 0 / 44%) calc(100% - 18px), rgb(0 0 0 / 21%) calc(100% - 12px),
+    rgb(0 0 0 / 9%) calc(100% - 7px), rgb(0 0 0 / 2%) calc(100% - 3px), transparent;
+  --weather-edge-mask:
+    linear-gradient(rgb(0 0 0 / var(--weather-edge-floor)) 0 100%),
+    linear-gradient(to right, var(--weather-edge-ramp)),
+    linear-gradient(to bottom, var(--weather-edge-vertical, var(--weather-edge-ramp)));
+  -webkit-mask-image: var(--weather-edge-mask) !important;
+  mask-image: var(--weather-edge-mask) !important;
+  -webkit-mask-composite: source-over, source-in, source-over;
+  mask-composite: add, intersect, add;
+}
+
+/* Fade the sky across the social row, independently of icon size and header height. */
+.header > .weather-sky-backdrop:not([hidden]),
+:host([data-weather-variant='header']) .weather-header-preview [data-weather-cloud-ceiling] {
+  --weather-edge-floor: 0%;
+  --weather-edge-vertical:
+    transparent, rgb(0 0 0 / 3%) 3%, rgb(0 0 0 / 19%) 8%, rgb(0 0 0 / 50%) 14%,
+    rgb(0 0 0 / 81%) 20%, rgb(0 0 0 / 97%) 25%, #000 29%, #000 42%,
+    rgb(0 0 0 / 96%) 50%, rgb(0 0 0 / 80%) 60%, rgb(0 0 0 / 50%) 71%,
+    rgb(0 0 0 / 20%) 82%, rgb(0 0 0 / 4%) 92%, transparent;
+}
+
+/* Reach full density before the first line of weather readings. */
+.weather-header-dropdown-frame > .weather-header-dropdown {
+  --weather-edge-ramp:
+    transparent, rgb(0 0 0 / 4%) 2px, rgb(0 0 0 / 17%) 5px,
+    rgb(0 0 0 / 43%) 9px, rgb(0 0 0 / 74%) 13px, rgb(0 0 0 / 93%) 17px, #000 22px,
+    #000 calc(100% - 22px), rgb(0 0 0 / 93%) calc(100% - 17px),
+    rgb(0 0 0 / 74%) calc(100% - 13px), rgb(0 0 0 / 43%) calc(100% - 9px),
+    rgb(0 0 0 / 17%) calc(100% - 5px), rgb(0 0 0 / 4%) calc(100% - 2px), transparent;
+}
+
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date]:not(:focus-visible) {
+  --weather-edge-ramp:
+    transparent, rgb(0 0 0 / 5%) 1px, rgb(0 0 0 / 24%) 3px,
+    rgb(0 0 0 / 54%) 5px, rgb(0 0 0 / 80%) 7px, rgb(0 0 0 / 96%) 9px, #000 12px,
+    #000 calc(100% - 12px), rgb(0 0 0 / 96%) calc(100% - 9px),
+    rgb(0 0 0 / 80%) calc(100% - 7px), rgb(0 0 0 / 54%) calc(100% - 5px),
+    rgb(0 0 0 / 24%) calc(100% - 3px), rgb(0 0 0 / 5%) calc(100% - 1px), transparent;
+}
+
+.weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card::before {
+  --weather-edge-floor: 35%;
+  --weather-edge-ramp:
+    transparent, rgb(0 0 0 / 15%) 1px, rgb(0 0 0 / 42%) 3px,
+    rgb(0 0 0 / 64%) 5px, rgb(0 0 0 / 81%) 7px, rgb(0 0 0 / 95%) 10px,
+    rgb(0 0 0 / 99%) 12px, #000 14px,
+    #000 calc(100% - 14px), rgb(0 0 0 / 99%) calc(100% - 12px),
+    rgb(0 0 0 / 95%) calc(100% - 10px), rgb(0 0 0 / 81%) calc(100% - 7px),
+    rgb(0 0 0 / 64%) calc(100% - 5px), rgb(0 0 0 / 42%) calc(100% - 3px),
+    rgb(0 0 0 / 15%) calc(100% - 1px), transparent;
+}
+
+/* Avoid an extra backdrop root between the open weather glass and the page. */
+.header[data-weather-curtain-open] > .top-row {
+  will-change: transform;
+}
+
+/* Decorative loops compete with the visible sky for the same frame.
+   Leave the transitions alone so opening a drawer still feels immediate. */
+.header .language-dropdown:not(.open) .lang-dropdown-menu .flag,
+.header .language-dropdown:not(.open) .lang-dropdown-menu .flag::before,
+.header .language-dropdown:not(.open) .lang-dropdown-menu .flag::after,
+.hn-ai-chat:not([data-open='true']) .hn-ai-registration-submit,
+.hn-ai-chat:not([data-open='true']) .hn-ai-registration-submit::before,
+.hn-ai-chat:not([data-open='true']) .hn-ai-registration-submit::after,
+[data-decoration-offscreen],
+[data-decoration-offscreen]::before,
+[data-decoration-offscreen]::after {
+  animation-play-state: paused !important;
+}
+
+@media (width <= 900px) {
+  .header[data-weather-curtain-open] :is(.header-controls, .social-bar, .header-online-btn, .logo, .menu-btn),
+  .header[data-weather-curtain-open] :is(.header-controls, .social-bar, .header-online-btn, .logo, .menu-btn) *,
+  .header[data-weather-curtain-open] :is(.header-controls, .social-bar, .header-online-btn, .logo, .menu-btn)::before,
+  .header[data-weather-curtain-open] :is(.header-controls, .social-bar, .header-online-btn, .logo, .menu-btn)::after {
+    animation-play-state: paused !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .header > .weather-sky-backdrop:not([hidden]),
+  :host([data-weather-variant='header']) .weather-header-preview [data-weather-cloud-ceiling],
+  .weather-header-dropdown-frame > .weather-header-dropdown,
+  .weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date]:not(:focus-visible),
+  .weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card::before {
+    --weather-edge-mask: none;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* Keep the weather foreground responsive when the page behind it is
+   changing. Pause only background decoration, not transitions or controls. */
+body:has(.header-weather-widget[data-weather-performance])::before,
+body.header-weather-expanded:has(.header-weather-widget[data-weather-performance]) .price-page-hero *,
+body.header-weather-expanded:has(.header-weather-widget[data-weather-performance]) .price-page-hero *::before,
+body.header-weather-expanded:has(.header-weather-widget[data-weather-performance]) .price-page-hero *::after {
+  animation-play-state: paused !important;
+}
+
+.header:has(.header-weather-widget[data-weather-performance='fast']) > .weather-sky-backdrop,
+body.header-weather-expanded:has(.header-weather-widget[data-weather-performance='fast']) .price-page-hero :is(.nav-item, .price-breed-search, .site-select__trigger) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Stop decorative work behind the weather curtain. A paused filter animation
+   still holds the filtered layer. Keep the underlying page visible at the edges. */
+body.header-weather-expanded:has(.header-weather-widget[data-weather-performance]) :is(
+  .price-page-hero, .price-scroll-controls, .header-reveal-control
+) :is(.site-select__arrow, .site-icon-arrow, .price-breed-search__icon),
+body.header-weather-expanded:has(.header-weather-widget[data-weather-performance]) .price-page-hero :is(
+  .filter-btn, .nav-item, .price-page-hero__search-frame, .price-breed-search, .site-select__trigger
+)::before,
+body.header-weather-expanded:has(.header-weather-widget[data-weather-performance]) .price-page-hero :is(
+  .filter-btn, .nav-item, .price-page-hero__search-frame, .price-breed-search, .site-select__trigger
+)::after {
+  animation: none !important;
+  filter: none !important;
+  will-change: auto !important;
+}
+
+/* Mobile links animate into position. Pausing their rollout makes every
+   link invisible at the share button, so only pause desktop link motion. */
+.header:has(.header-weather-widget[data-weather-performance='fast']) :is(
+  .premium-burger, .header-online-btn, .nav-item, .social-icons--desktop .social-icon
+):not(:hover, :focus-within),
+.header:has(.header-weather-widget[data-weather-performance='fast']) :is(
+  .premium-burger, .header-online-btn, .nav-item, .social-bar .social-icon
+):not(:hover, :focus-within) :is(span, i, img),
+.header:has(.header-weather-widget[data-weather-performance='fast']) .nav-item:not(:hover, :focus-within)::before,
+.header:has(.header-weather-widget[data-weather-performance='fast']) .nav-item:not(:hover, :focus-within)::after {
+  animation-play-state: paused !important;
+}
+
+body:has(.header-weather-widget[data-weather-performance='fast'])::before {
+  animation: none !important;
+  will-change: auto;
+}
+
+@media (width <= 900px) {
+  /* Do not affect the weather shadow tree, loader or the closing transition. */
+  body.header-weather-expanded .header[data-weather-curtain-open]::before,
+  body.header-weather-expanded .header[data-weather-curtain-open] .premium-burger span,
+  body.header-weather-expanded .header[data-weather-curtain-open] :is(.header-controls, .menu-btn, .social-bar, .logo) *,
+  body.header-weather-expanded .header[data-weather-curtain-open] :is(.header-controls, .menu-btn, .social-bar, .logo) *::before,
+  body.header-weather-expanded .header[data-weather-curtain-open] :is(.header-controls, .menu-btn, .social-bar, .logo) *::after,
+  body.header-weather-expanded .price-scroll-controls :is(button, .site-icon-arrow),
+  body.header-weather-expanded .price-scroll-controls :is(button, .site-icon-arrow)::after {
+    animation: none !important;
+    filter: none !important;
+    will-change: auto !important;
+  }
+}
+
+/* Once the opaque ceiling is painted it owns the glass edge. Leave the
+   palette in place for transparent clouds and for renderer recovery. */
+.header:has(.header-weather-widget[data-weather-opaque-sky]) > .weather-sky-backdrop {
+  visibility: hidden !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+
+/* The shared sky reaches the whole header. The narrower recovery tint is
+   needed only before either the palette or a full-width cloud layer is ready. */
+:host([data-weather-variant='header']) .weather-header-preview .weather-scene-recovery__overcast-surface {
+  display: var(--header-overcast-fallback, block);
 }
 
 #mobile-nav > .weather-sky-backdrop {
   position: absolute;
   z-index: -1;
-  --weather-sky-horizon-height: 37%;
-  --weather-sky-vertical-fade: linear-gradient(180deg,
-    transparent 0%, rgb(0 0 0 / 24%) 4%, rgb(0 0 0 / 65%) 9%, rgb(0 0 0 / 92%) 15%,
-    #000 21%, rgb(0 0 0 / 90%) 33%, rgb(0 0 0 / 72%) 49%, rgb(0 0 0 / 55%) 68%,
-    rgb(0 0 0 / 36%) 84%, rgb(0 0 0 / 18%) 94%, transparent 100%);
 }
 `;
 
@@ -420,9 +607,8 @@
   opacity: 0.92 !important;
 }
 
-/* Some internal preview wrappers may still keep overflow hidden.
-   Force anti-clip for all nested preview layers and pseudo-elements. */
-:host([data-weather-variant='header']) .weather-header-preview *,
+/* Preserve clipping on the sky surface and the moving snowfield. */
+:host([data-weather-variant='header']) .weather-header-preview :where(:not(.weather-scene-recovery__overcast-surface, [data-weather-layer="snow-dunes"], [data-weather-layer="snow-dunes"] *)),
 :host([data-weather-variant='header']) .weather-header-preview *::before,
 :host([data-weather-variant='header']) .weather-header-preview *::after {
   overflow: visible !important;
@@ -510,8 +696,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
    so only the 3D animation is visible. */
 :host([data-weather-variant='header']) .weather-app,
 :host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *),
-:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back)::before,
-:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back)::after {
+:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back, .weather-header-dropdown__forecast-pill, .weather-header-dropdown__detail-card, .weather-forecast-card__rim-segment, .weather-header-dropdown-frame)::before,
+:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back, .weather-header-dropdown-frame)::after {
   background: transparent !important;
   background-color: transparent !important;
   background-image: none !important;
@@ -560,6 +746,47 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 .weather-header-state__spinner {
   display: none !important;
   animation: none !important;
+}
+
+.weather-header-location-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-inline-size: 100%;
+  padding: 7px 12px;
+  border: 1px solid rgba(222, 193, 128, 0.3);
+  border-radius: 999px;
+  background: linear-gradient(120deg, #19382c, #0d1d18);
+  color: #fff0cd;
+  font-family: system-ui, sans-serif;
+  font-size: clamp(11px, 2.8vw, 13px);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  text-transform: none;
+  text-align: start;
+  box-sizing: border-box;
+}
+
+.weather-header-location-progress::before {
+  content: '';
+  flex: 0 0 14px;
+  inline-size: 14px;
+  block-size: 14px;
+  border: 1px solid rgba(233, 206, 145, 0.28);
+  border-block-start-color: #ffe2a2;
+  border-inline-end-color: #8dccad;
+  border-radius: 50%;
+  box-sizing: border-box;
+  animation: header-weather-location-turn 1.35s linear infinite;
+}
+
+@keyframes header-weather-location-turn {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weather-header-location-progress::before { animation: none; }
 }
 
 :host([data-weather-variant='header']) .weather-header-preview .weather-header-state__inner:has(.weather-header-state__spinner) p,
@@ -637,22 +864,32 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   z-index: 0 !important;
 }
 
-/* Fade the overscanned scene into the page; keep weather text and celestial overlays unmasked. */
+/* Blend the overscanned snow surface into the navigation at either end. */
+:host([data-weather-variant='header']) .weather-header-preview [data-weather-layer="snow-dunes"] {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 16%, #000 84%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 16%, #000 84%, transparent);
+}
+
+/* Only isolated cloud banks need a lateral transition at the frame edges. */
 :host([data-weather-variant='header']) .weather-header-preview .weather-app__scene--header {
-  -webkit-mask-image:
-    linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%),
-    linear-gradient(180deg, transparent 0%, #000 18%, #000 68%, transparent 100%) !important;
-  mask-image:
-    linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%),
-    linear-gradient(180deg, transparent 0%, #000 18%, #000 68%, transparent 100%) !important;
-  -webkit-mask-composite: source-in !important;
-  mask-composite: intersect !important;
-  -webkit-mask-repeat: no-repeat !important;
-  mask-repeat: no-repeat !important;
   pointer-events: none !important;
 }
 
-.weather-app--header canvas:not(.weather-satellite-clouds) {
+:host([data-weather-variant='header']) .weather-header-preview:has([data-weather-cloud-ceiling]) .weather-header-card {
+  --weather-text-alpha: 1;
+  --weather-eyebrow-alpha: .96;
+}
+
+/* Keep readiness at the end of its own :has(). WebKit must recheck the
+   mask when the painter changes state without replacing its canvas. */
+:host([data-weather-variant='header']) .weather-header-preview .weather-scene-recovery:has(> [data-weather-cloud-procedural-ready]):has([data-weather-cloud-ceiling]) {
+  --header-overcast-fallback: none;
+  overflow: visible !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+
+.weather-app--header canvas:not(.weather-satellite-clouds, [data-weather-procedural-cloud], [data-weather-cloud-buffer]) {
   position: absolute !important;
   inset: 0 !important;
   display: block !important;
@@ -1565,11 +1802,11 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   translate: 0 var(--weather-dropdown-scene-scroll, 0px);
 }
 
-.weather-header-dropdown > :is(.weather-sky-backdrop, .weather-header-dropdown__scene) {
-  -webkit-mask-image: var(--weather-dropdown-edge-x), var(--weather-dropdown-edge-y);
-  mask-image: var(--weather-dropdown-edge-x), var(--weather-dropdown-edge-y);
-  -webkit-mask-composite: source-in;
-  mask-composite: intersect;
+/* The frame clips the sky. A second fade on the scene would expose the dark panel. */
+:host([data-weather-variant='header']) .weather-header-dropdown > .weather-header-dropdown__scene .weather-scene-recovery,
+:host([data-weather-variant='header']) .weather-header-dropdown > .weather-header-dropdown__scene .weather-scene-recovery__clouds {
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
 }
 
 .weather-header-dropdown > .weather-sky-backdrop {
@@ -1584,7 +1821,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   pointer-events: none !important;
 }
 
-.weather-header-dropdown > .weather-header-dropdown__scene canvas:not([data-weather-layer]) {
+.weather-header-dropdown > .weather-header-dropdown__scene canvas:not([data-weather-layer], [data-weather-procedural-cloud], [data-weather-cloud-buffer]) {
   display: block !important;
   position: absolute !important;
   inset: 0 !important;
@@ -2218,9 +2455,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 }
 
 /* City name must never be truncated in compact header preview. */
-.weather-location-selector,
-.weather-location-selector__current,
-.weather-location-selector__current * {
+.weather-header-preview .weather-location-selector,
+.weather-header-preview .weather-location-selector__current,
+.weather-header-preview .weather-location-selector__current * {
   width: auto !important;
   min-width: max-content !important;
   max-width: none !important;
@@ -2231,7 +2468,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   line-height: 1.2 !important;
 }
 
-.weather-location-selector__current {
+.weather-header-preview .weather-location-selector__current {
   padding-bottom: 1px !important;
 }
 
@@ -2728,7 +2965,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   position: relative !important;
   z-index: 20 !important;
   display: grid !important;
-  grid-template-columns: minmax(0, 1fr) auto !important;
+  grid-template-columns: minmax(0, 1fr) !important;
   align-items: start !important;
   gap: 10px 12px !important;
   padding: 16px 18px 8px !important;
@@ -2761,6 +2998,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 }
 
 .weather-header-dropdown__hero-meta {
+  white-space: normal !important;
+  overflow-wrap: anywhere;
   font-size: 10px !important;
   line-height: 1.25 !important;
   margin: 0 !important;
@@ -2768,14 +3007,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 }
 
 .weather-header-dropdown__close {
-  position: relative !important;
-  inset: auto !important;
-  grid-column: 2 !important;
-  grid-row: 1 !important;
-  align-self: start !important;
-  justify-self: end !important;
-  flex: 0 0 auto !important;
-  z-index: 6 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -2989,8 +3220,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   display: none !important;
 }
 
-.weather-header-dropdown__hero-chips span {
+.weather-header-dropdown__hero-chips > span {
   width: 100% !important;
+  box-sizing: border-box !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -2999,7 +3231,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   font-size: 9px !important;
   line-height: 1.15 !important;
   letter-spacing: 0.04em !important;
-  padding: 4px 10px !important;
+  padding: 4px 5px !important;
   border-radius: 999px !important;
   border: 1px solid rgb(255 232 176 / 18%) !important;
   background: rgb(5 12 10 / 48%) !important;
@@ -3040,7 +3272,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     opacity 0.24s ease !important;
 }
 
-:host([data-weather-variant='header']) .weather-header-dropdown__forecast-pill:hover,
+:host([data-weather-variant='header']) .weather-forecast-card:has(> .weather-header-dropdown__forecast-pill:hover),
 :host([data-weather-variant='header']) .weather-header-dropdown__detail-card:hover,
 :host([data-weather-variant='header']) .weather-location-selector__suggestion:hover {
   transform: translateY(-1px) !important;
@@ -3054,32 +3286,43 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   background-color: var(--close-glass-focus, rgb(255 239 196 / 22%));
 }
 
-.weather-header-dropdown {
-  --weather-dropdown-transparency: 0.08;
-  --weather-dropdown-matte: 0.05;
-  --weather-location-gap: 12px;
-  --weather-dropdown-edge-x: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
-  --weather-dropdown-edge-y: linear-gradient(180deg, transparent, #000 9%, #000 88%, transparent);
+.weather-header-dropdown-frame {
+  --weather-dropdown-gutter: max(16px, var(--site-side-padding, 14px));
   z-index: 10000 !important;
   position: absolute !important;
   left: 50% !important;
   right: auto !important;
   top: calc(100% + 38px) !important;
   transform: translateX(-50%) !important;
-  overflow: hidden !important;
-  isolation: isolate !important;
-  background-color: rgb(5 10 9 / calc(1 - var(--weather-dropdown-transparency))) !important;
-  background-image: none !important;
-  -webkit-backdrop-filter: blur(calc(16px * var(--weather-dropdown-matte))) brightness(0.48) saturate(0.78) !important;
-  backdrop-filter: blur(calc(16px * var(--weather-dropdown-matte))) brightness(0.48) saturate(0.78) !important;
   width: min(
-    calc(100vw - (var(--site-side-padding, 14px) * 2)),
+    calc(100vw - var(--weather-dropdown-gutter) * 2),
     clamp(500px, 36vw, 620px)
   ) !important;
-  max-width: min(
-    calc(100vw - (var(--site-side-padding, 14px) * 2)),
-    clamp(500px, 36vw, 620px)
-  ) !important;
+}
+
+/* Keep the small amount of diffusion local to the panel. In particular,
+   never filter the entire page or the protruding close control. */
+.weather-header-dropdown-frame::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: var(--weather-dropdown-radius);
+  -webkit-backdrop-filter: blur(.65px);
+  backdrop-filter: blur(.65px);
+}
+
+.weather-header-dropdown {
+  --weather-location-gap: 12px;
+  /* Padding keeps the content inset while the absolute sky reaches the edge. */
+  border: 0 !important;
+  padding: 1px !important;
+  box-shadow: none !important;
+  isolation: isolate !important;
+  background-color: #091310 !important;
+  background-image: linear-gradient(160deg, #121b1d, #091310 76%) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   box-sizing: border-box !important;
   margin: 0 !important;
   max-height: min(78dvh, calc(100dvh - 112px)) !important;
@@ -3107,22 +3350,31 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     pointer-events: none !important;
   }
 
-  .weather-header-dropdown {
+  /* Document-level pause rules do not reach the hidden shadow tree.
+     Keep curtain transitions free to finish in both directions. */
+  :host([data-weather-variant='header'][data-weather-curtain-open]) .weather-header-preview .weather-header-card__toggle-icon,
+  :host([data-weather-curtain-open]) :is(.weather-header-preview, .weather-header-preview *),
+  :host([data-weather-curtain-open]) :is(.weather-header-preview, .weather-header-preview *)::before,
+  :host([data-weather-curtain-open]) :is(.weather-header-preview, .weather-header-preview *)::after {
+    animation-play-state: paused !important;
+  }
+
+  .weather-header-dropdown-frame {
     visibility: visible !important;
     transform: translate3d(-50%, var(--weather-curtain-travel, 0px), 0) !important;
     opacity: 0 !important;
     pointer-events: none !important;
-    will-change: transform, opacity;
+    will-change: transform;
     transition: none !important;
   }
 
-  :host([data-weather-curtain-armed]) .weather-header-dropdown {
+  :host([data-weather-curtain-armed]) .weather-header-dropdown-frame {
     transition:
       transform var(--weather-curtain-duration, 0ms) var(--weather-curtain-easing, ease),
       opacity var(--weather-curtain-duration, 0ms) var(--weather-curtain-easing, ease) !important;
   }
 
-  :host([data-weather-curtain-open]) .weather-header-dropdown {
+  :host([data-weather-curtain-open]) .weather-header-dropdown-frame {
     transform: translate3d(-50%, 0, 0) !important;
     opacity: 1 !important;
     pointer-events: auto !important;
@@ -3201,6 +3453,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 .weather-location-selector--compact {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) !important;
+  min-width: 0;
   width: 100% !important;
   justify-content: stretch !important;
   align-items: stretch !important;
@@ -3227,7 +3480,14 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   line-height: 1.25 !important;
 }
 
+@media (any-pointer: coarse), (max-width: 1000px) {
+  .weather-location-selector__input {
+    font-size: max(16px, 1rem) !important;
+  }
+}
+
 .weather-location-selector__input::placeholder {
+  font-size: clamp(11px, 1.65vw, 15px) !important;
   letter-spacing: 0 !important;
 }
 
@@ -3257,11 +3517,17 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   justify-content: center;
   gap: 4px;
   min-height: 34px;
+  max-width: 100%;
   padding: 0 8px 0 3px;
   border: 1px solid rgba(255, 224, 165, 0.32) !important;
   border-radius: inherit;
   background: linear-gradient(180deg, rgba(11, 18, 16, 0.94), rgba(8, 14, 12, 0.92)) !important;
   transition: border-color 0.24s ease, box-shadow 0.24s ease;
+}
+
+.weather-header-dropdown .weather-location-selector__pill > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .weather-header-dropdown .weather-location-selector__current--compact:is(:hover, :focus-visible):not(:disabled) .weather-location-selector__pill {
@@ -3322,14 +3588,12 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     gap: 7px !important;
   }
 
-  .weather-header-dropdown__forecast-pill,
-  .weather-header-dropdown__detail-card {
+  .weather-header-dropdown__forecast-pill {
     min-width: 0 !important;
     padding: 8px 7px !important;
   }
 
-  .weather-header-dropdown__forecast-pill strong,
-  .weather-header-dropdown__detail-card strong {
+  .weather-header-dropdown__forecast-pill strong {
     font-size: 12px !important;
   }
 
@@ -3446,7 +3710,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   content: '';
   position: absolute;
   inset: 0;
-  padding: 0.35px;
+  padding: 0.175px;
   border-radius: inherit;
   background: linear-gradient(
     110deg,
@@ -3493,7 +3757,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 }
 
 .weather-header-dropdown__hero ~ .weather-header-dropdown__body {
-  padding-block-start: var(--weather-location-gap) !important;
+  padding-block-start: max(16px, var(--weather-location-gap)) !important;
 }
 
 .weather-header-dropdown__hero ~ .weather-header-dropdown__body .weather-header-dropdown__section-title {
@@ -3516,28 +3780,414 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 }
 
 @media (max-width: 359px) {
+  .weather-header-dropdown__hero-chips > span {
+    padding-inline: 3px !important;
+    font-size: 8px !important;
+    letter-spacing: 0 !important;
+    white-space: normal !important;
+    text-align: center;
+  }
+}
+
+@media (max-width: 520px) {
   .weather-header-dropdown__details-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
 }
 
-.weather-header-dropdown__forecast-pill,
-.weather-header-dropdown__detail-card {
-  padding: 10px 9px !important;
-  gap: 6px !important;
+/* Keep the day card as tall as its content, including translated conditions.
+   The two period controls reserve the full hit area even when their glass is inset. */
+.weather-header-dropdown__forecast-list .weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date] {
+  min-block-size: 0;
+  border: 0 !important;
+  border-radius: inherit;
+  padding: 6px 7px calc(var(--forecast-controls-height) + 2px) !important;
+  gap: 2px !important;
   overflow-wrap: anywhere;
 }
 
-.weather-header-dropdown__detail-card strong {
-  font-size: clamp(11px, 3vw, 14px) !important;
-  line-height: 1.25 !important;
-  overflow-wrap: normal;
-  word-break: normal;
-  white-space: nowrap;
+.weather-forecast-card > .weather-forecast-card__periods {
+  margin-inline: 5px;
+  inset-block-end: 0;
+  gap: 4px;
+}
+
+/* Keep the 44px touch row independent of the visible glass. */
+.weather-forecast-card__periods > .weather-forecast-card__period {
+  flex: 0 1 clamp(48px, 35%, 56px);
+  padding: 0;
+  gap: .7px;
+  grid-template-columns: max-content;
+  justify-items: center;
+  text-shadow: none;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+/* Both glass grids share the same type weight, palette and relief. */
+.weather-header-dropdown__details-grid .weather-header-dropdown__detail-card > :is(span, strong),
+.weather-forecast-card__periods .weather-forecast-card__period[data-forecast-period-choice] > .weather-forecast-card__period-label,
+.weather-forecast-card .weather-forecast-card__period > strong {
+  font-weight: 400;
+}
+
+.weather-header-dropdown__details-grid .weather-header-dropdown__detail-card > span,
+.weather-forecast-card__periods .weather-forecast-card__period[data-forecast-period-choice] > .weather-forecast-card__period-label {
+  color: rgb(255 231 184 / 82%);
+  text-shadow: 0 1px 2px rgb(3 14 26 / 50%);
+  text-transform: uppercase;
+}
+
+.weather-header-dropdown__detail-card > span {
+  font-size: clamp(8px, 2.2vw, 9.5px);
+  letter-spacing: .08em;
+  line-height: 1.16;
+}
+
+.weather-header-dropdown__detail-card > strong,
+.weather-forecast-card .weather-forecast-card__period > strong {
+  color: #fff4dc;
+  text-shadow: 0 1px 2px rgb(3 14 26 / 34%);
+  font-variant-numeric: tabular-nums;
+}
+
+.weather-header-dropdown__detail-card > strong {
+  font-size: clamp(11px, 2.85vw, 14px);
+  line-height: 1.22;
+}
+
+.weather-forecast-card__periods .weather-forecast-card__period > .weather-forecast-card__period-label {
+  order: -1;
+  font-size: clamp(8.4px, 2.31vw, 8.75px);
+  letter-spacing: .01em;
+  line-height: 1;
+}
+
+.weather-forecast-card__periods .weather-forecast-card__period > strong {
+  font-size: clamp(11.2px, 3.08vw, 11.9px);
+  line-height: 1;
+  letter-spacing: -.025em;
+}
+
+/* Center the glass at 70% of the available extent after subtracting the 7px vertical gutter.
+   Soft reflections and the transmitted sky distinguish the periods without an outline. */
+.weather-forecast-card__period > .weather-forecast-card__period-glass {
+  inset: calc(15% + 2.45px) 15%;
+  border: 0;
+  border-radius: 8.4px;
+  box-shadow: none;
+  background-color: rgb(7 22 35 / 8%);
+  background-image:
+    radial-gradient(ellipse 70% 54% at 18% 0%, rgb(255 255 255 / 33%), transparent 85%),
+    radial-gradient(ellipse 82% 55% at 92% 104%, rgb(var(--forecast-glass-light) / 30%), transparent 87%),
+    linear-gradient(140deg, rgb(244 252 255 / 7%), transparent 44%, rgb(7 22 35 / 9%));
+  background-size: 116% 110%, 116% 110%, 100% 100%;
+  background-position: 100% 50%, 0 50%, center;
+  background-repeat: no-repeat;
+  -webkit-backdrop-filter: blur(2px) saturate(1.35);
+  backdrop-filter: blur(2px) saturate(1.35);
+}
+
+.weather-forecast-card__period[aria-pressed='true'] > .weather-forecast-card__period-glass {
+  background-color: rgb(var(--forecast-glass-tint) / 16%);
+  background-position: 0 50%, 100% 50%, center;
+}
+
+.weather-forecast-card__periods .weather-forecast-card__period[aria-pressed='true'] > .weather-forecast-card__period-label {
+  color: rgb(var(--forecast-glass-light));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .weather-forecast-card__period > .weather-forecast-card__period-glass {
+    transition: background-position .36s ease-out, background-color .22s ease-out;
+  }
+}
+
+/* WebKit needs the segment class exempted directly in the header reset.
+   The same two mirrored RGB trails as the menu. The cutout stays still;
+   only the colour fields rotate, entirely outside the masked sky button. */
+.weather-forecast-card__rim {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border-radius: inherit;
+  pointer-events: none;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 .4px rgb(227 249 234 / 24%);
+}
+
+.weather-forecast-card__rim > span {
+  display: none;
+}
+
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  .weather-forecast-card__rim {
+    padding: 1px;
+    background: linear-gradient(125deg, rgb(255 235 194 / 22%), rgb(118 224 194 / 9%), rgb(186 215 255 / 20%));
+    box-shadow: none;
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+  }
+
+  /* Fractional padding can round to zero before the mask is rasterised. */
+  @media (min-resolution: 2dppx) {
+    .weather-forecast-card__rim {
+      inset: 0 -100% -100% 0;
+      transform-origin: top left;
+      transform: scale(.5);
+      border-radius: calc(2 * var(--forecast-card-radius));
+    }
+  }
+
+  .weather-forecast-card__rim > span {
+    display: block;
+    position: absolute;
+    inset: 0 50% 0 0;
+    overflow: hidden;
+  }
+
+  .weather-forecast-card__rim > span + span {
+    inset: 0 0 0 50%;
+    transform: scaleX(-1);
+  }
+
+  .weather-forecast-card__rim > span::before {
+    content: '';
+    position: absolute;
+    inset: -100% -150% -100% -50%;
+    --rim-mask: repeating-conic-gradient(from 102deg, transparent, #000 39deg, transparent 78deg, transparent var(--rim-arc, 360deg));
+    background: repeating-conic-gradient(from 102deg, transparent, var(--social-rgb-stops, #ff405f, #ffd343, #38eaa3, #3ed4ff, #a463ff, #ff57d2), transparent 78deg, transparent var(--rim-arc, 360deg));
+    -webkit-mask-image: var(--rim-mask);
+    mask-image: var(--rim-mask);
+    transform: rotate(125deg);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .weather-forecast-card__rim > span::before {
+      animation: forecastRimTravel var(--social-rgb-cycle, 6.4s) ease-in-out infinite,
+        forecastRimHue var(--social-rgb-hue, 12.8s) linear infinite;
+    }
+
+    /* Two opposite highlights keep a tip on the edge as the previous pair
+       meets at the top. Only the four daily cards offset their travel. */
+    .weather-forecast-card:nth-of-type(2) { --forecast-rim-phase: -.25; }
+    .weather-forecast-card:nth-of-type(3) { --forecast-rim-phase: -.5; }
+    .weather-forecast-card:nth-of-type(4) { --forecast-rim-phase: -.75; }
+
+    .weather-forecast-card > .weather-forecast-card__rim > span::before {
+      --rim-arc: 180deg;
+      animation-name: forecastRimOrbit, forecastRimHue;
+      animation-timing-function: linear, linear;
+      animation-delay: calc(var(--social-rgb-cycle, 6.4s) * var(--forecast-rim-phase, 0)), 0s;
+    }
+  }
+}
+
+@keyframes forecastRimOrbit {
+  from { transform: rotate(39deg); }
+  to { transform: rotate(219deg); }
+}
+
+@keyframes forecastRimTravel {
+  from { transform: rotate(0deg); }
+  84% { transform: rotate(180deg); }
+  to { transform: rotate(258deg); }
+}
+
+@keyframes forecastRimHue {
+  from { filter: hue-rotate(0deg); }
+  to { filter: hue-rotate(360deg); }
+}
+
+/* The wider two-column detail cards need more vertical reach while rotating. */
+@media (min-width: 400px) and (max-width: 520px) {
+  .weather-header-dropdown__detail-card .weather-forecast-card__rim > span::before {
+    inset-block: -175%;
+  }
+}
+
+.weather-forecast-card,
+.weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card {
+  --forecast-card-radius: 15px;
+  border-radius: var(--forecast-card-radius);
+}
+
+/* The button carries the complete masked scene. Keep its parent clear so
+   the edge reveals the menu underneath, including on daytime forecasts. */
+.weather-forecast-card {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card::before {
+  -webkit-backdrop-filter: blur(3px) saturate(1.16);
+  backdrop-filter: blur(3px) saturate(1.16);
+}
+
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+/* Selection should not change the sky's drawing area. */
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date].is-active::before {
+  box-shadow: inset 0 0 0 1px rgb(255 227 165 / 70%);
+}
+
+/* Feather only the matte pane so labels and the compass stay sharp. */
+.weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card {
+  /* The former 1px border is part of the padding so the rim reaches the outer edge. */
+  border-width: 0 !important;
+  border-color: transparent !important;
+  overflow: hidden;
+  box-shadow: none !important;
+  isolation: isolate;
+}
+
+/* Continuous edge reflections leave the center clear behind the readings. */
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date]::before {
+  background-image: linear-gradient(148deg, rgb(235 248 255 / 8%), transparent 36%) !important;
+  box-shadow: inset 0 0 8px rgb(210 234 255 / 7%);
+}
+
+.weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background-image: linear-gradient(148deg, rgb(220 239 255 / 14%), rgb(175 213 244 / 6%) 55%, rgb(194 227 255 / 10%));
+}
+
+/* The clock sets a common light direction. Weather and daylight still
+   determine the cloud field, precipitation and visible celestial body. */
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-phase='morning']::before {
+  background-image: linear-gradient(125deg, rgb(255 219 166 / 17%), transparent 72%) !important;
+}
+
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-phase='evening']::before {
+  background-image: linear-gradient(235deg, rgb(243 174 145 / 16%), transparent 70%) !important;
+}
+
+/* Replace the solid overcast and night fills. Keep daylight independent
+   of the selected hour, even when the menu itself shows a night sky. */
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date][data-forecast-weather='overcast'] {
+  background: transparent !important;
+}
+
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-period='day']:is([data-forecast-weather='clear'], [data-forecast-weather='partly-cloudy']) {
+  background-image: linear-gradient(165deg, rgb(60 126 186 / 65%), rgb(132 185 219 / 46%)) !important;
+}
+
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date][data-forecast-period='night'] {
+  background: linear-gradient(155deg, rgb(5 15 29 / 74%), rgb(19 35 55 / 56%)) !important;
+}
+
+.weather-forecast-card > .weather-header-dropdown__forecast-pill > canvas.weather-header-dropdown__forecast-art[data-forecast-scene='ready'] {
+  opacity: .8 !important;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .weather-forecast-card__periods .weather-forecast-card__period > .weather-forecast-card__period-glass {
+    background: #16252e;
+    transition: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .weather-header-dropdown-frame::before,
+  .weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card::before {
+    content: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date][data-forecast-weather],
+  .weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card {
+    background-color: #16252e !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date]::before,
+  .weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card::before {
+    background-image: none !important;
+    box-shadow: none;
+  }
+}
+
+/* The sky reaches all four edges. Keep contrast local to the type and the two glass buttons. */
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date]::after {
+  content: none;
+}
+
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date] > .weather-forecast-card__glass-backdrop {
+  display: none;
+}
+
+.weather-forecast-card > .weather-header-dropdown__forecast-pill > canvas.weather-header-dropdown__forecast-art {
+  inline-size: 100%;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date] >
+  :is(.weather-forecast-card__weekday, .weather-forecast-card__condition) {
+  color: #fff4dc;
+  text-shadow: 0 1px 2px #071722, 0 0 5px rgb(3 14 23 / 84%);
 }
 
 .weather-header-dropdown .weather-location-selector__input {
   padding-block: 8px !important;
+}
+
+/* Drop repeated backdrop reads first. The tint, edge masks, glass gradients
+   and all foreground weather layers remain at their original resolution. */
+:host([data-weather-performance]) .weather-header-dropdown__hero-chips > span,
+:host([data-weather-performance]) .weather-forecast-card__period-glass,
+:host([data-weather-performance]) .weather-forecast-card__period::before,
+:host([data-weather-performance]) .weather-header-dropdown__detail-card::before,
+:host([data-weather-performance]) .weather-header-card__toggle,
+:host([data-weather-performance='fast']) .weather-header-dropdown-frame::before,
+:host([data-weather-performance='fast']) .weather-header-dropdown__close,
+:host([data-weather-performance='fast']) .weather-header-dropdown__close::before,
+:host([data-weather-performance='fast']) .weather-header-dropdown .weather-location-selector__search {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:host([data-weather-performance='fast']) .weather-hour-ruler__arrow {
+  animation: none !important;
+  filter: none !important;
+}
+
+:host([data-weather-performance='fast']) .weather-header-preview .weather-header-card__toggle-icon {
+  filter: none !important;
+}
+
+:host([data-weather-performance='fast']) .weather-header-preview .weather-header-card *,
+:host([data-weather-performance='fast']) .weather-header-dropdown :is(span, strong, button, time, h2, h3, label) {
+  text-shadow: 0 1px 0 rgb(3 14 26 / 88%) !important;
+}
+
+/* Preserve relief on light clouds without a solid second edge on small type. */
+:host([data-weather-performance='fast']) .weather-header-dropdown .weather-header-dropdown__detail-card :is(span, strong),
+:host([data-weather-performance='fast']) .weather-header-dropdown .weather-forecast-card
+  :is(.weather-forecast-card__weekday, .weather-forecast-card__condition, .weather-forecast-card__period-label, strong) {
+  text-shadow: 0 .65px 1.2px rgb(3 14 26 / 80%) !important;
 }
 
 @keyframes weatherHeaderMenuRimFlow {
@@ -3590,7 +4240,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   const HEADER_WEATHER_REVERSE_GEOCODE_PROXY_ENDPOINT = resolveHeaderWeatherPublicEndpoint('/reverse-geocode');
   const HEADER_WEATHER_ASTRO_REFRESH_INTERVAL = 60000;
   const HEADER_WEATHER_SOLAR_PHASE_REFRESH_INTERVAL = 1000;
-  const HEADER_WEATHER_WIDGET_REFRESH_INTERVAL = 2 * 60 * 1000;
+  const HEADER_WEATHER_WIDGET_REFRESH_INTERVAL = 5 * 60 * 1000;
   const HEADER_WEATHER_GEO_REFRESH_INTERVAL = 5 * 60 * 1000;
   const HEADER_WEATHER_TIME_SYNC_INTERVAL = 30 * 60 * 1000;
   const HEADER_WEATHER_TIME_SYNC_TIMEOUT = 4500;
@@ -3598,21 +4248,18 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   const HEADER_WEATHER_LOCATION_CACHE_TTL = 5 * 60 * 1000;
   const HEADER_WEATHER_LOCATION_RETRY_TTL = 15 * 1000;
   const HEADER_WEATHER_CURRENT_CACHE_TTL = 4 * 60 * 1000;
-  const HEADER_WEATHER_CURRENT_META_MAX_AGE = 10 * 60 * 1000;
-  const HEADER_WEATHER_CURRENT_MODEL_MAX_AGE = 2 * 60 * 60 * 1000;
+  const HEADER_WEATHER_CURRENT_META_MAX_AGE = 30 * 60 * 1000;
   const HEADER_WEATHER_ASTRO_CACHE_TTL = 12 * 60 * 60 * 1000;
   const HEADER_WEATHER_GEO_CACHE_TTL = HEADER_WEATHER_GEO_REFRESH_INTERVAL;
   const HEADER_WEATHER_GEO_STALE_MAX_AGE = 30 * 60 * 1000;
   const HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS = 10;
   let headerWeatherGeoCache = null;
   let headerWeatherGeoPermissionDenied = false;
-  const HEADER_WEATHER_READINGS_STORAGE_KEY = 'header_weather_readings_v1';
-  const HEADER_WEATHER_READINGS_CACHE_TTL = 12 * 60 * 60 * 1000;
+  const HEADER_WEATHER_READINGS_STORAGE_KEY = 'header_weather_readings_v2';
+  const HEADER_WEATHER_READINGS_CACHE_TTL = HEADER_WEATHER_WIDGET_REFRESH_INTERVAL;
   let headerWeatherReverseGeoProxyUnavailable = false;
   const HEADER_WEATHER_GEO_TIMEOUT = 12000;
   const HEADER_WEATHER_GEO_MOUNT_WAIT = 1500;
-  // Public salon location, also used by the map on each locale's contact page.
-  const HEADER_WEATHER_SALON_LOCATION = '51.320486, 12.416501';
   const HEADER_WEATHER_STRICT_STYLE_LOCK = true;
   const HEADER_WEATHER_BERLIN_LABEL = 'Ber' + 'lin';
   const HEADER_WEATHER_BERLIN_ALIAS_KEY = ('ber' + 'lin').toLowerCase();
@@ -3624,19 +4271,19 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   });
   const HEADER_WEATHER_LOCATION_STATUS_BY_LANG = Object.freeze({
     ru: Object.freeze({
-      resolving: 'Определение местоположения',
+      resolving: 'Определяем местоположение…',
       unavailable: 'Местоположение недоступно',
     }),
     uk: Object.freeze({
-      resolving: 'Визначення місцезнаходження',
+      resolving: 'Визначаємо місцезнаходження…',
       unavailable: 'Місцезнаходження недоступне',
     }),
     de: Object.freeze({
-      resolving: 'Standort wird ermittelt',
+      resolving: 'Standort wird ermittelt…',
       unavailable: 'Standort nicht verfügbar',
     }),
     en: Object.freeze({
-      resolving: 'Determining location',
+      resolving: 'Determining your location…',
       unavailable: 'Location unavailable',
     }),
   });
@@ -4215,15 +4862,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     const weather = host.__weatherWidgetInstance?.getState?.()?.weather || host.__weatherWidgetData || null;
     if (!weather?.current && !host.__weatherCurrentMeta) return;
     const options = { host: weather?.current ? null : host, weather };
-    const header = host.closest('header.header');
-    const drawer = document.getElementById('mobile-nav');
-    if (header) syncHeaderWeatherRainLayer(header, { ...options, surface: 'header' });
-    if (drawer) syncHeaderWeatherRainLayer(drawer, { ...options, surface: 'drawer' });
-    syncHeaderWeatherRainLayer(root.querySelector('.weather-header-preview'), { ...options, glassRegion: header });
+    syncHeaderWeatherRainLayer(root.querySelector('.weather-header-preview'), options);
     if (panelReady && root.querySelector('.weather-header-trigger')?.getAttribute('aria-expanded') === 'true') {
       const forecastOptions = { ...options, forecast: resolveHeaderWeatherSelectedForecast(host, weather, getHeaderWeatherNowMs()) };
-      syncHeaderWeatherRainLayer(panel, { ...forecastOptions, surface: 'menu' });
-      syncHeaderWeatherRainLayer(panel.querySelector('.weather-header-dropdown__scene'), { ...forecastOptions, glassRegion: panel });
+      syncHeaderWeatherRainLayer(panel.querySelector('.weather-header-dropdown__scene'), forecastOptions);
     }
   }
 
@@ -4441,6 +5083,36 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       let settled = false;
       let timeoutId = 0;
       let watchStarted = false;
+      let receivedCallback = false;
+      let permission = null;
+      let permissionGranted = false;
+      let acquisitionTimeoutId = 0;
+      const failAcquisition = () => {
+        finish(Object.assign(new Error('Browser geolocation timed out.'), { code: 3 }));
+      };
+
+      const onPermissionChange = () => {
+        if (permission?.state === 'denied') {
+          finish(Object.assign(new Error('Browser geolocation permission was denied.'), { code: 1 }));
+        } else if (permission?.state === 'granted' && !permissionGranted) {
+          permissionGranted = true;
+          window.clearTimeout(acquisitionTimeoutId);
+          acquisitionTimeoutId = window.setTimeout(failAcquisition, HEADER_WEATHER_GEO_TIMEOUT);
+        }
+      };
+
+      const stopAcquisitionTimer = () => {
+        permission?.removeEventListener?.('change', onPermissionChange);
+        permission = null;
+        window.clearTimeout(acquisitionTimeoutId);
+        acquisitionTimeoutId = 0;
+      };
+
+      const recordCallback = () => {
+        if (receivedCallback) return;
+        receivedCallback = true;
+        stopAcquisitionTimer();
+      };
 
       const finish = error => {
         if (settled) {
@@ -4448,6 +5120,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         }
         settled = true;
         window.clearTimeout(timeoutId);
+        stopAcquisitionTimer();
         signal?.removeEventListener('abort', onAbort);
         if (watchId !== null && typeof navigator.geolocation.clearWatch === 'function') {
           navigator.geolocation.clearWatch(watchId);
@@ -4461,16 +5134,20 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
       const onPosition = position => {
         if (settled) return;
+        recordCallback();
         const latitude = position?.coords?.latitude;
         const longitude = position?.coords?.longitude;
         const accuracy = getHeaderWeatherGeoAccuracy(position?.coords?.accuracy);
-        const updatedAt = Number(position?.timestamp);
+        const now = Date.now();
+        const timestamp = Number(position?.timestamp);
+        // Some WebKit ports report microseconds. Apply the same freshness checks in either unit.
+        const updatedAt = timestamp > now * 100 ? timestamp / 1000 : timestamp;
         if (
           !Number.isFinite(latitude) || !Number.isFinite(longitude) ||
           !hasValidHeaderWeatherCoordinates(latitude, longitude) ||
           !Number.isFinite(updatedAt) ||
-          updatedAt > Date.now() + 60000 ||
-          Date.now() - updatedAt > HEADER_WEATHER_GEO_CACHE_TTL
+          updatedAt > now + 60000 ||
+          now - updatedAt > HEADER_WEATHER_GEO_CACHE_TTL
         ) {
           if (!timeoutId) timeoutId = window.setTimeout(finish, HEADER_WEATHER_GEO_TIMEOUT);
           return;
@@ -4497,8 +5174,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
             finish();
             return;
           }
-          // Native timeout starts after permission. Limit only refinement here;
-          // a wall timer from the initial request would cancel the permission UI.
+          // Give a coarse first fix its own window for accuracy refinement.
           timeoutId = window.setTimeout(() => finish(), HEADER_WEATHER_GEO_TIMEOUT);
           if (!watchStarted) startWatch();
         }
@@ -4531,11 +5207,17 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       };
 
       try {
+        // An explicit retry cannot wait indefinitely when permission reporting is silent.
+        // Leave time for the prompt, then give a reported grant its own acquisition window.
+        if (retryTimeout) {
+          acquisitionTimeoutId = window.setTimeout(failAcquisition, HEADER_WEATHER_GEO_TIMEOUT * 2);
+        }
         // Ask for the current fix immediately, including inside a trusted tap.
         // Continuous tracking is needed only to refine a coarse first result.
         if (typeof navigator.geolocation.getCurrentPosition === 'function') {
           navigator.geolocation.getCurrentPosition(onPosition, error => {
             if (settled) return;
+            recordCallback();
             // An explicit retry can wait for a new high-accuracy fix if the
             // first acquisition times out. Never retry a permission denial.
             if (retryTimeout && error?.code === 3 && !watchStarted &&
@@ -4548,6 +5230,15 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
           }, options);
         } else {
           startWatch();
+        }
+        if (!settled && !receivedCallback && typeof navigator.permissions?.query === 'function') {
+          // Start the native request first to preserve the trusted tap.
+          void Promise.resolve().then(() => navigator.permissions.query({ name: 'geolocation' })).then(status => {
+            if (settled || receivedCallback) return;
+            permission = status;
+            permission?.addEventListener?.('change', onPermissionChange);
+            onPermissionChange();
+          }).catch(() => {});
         }
       } catch (error) {
         finish(error);
@@ -4592,7 +5283,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
   function shouldApplyHeaderWeatherGeo(host, coords) {
     const previous = parseHeaderWeatherCoordinates(host?.dataset?.weatherLocation);
-    if (!previous || host.dataset.weatherGeoSource === 'salon') {
+    if (!previous) {
       return { changed: true, distanceMeters: Number.POSITIVE_INFINITY };
     }
 
@@ -4658,9 +5349,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       }
       host.dataset.weatherGeoCheckedAt = String(Date.now());
       if (!coords) {
-        if (host.dataset.weatherGeoSource === 'salon') {
-          return { changed: false, coords: null, distanceMeters: 0 };
-        }
         const hasPreviousPosition = Boolean(parseHeaderWeatherCoordinates(host.dataset.weatherLocation));
         host.dataset.weatherGeoSource = hasPreviousPosition ? 'stale-cache' : 'unavailable';
         host.dataset.weatherGeoResolved = hasPreviousPosition ? 'true' : 'unavailable';
@@ -5239,7 +5927,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     return 'en-GB';
   }
 
-  function formatHeaderWeatherLiveWeekday(timeZone, weekdayStyle = 'short', nowMs = getHeaderWeatherNowMs()) {
+  function formatHeaderWeatherLiveWeekday(timeZone, weekdayStyle = 'long', nowMs = getHeaderWeatherNowMs()) {
     const locale = resolveHeaderWeatherDateLocale();
     try {
       const safeWeekdayStyle = ['narrow', 'short', 'long'].includes(weekdayStyle) ? weekdayStyle : 'short';
@@ -5264,7 +5952,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
   function buildHeaderWeatherMetaText(timeZone, regionLabel = '', nowMs = getHeaderWeatherNowMs()) {
     const liveTime = formatHeaderWeatherLiveTime(timeZone, nowMs);
-    const liveWeekday = formatHeaderWeatherLiveWeekday(timeZone, 'short', nowMs);
+    const liveWeekday = formatHeaderWeatherLiveWeekday(timeZone, 'long', nowMs);
     const region = String(regionLabel || '').trim();
 
     const chunks = [liveTime, liveWeekday, region].filter(Boolean);
@@ -5361,7 +6049,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     const timeZone = resolveHeaderWeatherTimeZone(host);
     const liveTime = formatHeaderWeatherLiveTime(timeZone, nowMs);
-    const liveWeekday = formatHeaderWeatherLiveWeekday(timeZone, 'short', nowMs);
+    const liveWeekday = formatHeaderWeatherLiveWeekday(timeZone, 'long', nowMs);
     const forcedRegionLabel = String(host?.dataset?.weatherRegionLabel || '').trim();
     const timeNodes = root.querySelectorAll(
       '.weather-header-card__meta, .weather-header-dropdown__hero-meta'
@@ -5382,6 +6070,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         });
         return;
       }
+
+      // The open mobile curtain covers the preview. Its clock and text
+      // fitting run once when the panel releases the view again.
+      if (host.hasAttribute?.('data-weather-curtain-open')) return;
 
       if (
         forcedRegionLabel &&
@@ -5644,6 +6336,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     };
 
     const dict = labels[lang] || labels.ru;
+    const profile = weather?.current?.condition?.skyProfile;
+    if (profile === 'high' || profile === 'thin-high') {
+      return { de: 'Hohe Wolken', en: 'High clouds', ru: 'Высокие облака', uk: 'Високі хмари' }[lang] || 'High clouds';
+    }
     const wmoCode = conditionCode <= 99 ? conditionCode : null;
     const conditionText = String(weather?.current?.condition?.text || '').trim().toLowerCase();
 
@@ -5727,21 +6423,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }
 
     const now = getHeaderWeatherNowMs();
-    const fetchedAtMs = getHeaderWeatherTimestampMs(meta.fetchedAt);
-    if (
-      fetchedAtMs !== null &&
-      fetchedAtMs <= now + 60 * 1000 &&
-      now - fetchedAtMs <= HEADER_WEATHER_CURRENT_META_MAX_AGE
-    ) {
-      return true;
-    }
-
-    const currentTimeMs = getHeaderWeatherTimestampMs(meta.time);
-    return (
-      currentTimeMs !== null &&
-      currentTimeMs <= now + 60 * 1000 &&
-      now - currentTimeMs <= HEADER_WEATHER_CURRENT_MODEL_MAX_AGE
-    );
+    const time = getHeaderWeatherTimestampMs(meta.observedAt ?? meta.validAt ?? meta.time);
+    return time !== null && time <= now + 60 * 1000 && now - time <= HEADER_WEATHER_CURRENT_META_MAX_AGE;
   }
 
   function convertHeaderWeatherHpaToMmHg(value) {
@@ -5750,6 +6433,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   }
 
   function normalizeHeaderWeatherHumidityValue(value) {
+    if (value == null || typeof value === 'boolean') return null;
     if (typeof value === 'string') {
       const match = value.match(/(\d{1,3})\s*%/);
       if (!match) {
@@ -5798,10 +6482,13 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }
 
     const locationKey = getHeaderWeatherReadingsLocationKey(host);
-    const matchesLocation = cache => !cache?.location || !locationKey || cache.location === locationKey;
+    if (!locationKey) return null;
+    const matchesLocation = cache => cache?.location === locationKey &&
+      cache.updatedAt <= Date.now() && cache.expiresAt > Date.now() &&
+      cache.expiresAt <= cache.updatedAt + HEADER_WEATHER_READINGS_CACHE_TTL;
 
     if (host.__weatherReadingsCacheLoaded) {
-      return matchesLocation(host.__weatherReadingsCache) ? host.__weatherReadingsCache || null : null;
+      return matchesLocation(host.__weatherReadingsCache) ? host.__weatherReadingsCache : null;
     }
 
     host.__weatherReadingsCacheLoaded = true;
@@ -5826,7 +6513,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
           Number.isFinite(Number(payload?.pressureMmHg)) && Number(payload.pressureMmHg) > 0
             ? Math.round(Number(payload.pressureMmHg))
             : null,
-        updatedAt: Number(payload?.updatedAt) || Date.now(),
+        updatedAt: Number(payload.updatedAt), expiresAt,
       };
 
       return matchesLocation(host.__weatherReadingsCache) ? host.__weatherReadingsCache : null;
@@ -5845,25 +6532,18 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       return;
     }
 
-    const previous = readHeaderWeatherReadingsCache(host) || {};
-    const humidity =
-      nextValues.humidity === undefined
-        ? previous.humidity || null
-        : normalizeHeaderWeatherHumidityValue(nextValues.humidity);
-
-    const pressureMmHg =
-      nextValues.pressureMmHg === undefined
-        ? previous.pressureMmHg || null
-        : Number.isFinite(Number(nextValues.pressureMmHg)) && Number(nextValues.pressureMmHg) > 0
-          ? Math.round(Number(nextValues.pressureMmHg))
-          : null;
-
+    // Persist the committed observation once. A layout pass is never a new sample.
+    const state = host.__weatherWidgetInstance?.getState?.();
+    const location = getHeaderWeatherReadingsLocationKey(host);
+    const updatedAt = Number(state?.lastUpdatedAt);
+    if (!location || !state?.weather?.current || state.weather.stale || !isHeaderWeatherCoordinateSelectionApplied(host) ||
+        !Number.isFinite(updatedAt) || updatedAt <= 0 || updatedAt > Date.now() ||
+        updatedAt + HEADER_WEATHER_READINGS_CACHE_TTL <= Date.now()) return;
+    if (host.__weatherReadingsCache?.location === location && host.__weatherReadingsCache.updatedAt === updatedAt) return;
     const payload = {
-      location: getHeaderWeatherReadingsLocationKey(host),
-      humidity,
-      pressureMmHg,
-      updatedAt: Date.now(),
-      expiresAt: Date.now() + HEADER_WEATHER_READINGS_CACHE_TTL,
+      location, updatedAt, expiresAt: updatedAt + HEADER_WEATHER_READINGS_CACHE_TTL,
+      humidity: normalizeHeaderWeatherHumidityValue(nextValues.humidity),
+      pressureMmHg: nextValues.pressureMmHg ?? null,
     };
 
     host.__weatherReadingsCacheLoaded = true;
@@ -5877,27 +6557,28 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   }
 
   function hydrateHeaderWeatherReadingsFromCache(host) {
-    if (!host || host.dataset?.weatherManualLocation === 'true') {
-      return;
+    if (!host) return null;
+    const weather = host.__weatherWidgetInstance?.getState?.()?.weather || host.__weatherWidgetData;
+    const current = weather?.current;
+    let metrics = null;
+    if (current) {
+      // Neither a previous location nor a DOM value can fill an absent field.
+      const meta = weather.weatherMeta;
+      const humidity = getHeaderWeatherFiniteNumber(meta?.humidity) ?? getHeaderWeatherFiniteNumber(current.humidity);
+      const pressure = getHeaderWeatherFiniteNumber(meta?.pressureMmHg);
+      metrics = !weather.stale && isHeaderWeatherCoordinateSelectionApplied(host) ? {
+        humidity: normalizeHeaderWeatherHumidityValue(humidity),
+        pressureMmHg: pressure > 0 ? Math.round(pressure) :
+          convertHeaderWeatherHpaToMmHg(meta?.surfacePressure) || convertHeaderWeatherHpaToMmHg(meta?.pressureMsl) ||
+          convertHeaderWeatherHpaToMmHg(current.pressure_mb),
+      } : {};
+    } else if (host.dataset?.weatherManualLocation !== 'true') {
+      metrics = readHeaderWeatherReadingsCache(host);
     }
-
-    const cached = readHeaderWeatherReadingsCache(host);
-    if (!cached) {
-      return;
-    }
-
-    if (!host.__weatherHumidityValue && cached.humidity) {
-      host.__weatherHumidityValue = cached.humidity;
-    }
-
-    if (
-      (!Number.isFinite(Number(host.__weatherPressureMmHg)) || Number(host.__weatherPressureMmHg) <= 0) &&
-      Number.isFinite(Number(cached.pressureMmHg)) &&
-      Number(cached.pressureMmHg) > 0
-    ) {
-      host.__weatherPressureMmHg = Math.round(Number(cached.pressureMmHg));
-      host.__weatherPressureValue = formatHeaderWeatherPressureValue(host, host.__weatherPressureMmHg);
-    }
+    host.__weatherHumidityValue = metrics?.humidity ?? null;
+    host.__weatherPressureMmHg = metrics?.pressureMmHg ?? null;
+    host.__weatherPressureValue = metrics?.pressureMmHg ? formatHeaderWeatherPressureValue(host, metrics.pressureMmHg) : null;
+    return metrics;
   }
 
   function getHeaderWeatherObservationTime(host, meta) {
@@ -5949,7 +6630,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       feels: feelsValue === null ? null : formatHeaderWeatherCelsiusText(feelsValue),
       wind: windMatch ? `${Math.round(Number(windMatch[1].replace(',', '.')))} ${windMatch[2] || 'km/h'}` : null,
       humidity: humidityMatch ? `${humidityMatch[1]}%` : null,
-      visibility: visibility !== null && visibility >= 0 ? `${Math.round(visibility)} km` : null,
+      visibility: formatHeaderWeatherVisibility(host, visibility === null ? null : visibility * 1000),
       gusts: gusts !== null && gusts >= 0 ? `${Math.round(gusts)} km/h` : null,
       pressure:
         pressureToken === null || !Number.isFinite(pressureToken) || Math.abs(pressureToken) <= 0
@@ -5994,15 +6675,22 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       feels: Number.isFinite(feels) ? formatHeaderWeatherCelsiusText(feels) : null,
       wind: Number.isFinite(wind) ? `${Math.round(wind)} km/h` : null,
       humidity: Number.isFinite(humidity) ? `${Math.round(humidity)}%` : null,
-      visibility: visibility !== null && visibility >= 0 ? `${Math.round(visibility / 1000)} km` : null,
+      visibility: formatHeaderWeatherVisibility(host, visibility),
       gusts: gusts !== null && gusts >= 0 ? `${Math.round(gusts)} km/h` : null,
       pressure: pressureMmHg === null ? null : formatHeaderWeatherPressureValue(host, pressureMmHg),
       source: meta.source || 'weather-provider-meta',
     };
   }
 
+  function formatHeaderWeatherVisibility(host, metres) {
+    if (!Number.isFinite(metres) || metres < 0) return null;
+    if (metres >= 1000) return Math.round(metres / 1000) + ' km';
+    const lang = getHeaderWeatherPressureLang(host);
+    return Math.round(metres) + (lang === 'ru' || lang === 'uk' ? ' м' : ' m');
+  }
+
   function resolveHeaderWeatherReadings(host) {
-    hydrateHeaderWeatherReadingsFromCache(host);
+    const metrics = hydrateHeaderWeatherReadingsFromCache(host);
 
     const manualLocation = isHeaderWeatherTextManualLocation(host);
     const widgetReadings = extractHeaderWeatherReadingsFromHost(host);
@@ -6041,16 +6729,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       return null;
     }
 
-    if (manualLocation) {
-      return resolvedReadings;
-    }
-
-    if (!resolvedReadings.humidity) {
-      resolvedReadings.humidity = normalizeHeaderWeatherHumidityValue(host?.__weatherHumidityValue);
-    }
-
-    if (!resolvedReadings.pressure && Number.isFinite(Number(host?.__weatherPressureMmHg))) {
-      resolvedReadings.pressure = formatHeaderWeatherPressureValue(host, Number(host.__weatherPressureMmHg));
+    if (weather?.current && metrics) {
+      resolvedReadings.humidity = metrics.humidity ?? null;
+      resolvedReadings.pressure = metrics.pressureMmHg ? formatHeaderWeatherPressureValue(host, metrics.pressureMmHg) : null;
     }
 
     return resolvedReadings;
@@ -6074,7 +6755,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   function isHeaderWeatherDropdownForecastSelected(host) {
     const root = host?.shadowRoot;
     const active = root?.querySelector('.weather-header-dropdown__forecast-pill.is-active');
-    return Boolean(active?.dataset?.forecastDate && !active.disabled);
+    return Boolean(
+      active?.dataset?.forecastDate && !active.disabled ||
+      root?.querySelector('.weather-hour-ruler__hour[aria-pressed="true"]')
+    );
   }
 
   function applyHeaderWeatherDropdownReadings(host, readings) {
@@ -6112,20 +6796,28 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         updatedNode.hidden = !readings.meta;
         changed = true;
       }
-      if (readings.meta) changed = updateHeaderWeatherTextParts(updatedNode, [copy.updated, ':', ' ', readings.meta]) || changed;
+      if (readings.meta) {
+        const widget = host.__weatherWidgetInstance;
+        const weather = widget?.getState?.()?.weather || host.__weatherWidgetData;
+        const label = widget?.observationLabel?.(weather, getHeaderWeatherPressureLang(host), copy.updated,
+          getHeaderWeatherNowMs()) || copy.updated;
+        changed = updateHeaderWeatherTextParts(updatedNode, [label, ':', ' ', readings.meta]) || changed;
+      }
     }
 
-    const dropdownChips = Array.from(root.querySelectorAll('.weather-header-dropdown__hero-chips span'));
+    const dropdownChips = Array.from(root.querySelectorAll('.weather-header-dropdown__hero-chips > span'));
     const applyChip = (pattern, value, label) => {
-      if (!value) {
-        return;
-      }
-
       const chip = dropdownChips.find(node => pattern.test(node.textContent || ''));
-      if (!chip) {
+      if (!chip || chip.querySelector('[data-weather-wind-compass]')) {
         return;
       }
 
+      if (!value) {
+        if (label === copy.humidity && /\d/.test(chip.textContent || '')) {
+          changed = updateHeaderWeatherTextParts(chip, [label, ': ', '—', '']) || changed;
+        }
+        return;
+      }
       const valueParts = String(value).match(/^(-?\d+(?:[.,]\d+)?)(.*)$/u);
       if (!valueParts) return;
       changed = updateHeaderWeatherTextParts(chip, [label, ': ', valueParts[1], valueParts[2]]) || changed;
@@ -6145,9 +6837,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     ];
     root.querySelectorAll('.weather-header-dropdown__detail-card').forEach(card => {
       const label = card.querySelector('span')?.textContent || '';
-      const value = detailValues.find(([pattern]) => pattern.test(label))?.[1];
       const valueNode = card.querySelector('strong');
-      if (value && valueNode && valueNode.textContent?.trim() !== value) {
+      const value = detailValues.find(([pattern]) => pattern.test(label))?.[1] ||
+        (/humid|влаж|feucht|волог|pressure|давлен|тиск|druck/i.test(label) && /\d/.test(valueNode?.textContent || '') ? '—' : null);
+      if (value && valueNode && !valueNode.querySelector('[data-weather-wind-compass]') && valueNode.textContent?.trim() !== value) {
         valueNode.textContent = value;
         changed = true;
       }
@@ -6218,39 +6911,24 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     if (readings.condition) {
       host.dataset.weatherCondition = readings.condition;
     }
-    if (readings.humidity) {
-      host.__weatherHumidityValue = readings.humidity;
-      writeHeaderWeatherReadingsCache(host, { humidity: readings.humidity });
-    }
-    if (readings.pressure) {
-      const pressureMmHg = parseHeaderWeatherNumericToken(readings.pressure);
-      if (pressureMmHg !== null && Number.isFinite(pressureMmHg) && pressureMmHg > 0) {
-        host.__weatherPressureMmHg = pressureMmHg;
-        host.__weatherPressureValue = readings.pressure;
-        writeHeaderWeatherReadingsCache(host, { pressureMmHg });
-      }
-    }
+    const pressureMmHg = readings.pressure ? parseHeaderWeatherNumericToken(readings.pressure) : null;
+    host.__weatherHumidityValue = readings.humidity ?? null;
+    host.__weatherPressureMmHg = pressureMmHg > 0 ? pressureMmHg : null;
+    host.__weatherPressureValue = host.__weatherPressureMmHg ? readings.pressure : null;
+    writeHeaderWeatherReadingsCache(host, {
+      humidity: host.__weatherHumidityValue, pressureMmHg: host.__weatherPressureMmHg,
+    });
     refreshHeaderWeatherPreviewValues(host);
   }
 
   function scheduleHeaderWeatherReadingsSync(host) {
-    if (!host) {
-      return;
-    }
-
-    if (host.__weatherReadingsSyncFrameScheduled) {
-      host.__weatherReadingsSyncPending = true;
-      return;
-    }
-
+    // The callback reads the latest DOM. Mutations before it runs are
+    // already included, so they don't need a second style/layout pass.
+    if (!host || host.__weatherReadingsSyncFrameScheduled) return;
     host.__weatherReadingsSyncFrameScheduled = true;
     window.requestAnimationFrame(() => {
       host.__weatherReadingsSyncFrameScheduled = false;
-      syncHeaderWeatherUnifiedReadings(host);
-      if (host.__weatherReadingsSyncPending) {
-        host.__weatherReadingsSyncPending = false;
-        scheduleHeaderWeatherReadingsSync(host);
-      }
+      if (host.isConnected !== false) syncHeaderWeatherUnifiedReadings(host);
     });
   }
 
@@ -6839,7 +7517,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     root
       .querySelectorAll(
-        '.weather-header-card__chip:not([data-weather-feels-layout="custom"]), .weather-header-dropdown__hero-chips span'
+        '.weather-header-card__chip:not([data-weather-feels-layout="custom"]), .weather-header-dropdown__hero-chips > span'
       )
       .forEach(chip => {
         if (!(chip instanceof HTMLElement)) {
@@ -7001,7 +7679,13 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     const cloudCover = forecastDay
       ? getHeaderWeatherFiniteNumber(forecastDay.cloud ?? forecastDay.cloud_cover ?? forecastDay.avgcloud)
       : getHeaderWeatherCloudCover(host, weather);
-    const normalizedCloudCover = cloudCover === null ? null : clampHeaderWeatherValue(cloudCover / 100, 0, 1);
+    // Artistic attenuation only. Keep the actual sky coverage for weather data.
+    const profile = !forecastDay && weather?.current?.condition?.skyProfile;
+    const high = profile === 'high' || profile === 'thin-high';
+    const tau = weather?.weatherMeta?.skyOpticalThickness;
+    const shading = high && Number.isFinite(tau) && tau > 0 ? .12 + .72 * tau / (tau + 2)
+      : profile === 'thin-high' ? .24 : high ? .41 : 1;
+    const normalizedCloudCover = cloudCover === null ? null : clampHeaderWeatherValue(cloudCover / 100, 0, 1) * shading;
     const visibilityKm = getHeaderWeatherFiniteNumber(forecastDay ? forecastDay.avgvis_km : weather?.current?.vis_km);
     const isMainlyClear = conditionCode === 1 || /^(mainly clear|mostly clear|fair)$/.test(conditionText);
     // The compatibility code 1000 can also carry Open-Meteo's mainly-clear label.
@@ -7052,6 +7736,15 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       ? Math.max(normalizedCloudCover ?? 0, inferredCloudCover)
       : normalizedCloudCover ?? inferredCloudCover;
     const sunTransmission = 0.015 + 0.985 * (1 - lightCloudCover) ** 2;
+    // The local column can include low cloud too. Never carry it into a forecast
+    // or apply an older cloudy sample after a clear overhead mask.
+    const meta = weather?.weatherMeta;
+    const { pixel, mask } = meta?.satelliteClouds || {};
+    const pixelTime = Date.parse(pixel?.time);
+    const columnOpticalThickness = !forecastDay && pixel?.cloudy &&
+      Number.isFinite(pixel.opticalThickness) && pixel.opticalThickness > 0 &&
+      Math.abs(pixelTime - meta.observedAt) <= 20 * 60_000 &&
+      !(mask?.cloudy === false && Date.parse(mask.time) >= pixelTime) ? pixel.opticalThickness : null;
 
     let mode = 'cloudy';
     let alpha = normalizedCloudCover !== null ? 0.08 + normalizedCloudCover * 0.2 : 0.14;
@@ -7135,7 +7828,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         coreOpacity = 0.97;
         depthAlpha = 0.22;
         highlightAlpha = 0.12;
-      } else if (isOvercastCode || isOvercastText) {
+      } else if (!high && (isOvercastCode || isOvercastText)) {
         mode = 'overcast';
         alpha = 0.22 + normalizedCloudCover * 0.14;
         blur = 20;
@@ -7236,6 +7929,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       mode,
       visibilityKm: visibilityKm > 0 ? visibilityKm : null,
       starCloudCover: lightCloudCover,
+      ...(columnOpticalThickness !== null ? { columnOpticalThickness } : {}),
       sunTransmission,
       alpha: clampHeaderWeatherValue(alpha, 0, 0.5),
       blur,
@@ -7257,14 +7951,15 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     const forecastHour = root?.querySelector('.weather-header-dropdown[data-forecast-hour-time]')?.dataset.forecastHourTime;
     if (!forecastDate && !forecastHour) return null;
     const widget = host.__weatherWidgetInstance;
-    const slots = widget?.getForecastSlots?.(forecastData, nowMs) || [];
+    const followClock = !forecastHour && Boolean(active?.dataset?.forecastPhase);
+    const slots = widget?.getForecastSlots?.(forecastData, nowMs, { includeToday: Boolean(forecastHour), followClock }) || [];
     if (forecastHour) {
       const hourlySlot = widget?.getForecastSlotForHour?.(slots, Number(forecastHour));
       if (hourlySlot) return hourlySlot;
     }
     if (!forecastDate) return null;
     const slot = slots.find(day => day.date === forecastDate && day.available);
-    return widget?.getForecastSlotForPeriod?.(slot, active.dataset.forecastPeriod) ?? slot;
+    return widget?.getForecastSlotForPeriod?.(slot, followClock ? undefined : active.dataset.forecastPeriod) ?? slot;
   }
 
   function resolveHeaderWeatherDropdownAtmosphere(host, currentAtmosphere, selectedForecast) {
@@ -7523,6 +8218,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
   async function fetchHeaderWeatherCurrent(host, locationMeta) {
     const url = new URL(HEADER_WEATHER_CURRENT_ENDPOINT, window.location.origin);
+    url.searchParams.set('forecast_contract', 'four-day-v3');
     url.searchParams.set('latitude', String(locationMeta.latitude));
     url.searchParams.set('longitude', String(locationMeta.longitude));
     url.searchParams.set('timezone', normalizeHeaderWeatherTimeZone(locationMeta.timezone) || 'auto');
@@ -7705,10 +8401,20 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     const statusText = getHeaderWeatherLocationStatusCopy(host, state);
     let locationLabelChanged = false;
     root.querySelectorAll('.weather-header-card__location, .weather-location-selector__city, .weather-header-dropdown__hero-title > strong').forEach(node => {
-      const currentText = node.textContent?.trim() || '';
-      if (currentText !== statusText) {
-        node.textContent = statusText;
+      const hidePending = state === 'resolving' && (
+        host.dataset.weatherGeoPending === 'true' || !node.matches?.('.weather-header-dropdown__hero-title > strong')
+      );
+      const nextText = hidePending ? '' : statusText;
+      if ((node.textContent?.trim() || '') !== nextText) {
+        node.textContent = nextText;
         locationLabelChanged = true;
+      }
+      if (hidePending) {
+        delete node.dataset.weatherLocationState;
+        node.removeAttribute('title');
+        node.removeAttribute('aria-label');
+        node.removeAttribute('aria-live');
+        return;
       }
       node.dataset.weatherLocationState = state;
       node.setAttribute('title', statusText);
@@ -7748,7 +8454,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       body.appendChild(container);
     }
 
-    const currentMeta = host.__weatherCurrentMeta || {};
+    const active = host.__weatherWidgetInstance?.getState?.()?.weather;
+    const currentMeta = active?.weatherMeta || host.__weatherCurrentMeta || {};
     const sources = [];
     const addSource = (label, url) => {
       const normalizedLabel = String(label || '').trim();
@@ -7760,10 +8467,44 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     };
 
     addSource(currentMeta.providerLabel ? `Weather: ${currentMeta.providerLabel}` : '', currentMeta.attributionUrl);
+    const station = currentMeta.fieldSources?.cloudCover;
+    if (station?.stationName && currentMeta.cloudObservation?.source === 'dwd-synop') {
+      const km = Number.isFinite(station.stationDistanceMeters)
+        ? new Intl.NumberFormat(getHeaderWeatherPressureLang(host), { maximumFractionDigits: 1, style: 'unit', unit: 'kilometer' }).format(station.stationDistanceMeters / 1000)
+        : '';
+      addSource(['DWD SYNOP', station.stationName, km].filter(Boolean).join(' · '),
+        'https://opendata.dwd.de/weather/weather_reports/synoptic/germany/geojson/');
+    }
+    if (currentMeta.satelliteClouds?.type) addSource('EUMETSAT FCI', 'https://view.eumetsat.int/productviewer/productDetails/mtg_fd:rgb_cloudtype');
+    const sourceTime = timestamp => {
+      const ms = Date.parse(timestamp);
+      if (!Number.isFinite(ms)) return '';
+      return new Intl.DateTimeFormat(getHeaderWeatherPressureLang(host), {
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: currentMeta.timezone || host.__weatherTimeZone || 'UTC',
+      }).format(ms);
+    };
+    const msg = currentMeta.satelliteClouds?.mask || currentMeta.satelliteClouds?.top;
+    if (msg) addSource('EUMETSAT MSG · ' + sourceTime(msg.time),
+      currentMeta.satelliteClouds?.mask ? 'https://view.eumetsat.int/productviewer/productDetails/msg_fes:clm'
+        : 'https://view.eumetsat.int/productviewer/productDetails/msg_fes:cth');
+    const pixel = currentMeta.satelliteClouds?.pixel;
+    if (pixel?.source === 'knmi-mtg-cpp') {
+      const thickness = Number.isFinite(pixel.opticalThickness) && pixel.cloudy
+        ? ' · τ ' + new Intl.NumberFormat(getHeaderWeatherPressureLang(host), { maximumFractionDigits: 2 }).format(pixel.opticalThickness) : '';
+      addSource('KNMI MTG-CPP · ' + sourceTime(pixel.time) + thickness, 'https://dataplatform.knmi.nl/dataset/mtg-cpp-products-1-0');
+      addSource('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/');
+    }
+    const radar = currentMeta.radarObservation;
+    if (radar?.source === 'dwd-radar') addSource('DWD Radar · ' + sourceTime(radar.time), 'https://www.dwd.de/DE/leistungen/radarprodukte/radarkomposit_rv.pdf?__blob=publicationFile&v=2');
     addSource(
       currentMeta.forecastProviderLabel ? `Forecast: ${currentMeta.forecastProviderLabel}` : '',
       currentMeta.forecastAttributionUrl
     );
+    const cloudWind = currentMeta.cloudWind;
+    if (cloudWind?.providerLabel) {
+      const windLabel = { de: 'Höhenwind', en: 'Wind aloft', ru: 'Ветер на высоте', uk: 'Вітер на висоті' };
+      addSource(`${windLabel[getHeaderWeatherPressureLang(host)] || windLabel.en}: ${cloudWind.providerLabel}`, cloudWind.attributionUrl);
+    }
     const satellite = root.querySelector('.weather-header-dropdown__hero [data-weather-cloud-observed-at]');
     const observed = Date.parse(satellite?.dataset.weatherCloudObservedAt);
     if (Number.isFinite(observed)) {
@@ -7774,6 +8515,12 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }
     addSource('Address: OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright');
 
+    const existing = container.children;
+    if (existing?.length === sources.length && sources.every(({ label, url }, index) => {
+      const link = existing[index];
+      return link.tagName === 'A' && link.textContent === label && link.getAttribute('href') === url &&
+        link.target === '_blank' && link.rel === 'noopener noreferrer';
+    })) return;
     const links = sources.map(source => {
       const link = document.createElement('a');
       link.href = source.url;
@@ -8249,15 +8996,17 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
   function syncHeaderWeatherDropdownPlacement(host) {
     const dropdown = host?.shadowRoot?.querySelector('.weather-header-dropdown');
+    const frame = dropdown?.parentElement;
     const header = host?.closest('header.header');
-    const parent = dropdown?.offsetParent;
+    const parent = frame?.offsetParent;
     if (!dropdown || !header || !parent) return;
 
-    const gap = 10;
+    const topGap = 16;
+    const bottomGap = 10;
     const viewportTop = window.visualViewport?.offsetTop || 0;
     const viewportBottom = viewportTop + (window.visualViewport?.height || window.innerHeight);
     const mobile = window.innerWidth <= 900;
-    let top = viewportTop + gap;
+    let top = viewportTop + topGap;
     if (mobile) {
       const distance = `${header.offsetHeight}px`;
       if (header.style.getPropertyValue('--weather-curtain-distance') !== distance) {
@@ -8274,20 +9023,18 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
           return visible ? [rect.bottom] : [];
         });
       if (!visibleBottoms.length) return;
-      top = Math.max(viewportTop, ...visibleBottoms) + gap;
+      top = Math.max(viewportTop, ...visibleBottoms) + topGap;
     }
 
     const parentRect = parent.getBoundingClientRect();
     const scale = parent.offsetHeight > 0 ? parentRect.height / parent.offsetHeight : 1;
     if (!Number.isFinite(scale) || scale <= 0) return;
     const localTop = (top - parentRect.top) / scale - (parent.clientTop || 0) + (parent.scrollTop || 0);
-    const availableHeight = Math.max(0, (viewportBottom - top - gap) / scale);
-    for (const [property, value] of Object.entries({
-      top: `${localTop.toFixed(2)}px`,
-      'max-height': mobile ? `${availableHeight.toFixed(2)}px` : `min(78dvh, ${availableHeight.toFixed(2)}px)`,
-    })) {
-      if (dropdown.style.getPropertyValue(property) !== value) dropdown.style.setProperty(property, value, 'important');
-    }
+    const availableHeight = Math.max(0, (viewportBottom - top - bottomGap) / scale);
+    const frameTop = `${localTop.toFixed(2)}px`;
+    const panelHeight = mobile ? `${availableHeight.toFixed(2)}px` : `min(78dvh, ${availableHeight.toFixed(2)}px)`;
+    if (frame.style.getPropertyValue('top') !== frameTop) frame.style.setProperty('top', frameTop, 'important');
+    if (dropdown.style.getPropertyValue('max-height') !== panelHeight) dropdown.style.setProperty('max-height', panelHeight, 'important');
   }
 
   function bindHeaderWeatherLayoutObserver(host) {
@@ -9358,6 +10105,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   }
 
   function refreshHeaderWeatherPreviewValues(host) {
+    // The full-screen curtain owns the readings. Its release refreshes the
+    // preview, including any clock or observation changes while it was hidden.
+    if (host?.hasAttribute?.('data-weather-curtain-open')) return;
     const root = host?.shadowRoot;
     if (!root) {
       return;
@@ -9428,7 +10178,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }
 
     if (humidityChip instanceof HTMLElement) {
-      updateHeaderWeatherHumidityValue(humidityChip, host?.__weatherHumidityValue);
+      updateHeaderWeatherHumidityValue(humidityChip, host?.__weatherHumidityValue || '--');
     }
 
     if (pressureChip instanceof HTMLElement) {
@@ -9437,7 +10187,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         const nextPressure = formatHeaderWeatherPressureValue(host, host?.__weatherPressureMmHg);
         if (nextPressure) {
           if (pressureChip.dataset.weatherPressureLayout === 'reference') {
-            const pressureMatch = nextPressure.match(/^(-?\d+(?:[.,]\d+)?)(.*)$/);
+            const pressureMatch = nextPressure.match(/^(--|-?\d+(?:[.,]\d+)?)(.*)$/);
             if (pressureMatch) {
               const nextNumber = pressureMatch[1].replace(',', '.');
               if ((valueEl.textContent || '') !== nextNumber) {
@@ -9484,1958 +10234,62 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }
   }
 
+  let headerWeatherPlacementPromise = null;
+  let headerWeatherPlacementRetry = 0;
+  let placeHeaderWeatherMenu = null;
+
+  function loadHeaderWeatherPlacement() {
+    if (!headerWeatherPlacementPromise) {
+      const url = new URL(resolveHeaderWeatherSunSceneModuleUrl());
+      url.pathname = url.pathname.replace('header-weather-sun-scene.js', 'header-weather-placement.js');
+      if (headerWeatherPlacementRetry) url.searchParams.set('weather-retry', headerWeatherPlacementRetry);
+      headerWeatherPlacementPromise = import(/* webpackIgnore: true */ url.href)
+        .then(({ createHeaderWeatherPlacement }) => {
+          placeHeaderWeatherMenu = createHeaderWeatherPlacement({
+            syncHeaderWeatherDropdownPlacement,
+            HEADER_WEATHER_STRICT_STYLE_LOCK,
+            resetHeaderWeatherPlacementRetry,
+            refreshHeaderWeatherPreviewValues,
+            applyHeaderWeatherTextReadability,
+            scheduleHeaderBrandColumnAlign,
+            ensureHeaderWeatherInfoPanel,
+            ensureHeaderWeatherMenuToggleAnchor,
+            applyHeaderWeatherConditionTypography,
+            formatHeaderWeatherCityDistrictDisplayLabel,
+            syncHeaderWeatherMetaWidthToEyebrow,
+            getHeaderWeatherPressureUnitText,
+            hydrateHeaderWeatherReadingsFromCache,
+            isHeaderWeatherCelsiusUnitText,
+            syncHeaderWeatherCelsiusUnitTopToDigit,
+            updateHeaderWeatherHumidityValue,
+            getHeaderWeatherPressureLang,
+            formatHeaderWeatherPressureValue,
+            sanitizeHeaderWeatherBottomRow,
+            syncHeaderWeatherRightColumnAlign,
+            applyHeaderWeatherFeelsLikePreview,
+            alignHeaderWeatherFeelsLikeRow,
+            syncHeaderWeatherLeftTextColumn,
+            runHeaderWeatherPostLayoutPass,
+            ensureHeaderWeatherCollapsedFeelsFallback,
+            syncHeaderWeatherFeelsBaseline,
+            scheduleHeaderWeatherPlacementRetry,
+            HEADER_WEATHER_FEELS_LABEL_FONT_SIZE_PX,
+            HEADER_WEATHER_FEELS_LABEL_LETTER_SPACING_PX,
+            normalizeHeaderWeatherCelsiusUnits,
+          });
+        })
+        .catch(error => {
+          headerWeatherPlacementPromise = null;
+          headerWeatherPlacementRetry += 1;
+          throw error;
+        });
+    }
+    return headerWeatherPlacementPromise;
+  }
+
   function enforceHeaderWeatherMenuPlacement(host) {
-    const root = host?.shadowRoot;
-    if (!root || host.__weatherPlacementApplying) {
-      return;
-    }
-    syncHeaderWeatherDropdownPlacement(host);
-    const hasCompleteLockedPreview = () => {
-      if (!root) {
-        return false;
-      }
-
-      const rightColumn = root.querySelector('.weather-header-card__right-column');
-      const pressureChip = root.querySelector(
-        '.weather-header-card__chip--pressure-fallback, .weather-header-card__chip[data-weather-metric="pressure"]'
-      );
-      const humidityChip = root.querySelector(
-        '.weather-header-card__chip--humidity-fallback, .weather-header-card__chip[data-weather-metric="humidity"]'
-      );
-      const feelsLikeChip = root.querySelector(
-        '.weather-header-card__chip--feels-like[data-weather-feels-layout="custom"]'
-      );
-      const conditionNode = root.querySelector('.weather-header-card__condition');
-
-      return [rightColumn, pressureChip, humidityChip, feelsLikeChip, conditionNode].every(
-        node => node instanceof HTMLElement
-      );
-    };
-
-    if (HEADER_WEATHER_STRICT_STYLE_LOCK && host.__weatherPlacementLockedOnce) {
-      if (hasCompleteLockedPreview()) {
-        resetHeaderWeatherPlacementRetry(host);
-        refreshHeaderWeatherPreviewValues(host);
-        return;
-      }
-
-      host.__weatherPlacementLockedOnce = false;
-    }
-
-    host.__weatherPlacementApplying = true;
-
-    try {
-      applyHeaderWeatherTextReadability(host, host.__weatherOrbAtmosphere || null);
-
-      scheduleHeaderBrandColumnAlign(host);
-
-      const card = root.querySelector('.weather-header-card');
-      const topRow = root.querySelector('.weather-header-card__top');
-      const titleBlock = root.querySelector('.weather-header-card__title-block');
-      const eyebrow = root.querySelector('.weather-header-card__eyebrow');
-      const content = root.querySelector('.weather-header-card__content');
-      const condition = root.querySelector('.weather-header-card__condition');
-      const meta = root.querySelector('.weather-header-card__meta');
-      const bottom = root.querySelector('.weather-header-card__bottom');
-      let chips = root.querySelector('.weather-header-card__chips');
-      const locationCurrent = root.querySelector('.weather-header-preview .weather-location-selector__current');
-      const geoArrowIcon = locationCurrent?.querySelector('svg');
-      const locationRow = root.querySelector('.weather-header-card__location-row');
-      const locationLabel = root.querySelector('.weather-header-card__location');
-      const normalizeInlineText = element => {
-        if (!element || element.childElementCount) {
-          return;
-        }
-
-        const normalized = (element.textContent || '')
-          .replace(/\u00a0/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
-        if (normalized && normalized !== element.textContent) {
-          element.textContent = normalized;
-        }
-      };
-      const parsedInset = Number.parseFloat(
-        window.getComputedStyle(host).getPropertyValue('--header-weather-text-inset') || '0'
-      );
-      const triggerNode = root.querySelector('.weather-header-trigger');
-      const isHeaderVariant =
-        host?.dataset?.weatherVariant === 'header' || host?.getAttribute?.('data-weather-variant') === 'header';
-      const triggerHeight = isHeaderVariant
-        ? host.clientHeight
-        : triggerNode instanceof HTMLElement ? Math.round(triggerNode.getBoundingClientRect().height || 0) : 0;
-      const measuredInset = Number.isFinite(parsedInset) ? Math.max(0, Math.round(parsedInset)) : 0;
-      if (isHeaderVariant && !Number.isFinite(host.__weatherLockedTextInset)) {
-        host.__weatherLockedTextInset = 0;
-      }
-      const contentInset = isHeaderVariant
-        ? Number.isFinite(host.__weatherLockedTextInset)
-          ? host.__weatherLockedTextInset
-          : 0
-        : measuredInset;
-      const compactPreview = isHeaderVariant ? true : triggerHeight > 0 && triggerHeight <= 92;
-      const showMetrics = compactPreview;
-      const eyebrowSizePx = compactPreview ? 10 : 12;
-      const eyebrowLineHeightPx = compactPreview ? 12 : 14;
-      const locationSizePx = 13.4;
-      const locationMinSizePx = 8.5;
-      const locationLineHeightPx = 17;
-      const metaSizePx = compactPreview ? 10.2 : 13;
-      const metaLineHeightPx = compactPreview ? 12 : 16;
-      const tempSizePx = compactPreview ? 22 : 34;
-      const verticalRhythmGapPx = compactPreview ? 6 : 7;
-      const tempRowTopGapPx = compactPreview ? Math.max(0, verticalRhythmGapPx - 2) : 32;
-      const rowGapPx = compactPreview ? 12 : 10;
-      const cardTopInsetPx = 1;
-      const cardBottomInsetPx = 4;
-      const baseContentPadTopPx = cardTopInsetPx;
-      const baseContentPadBottomPx = cardBottomInsetPx;
-      let rightColumn = null;
-      const rightColumnHost = card || content;
-
-      if (rightColumnHost) {
-        rightColumn = root.querySelector('.weather-header-card__right-column');
-        if (!rightColumn) {
-          rightColumn = document.createElement('div');
-          rightColumn.className = 'weather-header-card__right-column weather-header-card__metrics-panel';
-          rightColumnHost.appendChild(rightColumn);
-        } else if (!rightColumn.classList.contains('weather-header-card__metrics-panel')) {
-          rightColumn.classList.add('weather-header-card__metrics-panel');
-        } else if (rightColumn.parentElement !== rightColumnHost) {
-          rightColumnHost.appendChild(rightColumn);
-        }
-      }
-
-      if (topRow) {
-        topRow.style.setProperty('position', 'static', 'important');
-        topRow.style.setProperty('width', '100%', 'important');
-      }
-
-      const infoPanel = ensureHeaderWeatherInfoPanel(root, topRow, titleBlock, bottom);
-      if (infoPanel instanceof HTMLElement) {
-        infoPanel.style.setProperty('position', 'absolute', 'important');
-        infoPanel.style.setProperty('top', `${cardTopInsetPx}px`, 'important');
-        infoPanel.style.setProperty('left', '0', 'important');
-        infoPanel.style.setProperty('right', 'auto', 'important');
-        infoPanel.style.setProperty('bottom', `${cardBottomInsetPx}px`, 'important');
-        infoPanel.style.setProperty('display', 'flex', 'important');
-        infoPanel.style.setProperty('flex-direction', 'column', 'important');
-        infoPanel.style.setProperty('justify-content', 'space-between', 'important');
-        infoPanel.style.setProperty('align-items', 'flex-start', 'important');
-        infoPanel.style.setProperty('height', 'auto', 'important');
-        infoPanel.style.setProperty('min-height', `calc(100% - ${cardTopInsetPx + cardBottomInsetPx}px)`, 'important');
-        infoPanel.style.setProperty('max-height', `calc(100% - ${cardTopInsetPx + cardBottomInsetPx}px)`, 'important');
-        infoPanel.style.setProperty('padding', '0', 'important');
-        infoPanel.style.setProperty('margin', '0', 'important');
-        infoPanel.style.setProperty('row-gap', '0', 'important');
-      }
-      host.__weatherCardVerticalInsetPx = cardBottomInsetPx;
-      host.__weatherCardTopInsetPx = cardTopInsetPx;
-      host.__weatherCardBottomInsetPx = cardBottomInsetPx;
-      const tempRow = infoPanel?.querySelector('.weather-header-card__temp-row') || null;
-      const tempRowChips =
-        tempRow?.querySelector('.weather-header-card__chips') || root.querySelector('.weather-header-card__chips');
-      if (tempRowChips instanceof HTMLElement) {
-        chips = tempRowChips;
-      }
-
-      ensureHeaderWeatherMenuToggleAnchor(root, card);
-
-      if (titleBlock instanceof HTMLElement) {
-        titleBlock.style.setProperty('position', 'relative', 'important');
-        titleBlock.style.setProperty('top', '0', 'important');
-        titleBlock.style.setProperty('left', '0', 'important');
-        titleBlock.style.setProperty('margin', '0', 'important');
-        titleBlock.style.setProperty('padding', '0', 'important');
-      }
-
-      if (eyebrow instanceof HTMLElement) {
-        eyebrow.style.setProperty('display', 'none', 'important');
-      }
-
-      if (content) {
-        content.style.setProperty('position', 'relative', 'important');
-        content.style.setProperty('width', '100%', 'important');
-        content.style.setProperty('min-height', '100%', 'important');
-        content.style.setProperty('height', 'auto', 'important');
-        content.style.setProperty('box-sizing', 'border-box', 'important');
-        content.style.setProperty('padding-top', `${baseContentPadTopPx}px`, 'important');
-        content.style.setProperty('padding-right', '18px', 'important');
-        content.style.setProperty('padding-bottom', `${baseContentPadBottomPx}px`, 'important');
-        content.style.setProperty('padding-left', `${contentInset}px`, 'important');
-      }
-
-      if (condition instanceof HTMLElement) {
-        normalizeInlineText(condition);
-        applyHeaderWeatherConditionTypography(condition);
-        condition.style.setProperty('display', showMetrics ? 'block' : 'none', 'important');
-        condition.style.setProperty('visibility', showMetrics ? 'visible' : 'hidden', 'important');
-        condition.setAttribute('aria-hidden', showMetrics ? 'false' : 'true');
-      }
-
-      if (meta) {
-        meta.style.setProperty('font-size', `${metaSizePx}px`, 'important');
-        meta.style.setProperty('line-height', `${metaLineHeightPx}px`, 'important');
-        meta.style.setProperty('letter-spacing', '0.01em', 'important');
-        meta.style.setProperty('opacity', 'calc(0.76 + 0.24 * var(--weather-sky-daylight, 0))', 'important');
-        meta.style.setProperty('color',
-          'color-mix(in srgb, rgb(229 230 226 / 0.76), #fff6e4 calc(100% * var(--weather-sky-daylight, 0)))', 'important');
-        meta.style.setProperty('display', 'block', 'important');
-        meta.style.setProperty('width', 'auto', 'important');
-        meta.style.setProperty('min-width', '0', 'important');
-        meta.style.setProperty('box-sizing', 'border-box', 'important');
-        meta.style.setProperty('padding', '0', 'important');
-        meta.style.setProperty('border-radius', '0', 'important');
-        meta.style.setProperty('border', 'none', 'important');
-        meta.style.setProperty('background', 'none', 'important');
-        meta.style.setProperty('box-shadow', 'none', 'important');
-        meta.style.setProperty('white-space', 'nowrap', 'important');
-        meta.style.setProperty('overflow', 'hidden', 'important');
-        meta.style.setProperty('text-overflow', 'ellipsis', 'important');
-        meta.style.setProperty('margin', '0', 'important');
-
-        const metaRegion = meta.querySelector('span');
-        if (metaRegion instanceof HTMLElement) {
-          metaRegion.style.setProperty('font-size', `${metaSizePx}px`, 'important');
-          metaRegion.style.setProperty('line-height', `${metaLineHeightPx}px`, 'important');
-          metaRegion.style.setProperty('letter-spacing', '0.01em', 'important');
-          metaRegion.style.setProperty('font-weight', '400', 'important');
-          metaRegion.style.setProperty('color', 'inherit', 'important');
-          metaRegion.style.setProperty('display', 'inline-block', 'important');
-        }
-      }
-
-      if (geoArrowIcon instanceof Element && geoArrowIcon.tagName.toLowerCase() === 'svg') {
-        geoArrowIcon.style.setProperty('width', '9.6px', 'important');
-        geoArrowIcon.style.setProperty('height', '9.6px', 'important');
-        geoArrowIcon.style.setProperty('min-width', '9.6px', 'important');
-        geoArrowIcon.style.setProperty('min-height', '9.6px', 'important');
-        geoArrowIcon.style.setProperty('flex-shrink', '0', 'important');
-      }
-
-      if (locationCurrent instanceof HTMLElement) {
-        locationCurrent.style.setProperty('display', 'inline-flex', 'important');
-        locationCurrent.style.setProperty('align-items', 'center', 'important');
-        locationCurrent.style.setProperty('gap', '6px', 'important');
-        locationCurrent.style.setProperty('width', 'auto', 'important');
-        locationCurrent.style.setProperty('min-width', 'max-content', 'important');
-        locationCurrent.style.setProperty('max-width', 'none', 'important');
-        locationCurrent.style.setProperty('overflow', 'visible', 'important');
-        locationCurrent.style.setProperty('text-overflow', 'clip', 'important');
-        locationCurrent.style.setProperty('white-space', 'nowrap', 'important');
-        locationCurrent.style.setProperty('flex-shrink', '0', 'important');
-        locationCurrent.style.setProperty('line-height', '1.2', 'important');
-        locationCurrent.style.setProperty('padding-bottom', '1px', 'important');
-
-        Array.from(locationCurrent.children).forEach(child => {
-          if (!(child instanceof HTMLElement) || child.tagName.toLowerCase() === 'svg') {
-            return;
-          }
-          child.style.setProperty('width', 'auto', 'important');
-          child.style.setProperty('min-width', 'max-content', 'important');
-          child.style.setProperty('max-width', 'none', 'important');
-          child.style.setProperty('overflow', 'visible', 'important');
-          child.style.setProperty('text-overflow', 'clip', 'important');
-          child.style.setProperty('white-space', 'nowrap', 'important');
-          child.style.setProperty('flex-shrink', '0', 'important');
-          child.style.setProperty('line-height', '1.2', 'important');
-        });
-      }
-
-      if (locationRow instanceof HTMLElement) {
-        locationRow.style.setProperty('display', 'flex', 'important');
-        locationRow.style.setProperty('flex-direction', 'column', 'important');
-        locationRow.style.setProperty('align-items', 'flex-start', 'important');
-        locationRow.style.setProperty('justify-content', 'flex-start', 'important');
-        locationRow.style.setProperty('row-gap', '0', 'important');
-        locationRow.style.setProperty('gap', '0', 'important');
-        locationRow.style.setProperty('overflow', 'visible', 'important');
-        locationRow.style.setProperty('text-overflow', 'clip', 'important');
-        locationRow.style.setProperty('white-space', 'normal', 'important');
-        locationRow.style.setProperty('min-height', 'auto', 'important');
-        locationRow.style.setProperty('margin-bottom', '0', 'important');
-      }
-
-      if (locationLabel instanceof HTMLElement) {
-        const nextLocationText = formatHeaderWeatherCityDistrictDisplayLabel(locationLabel.textContent || '');
-        if (nextLocationText && nextLocationText !== locationLabel.textContent?.trim()) {
-          locationLabel.textContent = nextLocationText;
-        }
-        locationLabel.style.setProperty('display', 'inline-block', 'important');
-        locationLabel.style.setProperty('overflow', 'visible', 'important');
-        locationLabel.style.setProperty('text-overflow', 'clip', 'important');
-        locationLabel.style.setProperty('white-space', 'nowrap', 'important');
-        locationLabel.style.setProperty('word-break', 'normal', 'important');
-        locationLabel.style.setProperty('overflow-wrap', 'normal', 'important');
-        locationLabel.style.setProperty('hyphens', 'none', 'important');
-        locationLabel.style.setProperty('font-size', `${locationSizePx}px`, 'important');
-        locationLabel.style.setProperty('line-height', `${locationLineHeightPx}px`, 'important');
-        locationLabel.style.setProperty('font-weight', '600', 'important');
-        locationLabel.style.setProperty('letter-spacing', '-0.015em', 'important');
-        locationLabel.style.setProperty('padding-bottom', '0', 'important');
-        locationLabel.style.setProperty('margin', '0', 'important');
-        locationLabel.style.setProperty('margin-top', '-1.1px', 'important');
-      }
-
-      if (eyebrow instanceof HTMLElement) {
-        if (locationRow instanceof HTMLElement && eyebrow.parentElement !== locationRow) {
-          locationRow.prepend(eyebrow);
-        }
-
-        eyebrow.style.setProperty('display', 'block', 'important');
-        eyebrow.style.setProperty('margin', '0', 'important');
-        eyebrow.style.setProperty('font-size', `${eyebrowSizePx}px`, 'important');
-        eyebrow.style.setProperty('line-height', `${eyebrowLineHeightPx}px`, 'important');
-        eyebrow.style.setProperty('letter-spacing', '0.14em', 'important');
-        eyebrow.style.setProperty('font-weight', '400', 'important');
-        eyebrow.style.setProperty('text-transform', 'none', 'important');
-        eyebrow.style.setProperty('color', 'rgb(233 213 165 / 0.78)', 'important');
-        eyebrow.style.setProperty('opacity', '0.78', 'important');
-      }
-
-      if (locationLabel instanceof HTMLElement && eyebrow instanceof HTMLElement) {
-        const baseLocationSize = locationSizePx;
-        const cardWidth = card?.getBoundingClientRect().width || host.getBoundingClientRect().width || 0;
-        const maxSingleLineWidth = Math.max(144, Math.min(280, cardWidth * 0.44));
-
-        locationLabel.style.setProperty('display', 'inline-block', 'important');
-        locationLabel.style.setProperty('width', 'max-content', 'important');
-        locationLabel.style.setProperty('min-width', 'max-content', 'important');
-        locationLabel.style.setProperty('max-width', 'none', 'important');
-        locationLabel.style.setProperty('white-space', 'nowrap', 'important');
-        locationLabel.style.setProperty('word-break', 'keep-all', 'important');
-        locationLabel.style.setProperty('overflow-wrap', 'normal', 'important');
-        locationLabel.style.setProperty('hyphens', 'none', 'important');
-        locationLabel.style.setProperty('overflow', 'visible', 'important');
-        locationLabel.style.setProperty('text-overflow', 'clip', 'important');
-        locationLabel.style.removeProperty('-webkit-box-orient');
-        locationLabel.style.removeProperty('-webkit-line-clamp');
-        locationLabel.style.setProperty('font-size', `${baseLocationSize}px`, 'important');
-
-        const naturalWidth = locationLabel.getBoundingClientRect().width || 0;
-        let adjustedLocationSize =
-          naturalWidth > maxSingleLineWidth
-            ? Math.max(
-                locationMinSizePx,
-                Number((baseLocationSize * (maxSingleLineWidth / naturalWidth)).toFixed(2))
-              )
-            : baseLocationSize;
-        let fitGuard = 0;
-        locationLabel.style.setProperty('font-size', `${adjustedLocationSize}px`, 'important');
-        while (
-          locationLabel.getBoundingClientRect().width > maxSingleLineWidth + 0.5 &&
-          adjustedLocationSize > locationMinSizePx &&
-          fitGuard < 16
-        ) {
-          adjustedLocationSize = Number(
-            Math.max(locationMinSizePx, adjustedLocationSize - 0.15).toFixed(2)
-          );
-          locationLabel.style.setProperty('font-size', `${adjustedLocationSize}px`, 'important');
-          fitGuard += 1;
-        }
-        locationLabel.style.setProperty(
-          'line-height',
-          `${Math.max(13, Number((adjustedLocationSize * 1.18).toFixed(2)))}px`,
-          'important'
-        );
-
-        if (locationRow instanceof HTMLElement) {
-          locationRow.style.setProperty('align-items', 'flex-start', 'important');
-          locationRow.style.setProperty('min-height', 'auto', 'important');
-          locationRow.style.setProperty('margin-bottom', '0', 'important');
-          locationRow.style.setProperty('white-space', 'nowrap', 'important');
-        }
-      }
-
-      if (meta instanceof HTMLElement && eyebrow instanceof HTMLElement) {
-        syncHeaderWeatherMetaWidthToEyebrow(host, { eyebrow, meta });
-      }
-
-      const protectHeaderTextVerticalClip = (node, minLineHeightPx, paddingPx = 1) => {
-        if (!(node instanceof HTMLElement)) {
-          return;
-        }
-
-        const resolvedPadding =
-          typeof paddingPx === 'object' && paddingPx !== null
-            ? {
-                top: Number.isFinite(Number(paddingPx.top)) ? Math.max(0, Number(paddingPx.top)) : 0,
-                bottom: Number.isFinite(Number(paddingPx.bottom)) ? Math.max(0, Number(paddingPx.bottom)) : 0,
-              }
-            : {
-                top: Number.isFinite(Number(paddingPx)) ? Math.max(0, Number(paddingPx)) : 0,
-                bottom: Number.isFinite(Number(paddingPx)) ? Math.max(0, Number(paddingPx)) : 0,
-              };
-        const computed = window.getComputedStyle(node);
-        const currentLineHeightPx = Number.parseFloat(computed.lineHeight) || 0;
-        const safeLineHeightPx = Math.max(minLineHeightPx, currentLineHeightPx);
-        node.style.setProperty('line-height', `${Number(safeLineHeightPx.toFixed(2))}px`, 'important');
-        node.style.setProperty('height', 'auto', 'important');
-        node.style.setProperty(
-          'min-height',
-          `${Number((safeLineHeightPx + resolvedPadding.top + resolvedPadding.bottom).toFixed(2))}px`,
-          'important'
-        );
-        node.style.setProperty('padding-top', `${resolvedPadding.top}px`, 'important');
-        node.style.setProperty('padding-bottom', `${resolvedPadding.bottom}px`, 'important');
-        node.style.setProperty('box-sizing', 'border-box', 'important');
-        node.style.setProperty('clip-path', 'none', 'important');
-        node.style.setProperty('overflow-y', 'visible', 'important');
-      };
-
-      protectHeaderTextVerticalClip(locationLabel, 16.6, { top: 0, bottom: 1 });
-      protectHeaderTextVerticalClip(eyebrow, 13.8, { top: 0, bottom: 0 });
-      protectHeaderTextVerticalClip(meta, 13.8, 1);
-
-      if (locationRow instanceof HTMLElement) {
-        locationRow.style.setProperty('overflow', 'visible', 'important');
-        locationRow.style.setProperty('height', 'auto', 'important');
-        locationRow.style.setProperty('min-height', 'max-content', 'important');
-        locationRow.style.setProperty('clip-path', 'none', 'important');
-      }
-
-      const estimateTextLines = node => {
-        if (!(node instanceof HTMLElement)) {
-          return 1;
-        }
-        const computed = window.getComputedStyle(node);
-        const lineHeight = Number.parseFloat(computed.lineHeight) || 0;
-        const verticalPadding =
-          (Number.parseFloat(computed.paddingTop) || 0) + (Number.parseFloat(computed.paddingBottom) || 0);
-        const height = Math.max(0, (node.getBoundingClientRect().height || 0) - verticalPadding);
-        if (!lineHeight || !height) {
-          return 1;
-        }
-        return Math.max(1, Math.round((height / lineHeight) * 10) / 10);
-      };
-
-      const locationLines = estimateTextLines(locationLabel);
-      const metaLines = estimateTextLines(meta);
-      const extraTextLines = Math.max(0, locationLines - 1) + Math.max(0, metaLines - 1);
-      const growthPx = !isHeaderVariant && extraTextLines > 0 ? Math.min(12, Math.ceil(extraTextLines * 6 + 2)) : 0;
-
-      if (content instanceof HTMLElement) {
-        const nextPadTopPx = baseContentPadTopPx + (growthPx > 0 ? Math.ceil(growthPx / 6) : 0);
-        const nextPadBottomPx = baseContentPadBottomPx + (growthPx > 0 ? Math.ceil(growthPx / 2) : 0);
-        content.style.setProperty('padding-top', `${nextPadTopPx}px`, 'important');
-        content.style.setProperty('padding-bottom', `${nextPadBottomPx}px`, 'important');
-      }
-
-      if (triggerNode instanceof HTMLElement) {
-        const baseTriggerHeight =
-          triggerHeight > 0 ? triggerHeight : Math.round(triggerNode.getBoundingClientRect().height || 0);
-        if (baseTriggerHeight > 0) {
-          triggerNode.style.setProperty('height', 'auto', 'important');
-          triggerNode.style.setProperty('min-height', `${baseTriggerHeight + growthPx}px`, 'important');
-        }
-      }
-
-      if (card instanceof HTMLElement) {
-        const baseCardHeight = triggerHeight > 0 ? triggerHeight : Math.round(card.getBoundingClientRect().height || 0);
-        if (baseCardHeight > 0) {
-          card.style.setProperty('height', 'auto', 'important');
-          card.style.setProperty('min-height', `${baseCardHeight + growthPx}px`, 'important');
-        }
-      }
-
-      if (tempRow instanceof HTMLElement) {
-        tempRow.style.setProperty('margin-left', '0', 'important');
-        tempRow.style.setProperty('margin-top', '0', 'important');
-        tempRow.style.setProperty('top', '0', 'important');
-        tempRow.style.setProperty('padding-left', '0', 'important');
-        tempRow.style.setProperty('grid-template-columns', 'max-content max-content', 'important');
-        tempRow.style.setProperty('column-gap', `${rowGapPx}px`, 'important');
-        tempRow.style.setProperty('align-items', 'center', 'important');
-
-        const temperatureNode = tempRow.querySelector('.weather-header-card__temperature');
-        if (temperatureNode instanceof HTMLElement) {
-          temperatureNode.style.setProperty('transform', 'none', 'important');
-          temperatureNode.style.setProperty('--header-weather-temp-value-size', `${tempSizePx}px`, 'important');
-          temperatureNode.style.setProperty('font-size', `${tempSizePx}px`, 'important');
-        }
-
-        if (locationLabel instanceof HTMLElement && meta instanceof HTMLElement) {
-          const locationBox = locationLabel.getBoundingClientRect();
-          const metaBox = meta.getBoundingClientRect();
-          const tempRowBox = tempRow.getBoundingClientRect();
-
-          const gapTop = metaBox.top - locationBox.bottom;
-          const gapBottom = tempRowBox.top - metaBox.bottom;
-
-          if (Number.isFinite(gapTop) && Number.isFinite(gapBottom) && gapBottom >= 0) {
-            const targetGap = (gapTop + gapBottom) / 2;
-            const deltaTop = targetGap - gapTop;
-            const cityMetaTuckPx = 0;
-            const nextMarginTop = Math.max(-2, Math.round(deltaTop - cityMetaTuckPx));
-            meta.style.setProperty('margin-top', `${nextMarginTop}px`, 'important');
-            meta.style.setProperty('margin-bottom', '0', 'important');
-
-            const adjustedLocationBox = locationLabel.getBoundingClientRect();
-            const adjustedMetaBox = meta.getBoundingClientRect();
-            const adjustedTempRowBox = tempRow.getBoundingClientRect();
-            const targetTempGap = Math.round(adjustedMetaBox.top - adjustedLocationBox.bottom);
-            const currentTempGap = Math.round(adjustedTempRowBox.top - adjustedMetaBox.bottom);
-            const opticalTempGapCorrectionPx = 0;
-            const nextTempRowTop = Math.max(
-              -6,
-              Math.min(0, targetTempGap - currentTempGap + opticalTempGapCorrectionPx)
-            );
-            tempRow.style.setProperty('top', `${nextTempRowTop}px`, 'important');
-          }
-        }
-      } else if (bottom instanceof HTMLElement) {
-        bottom.style.setProperty('display', 'grid', 'important');
-        bottom.style.setProperty('grid-template-columns', 'max-content max-content', 'important');
-        bottom.style.setProperty('column-gap', `${rowGapPx}px`, 'important');
-        bottom.style.setProperty('align-items', 'center', 'important');
-        bottom.style.setProperty('justify-content', 'start', 'important');
-        bottom.style.setProperty('margin', `${tempRowTopGapPx}px 0 0 0`, 'important');
-        bottom.style.setProperty('padding', '0', 'important');
-
-        const fallbackTemperatureNode = bottom.querySelector('.weather-header-card__temperature');
-        if (fallbackTemperatureNode instanceof HTMLElement) {
-          fallbackTemperatureNode.style.setProperty('--header-weather-temp-value-size', `${tempSizePx}px`, 'important');
-          fallbackTemperatureNode.style.setProperty('font-size', `${tempSizePx}px`, 'important');
-        }
-      }
-
-      let layoutPressureChip = null;
-      let layoutHumidityChip = null;
-
-      if (chips) {
-        const allChips = Array.from(chips.querySelectorAll('.weather-header-card__chip'));
-        const metaRegionForTypography = meta?.querySelector('span');
-        const tempValueAnchor =
-          tempRow?.querySelector('.weather-header-card__temperature-value') ||
-          tempRow?.querySelector('.weather-header-card__temperature') ||
-          null;
-        const metaComputed = metaRegionForTypography ? window.getComputedStyle(metaRegionForTypography) : null;
-        const locationComputed = locationLabel instanceof HTMLElement ? window.getComputedStyle(locationLabel) : null;
-        const tempComputed = tempValueAnchor ? window.getComputedStyle(tempValueAnchor) : null;
-        const applyChipTypography = chip => {
-          if (!(chip instanceof HTMLElement)) {
-            return;
-          }
-
-          if (chip.dataset.weatherTypographyReady === 'true') {
-            return;
-          }
-
-          const normalizePressureUnit = value => {
-            const normalized = String(value || '')
-              .replace(/\s+/g, ' ')
-              .trim();
-            if (!normalized) {
-              return normalized;
-            }
-
-            const pressureUnitText = getHeaderWeatherPressureUnitText(host);
-            return normalized
-              .replace(/(mm\s*hg|mmhg|мм\.?\s*рт\.?\s*ст\.?|мм\s*рт\s*ст)/i, pressureUnitText)
-              .replace(/(mm|мм)\.?\s*(рт\.?\s*ст\.?|hg|hg\.|h\s*g)/i, pressureUnitText);
-          };
-
-          const HUMIDITY_FIXED_BLOCK = {
-            valueBoostPx: 2,
-            percentExtraBoostPx: 3,
-            minPercentPx: 7,
-          };
-
-          const applyHumidityFixedBlock = ({ chipNode, valueNode, numberNode, unitNode, valueBaseSizePx }) => {
-            if (
-              !(chipNode instanceof HTMLElement) ||
-              !(valueNode instanceof HTMLElement) ||
-              !(numberNode instanceof HTMLElement) ||
-              !(unitNode instanceof HTMLElement)
-            ) {
-              return;
-            }
-
-            const baseHumidityNumberSize = valueBaseSizePx - 3 + HUMIDITY_FIXED_BLOCK.valueBoostPx;
-            const humidityNumberSize = Math.max(6, baseHumidityNumberSize);
-            const humidityPercentSize = Math.max(HUMIDITY_FIXED_BLOCK.minPercentPx, baseHumidityNumberSize * 0.7 - 2);
-            const labelNode =
-              chipNode.firstElementChild instanceof HTMLElement && chipNode.firstElementChild !== valueNode
-                ? chipNode.firstElementChild
-                : null;
-
-            numberNode.style.setProperty('font-size', `${humidityNumberSize.toFixed(2)}px`, 'important');
-            numberNode.style.setProperty('transform', 'translateY(1px)', 'important');
-            unitNode.style.setProperty('font-size', `${humidityPercentSize.toFixed(2)}px`, 'important');
-            unitNode.style.setProperty('transform', 'translateY(0)', 'important');
-            unitNode.style.setProperty('line-height', '1', 'important');
-            unitNode.style.setProperty('margin-left', '0', 'important');
-
-            valueNode.style.setProperty('gap', '0', 'important');
-            valueNode.style.setProperty('align-items', 'flex-end', 'important');
-            valueNode.style.setProperty('justify-content', 'flex-end', 'important');
-            valueNode.style.setProperty('width', 'max-content', 'important');
-            valueNode.style.setProperty('max-width', '100%', 'important');
-            valueNode.style.setProperty('align-self', 'center', 'important');
-            valueNode.style.setProperty('margin', '0', 'important');
-            valueNode.style.setProperty('text-align', 'right', 'important');
-
-            if (labelNode instanceof HTMLElement) {
-              const pressureLabelRef = root?.querySelector('.weather-header-card__pressure-meta-label');
-              const pressureLabelComputed =
-                pressureLabelRef instanceof HTMLElement ? window.getComputedStyle(pressureLabelRef) : null;
-              const syncedHumidityLabelFontSize =
-                Number.parseFloat(pressureLabelComputed?.fontSize || '') > 0 ? pressureLabelComputed.fontSize : '6.4px';
-              const syncedHumidityLabelLineHeight =
-                Number.parseFloat(pressureLabelComputed?.lineHeight || '') > 0
-                  ? pressureLabelComputed.lineHeight
-                  : '6.4px';
-              const syncedHumidityLabelLetterSpacing =
-                pressureLabelComputed?.letterSpacing && pressureLabelComputed.letterSpacing !== 'normal'
-                  ? pressureLabelComputed.letterSpacing
-                  : '0px';
-
-              const rawLabel = (labelNode.textContent || '').replace(/\s+/g, ' ').trim();
-              const cleanLabel = rawLabel.replace(/[≈~]+/g, '').trim();
-              const hasApprox = /[≈~]/.test(rawLabel) || /влаж|humid|feucht|волог|humedad/i.test(rawLabel);
-
-              let approxNode = null;
-
-              if (hasApprox) {
-                const labelTextNode = document.createElement('span');
-                labelTextNode.className = 'weather-header-card__humidity-label-text';
-                labelTextNode.textContent = cleanLabel || rawLabel;
-                labelTextNode.style.setProperty('display', 'inline-block', 'important');
-                labelTextNode.style.setProperty('white-space', 'nowrap', 'important');
-                labelTextNode.style.setProperty('text-align', 'left', 'important');
-                labelTextNode.style.setProperty('transform', 'none', 'important');
-
-                approxNode =
-                  chipNode.querySelector(':scope > .weather-header-card__humidity-approx') ||
-                  document.createElement('span');
-                approxNode.className = 'weather-header-card__humidity-approx';
-                approxNode.textContent = '≈';
-                approxNode.style.setProperty('font-size', syncedHumidityLabelFontSize, 'important');
-                approxNode.style.setProperty('line-height', syncedHumidityLabelLineHeight, 'important');
-                approxNode.style.setProperty('font-weight', '400', 'important');
-                approxNode.style.setProperty('margin-left', '0', 'important');
-                approxNode.style.setProperty('letter-spacing', '0', 'important');
-                approxNode.style.setProperty('transform', 'none', 'important');
-                approxNode.style.setProperty('position', 'static', 'important');
-                approxNode.style.setProperty('display', 'inline-flex', 'important');
-                approxNode.style.setProperty('align-items', 'center', 'important');
-                approxNode.style.setProperty('white-space', 'nowrap', 'important');
-                approxNode.style.setProperty('pointer-events', 'none', 'important');
-
-                labelNode.replaceChildren(labelTextNode);
-              }
-
-              labelNode.style.setProperty('display', 'inline-flex', 'important');
-              labelNode.style.setProperty('align-items', 'center', 'important');
-              labelNode.style.setProperty('justify-content', 'flex-start', 'important');
-              labelNode.style.setProperty('gap', '0', 'important');
-              labelNode.style.setProperty('width', 'auto', 'important');
-              labelNode.style.setProperty('max-width', '100%', 'important');
-              labelNode.style.setProperty('margin', '0', 'important');
-              labelNode.style.setProperty('font-size', syncedHumidityLabelFontSize, 'important');
-              labelNode.style.setProperty('line-height', syncedHumidityLabelLineHeight, 'important');
-              labelNode.style.setProperty('letter-spacing', syncedHumidityLabelLetterSpacing, 'important');
-              labelNode.style.setProperty('white-space', 'nowrap', 'important');
-              labelNode.style.setProperty('text-align', 'left', 'important');
-              labelNode.style.setProperty('justify-self', 'start', 'important');
-              labelNode.style.setProperty('align-self', 'end', 'important');
-              labelNode.style.setProperty('transform', 'none', 'important');
-
-              if (approxNode instanceof HTMLElement && labelNode.parentElement === chipNode) {
-                chipNode.insertBefore(approxNode, valueNode);
-              }
-            }
-
-            chipNode.style.setProperty('display', 'inline-flex', 'important');
-            chipNode.style.setProperty('position', 'static', 'important');
-            chipNode.style.setProperty('align-items', 'end', 'important');
-            chipNode.style.setProperty('row-gap', '0', 'important');
-            chipNode.style.setProperty('column-gap', '1px', 'important');
-            chipNode.style.setProperty('justify-content', 'flex-end', 'important');
-            chipNode.style.setProperty('white-space', 'nowrap', 'important');
-            chipNode.style.setProperty('text-align', 'left', 'important');
-            chipNode.style.setProperty('padding-left', '0', 'important');
-            chipNode.style.setProperty('padding-right', '0', 'important');
-            chipNode.style.setProperty('width', '100%', 'important');
-            chipNode.style.setProperty('max-width', '100%', 'important');
-            chipNode.style.setProperty('align-self', 'stretch', 'important');
-            chipNode.style.setProperty('flex', '0 0 auto', 'important');
-
-            if (valueNode.parentElement === chipNode) {
-              valueNode.style.setProperty('margin-left', 'auto', 'important');
-            }
-
-            valueNode.style.setProperty('justify-self', 'end', 'important');
-            valueNode.style.setProperty('margin-left', 'auto', 'important');
-          };
-
-          const applyPressureFixedBlock = ({
-            chipNode,
-            valueNode,
-            labelNode,
-            pressureNumberText,
-            pressureUnitText,
-            pressureMetaNode,
-            pressureMetaLabelNode,
-            pressureMetaUnitNode,
-          }) => {
-            if (
-              !(chipNode instanceof HTMLElement) ||
-              !(valueNode instanceof HTMLElement) ||
-              !(pressureMetaNode instanceof HTMLElement) ||
-              !(pressureMetaLabelNode instanceof HTMLElement) ||
-              !(pressureMetaUnitNode instanceof HTMLElement)
-            ) {
-              return;
-            }
-
-            pressureMetaLabelNode.textContent = (labelNode?.textContent || '').trim();
-            pressureMetaUnitNode.textContent = pressureUnitText;
-            pressureMetaNode.replaceChildren(pressureMetaLabelNode, pressureMetaUnitNode);
-
-            const pressureSeparatorExisting = chipNode.querySelector(
-              ':scope > .weather-header-card__pressure-separator'
-            );
-            const pressureSeparatorNode =
-              pressureSeparatorExisting instanceof HTMLElement
-                ? pressureSeparatorExisting
-                : document.createElement('span');
-            pressureSeparatorNode.className = 'weather-header-card__pressure-separator';
-            pressureSeparatorNode.textContent = '≈';
-
-            const hostPressureMmHgRaw = Number(host?.__weatherPressureMmHg);
-            const metaPressureMmHgRaw = Number(host?.__weatherCurrentMeta?.pressureMmHg);
-            const metaSurfacePressureRaw = Number(host?.__weatherCurrentMeta?.surfacePressure);
-            const metaPressureMslRaw = Number(host?.__weatherCurrentMeta?.pressureMsl);
-            const fallbackPressureMmHg =
-              Number.isFinite(hostPressureMmHgRaw) && hostPressureMmHgRaw > 0
-                ? Math.round(hostPressureMmHgRaw)
-                : Number.isFinite(metaPressureMmHgRaw) && metaPressureMmHgRaw > 0
-                  ? Math.round(metaPressureMmHgRaw)
-                  : Number.isFinite(metaSurfacePressureRaw) && metaSurfacePressureRaw > 0
-                    ? Math.round(metaSurfacePressureRaw * 0.750061683)
-                    : Number.isFinite(metaPressureMslRaw) && metaPressureMslRaw > 0
-                      ? Math.round(metaPressureMslRaw * 0.750061683)
-                      : null;
-            const resolvedPressureNumberText =
-              pressureNumberText === '--' && Number.isFinite(fallbackPressureMmHg) && fallbackPressureMmHg > 0
-                ? String(fallbackPressureMmHg)
-                : pressureNumberText;
-
-            valueNode.textContent = resolvedPressureNumberText;
-
-            if (resolvedPressureNumberText === '--' && host && !host.__weatherPressureRecoveryInFlight) {
-              host.__weatherPressureRecoveryInFlight = true;
-              resolveHeaderWeatherCurrent(host)
-                .then(currentMeta => {
-                  if (!host?.isConnected || !currentMeta || !valueNode.isConnected) {
-                    return;
-                  }
-
-                  host.__weatherCurrentMeta = currentMeta;
-                  const recoveredPressureMsl = Number(currentMeta.pressureMsl);
-                  const recoveredSurfacePressure = Number(currentMeta.surfacePressure);
-                  const recoveredMmHg =
-                    Number.isFinite(recoveredSurfacePressure) && recoveredSurfacePressure > 0
-                      ? Math.round(recoveredSurfacePressure * 0.750061683)
-                      : Number.isFinite(recoveredPressureMsl) && recoveredPressureMsl > 0
-                        ? Math.round(recoveredPressureMsl * 0.750061683)
-                        : null;
-
-                  if (Number.isFinite(recoveredMmHg) && recoveredMmHg > 0) {
-                    host.__weatherPressureMmHg = recoveredMmHg;
-                    host.__weatherPressureValue = formatHeaderWeatherPressureValue(host, recoveredMmHg);
-                    valueNode.textContent = String(recoveredMmHg);
-                    writeHeaderWeatherReadingsCache(host, { pressureMmHg: recoveredMmHg });
-                  }
-                })
-                .catch(() => {
-                  // Keep '--' when recovery fails.
-                })
-                .finally(() => {
-                  if (host) {
-                    host.__weatherPressureRecoveryInFlight = false;
-                  }
-                });
-            }
-            valueNode.style.setProperty('display', 'inline-flex', 'important');
-            valueNode.style.setProperty('font-size', '15px', 'important');
-            valueNode.style.setProperty('line-height', '0.92', 'important');
-            valueNode.style.setProperty('font-weight', '400', 'important');
-            valueNode.style.setProperty('letter-spacing', '0', 'important');
-            valueNode.style.setProperty('margin', '0', 'important');
-            valueNode.style.setProperty('white-space', 'nowrap', 'important');
-            valueNode.style.setProperty('align-self', 'auto', 'important');
-            valueNode.style.setProperty('align-items', 'center', 'important');
-            valueNode.style.setProperty('justify-content', 'flex-end', 'important');
-            valueNode.style.setProperty('text-align', 'right', 'important');
-
-            pressureMetaNode.style.setProperty('display', 'inline-flex', 'important');
-            pressureMetaNode.style.setProperty('flex-direction', 'column', 'important');
-            pressureMetaNode.style.setProperty('align-items', 'flex-end', 'important');
-            pressureMetaNode.style.setProperty('justify-content', 'center', 'important');
-            pressureMetaNode.style.setProperty('row-gap', '2px', 'important');
-            pressureMetaNode.style.setProperty('column-gap', '0', 'important');
-            pressureMetaNode.style.setProperty('margin', '0', 'important');
-            pressureMetaNode.style.setProperty('white-space', 'normal', 'important');
-            pressureMetaNode.style.setProperty('width', 'max-content', 'important');
-            pressureMetaNode.style.setProperty('text-align', 'right', 'important');
-            pressureMetaNode.style.setProperty('transform', 'translate(0px, 2px)', 'important');
-
-            pressureMetaLabelNode.style.setProperty('display', 'block', 'important');
-            if (metaComputed) {
-              pressureMetaLabelNode.style.setProperty('font-family', metaComputed.fontFamily, 'important');
-              pressureMetaLabelNode.style.setProperty('font-weight', metaComputed.fontWeight, 'important');
-              pressureMetaLabelNode.style.setProperty('text-transform', metaComputed.textTransform, 'important');
-            } else {
-              pressureMetaLabelNode.style.setProperty('font-weight', '400', 'important');
-              pressureMetaLabelNode.style.setProperty('text-transform', 'uppercase', 'important');
-            }
-            pressureMetaLabelNode.style.setProperty('font-size', '6.4px', 'important');
-            pressureMetaLabelNode.style.setProperty('line-height', '6.4px', 'important');
-            pressureMetaLabelNode.style.setProperty('letter-spacing', '0', 'important');
-            if (locationComputed) {
-              pressureMetaLabelNode.style.setProperty('color', locationComputed.color, 'important');
-              pressureMetaLabelNode.style.setProperty('opacity', locationComputed.opacity, 'important');
-            } else {
-              pressureMetaLabelNode.style.setProperty('opacity', '0.92', 'important');
-            }
-            pressureMetaLabelNode.style.setProperty('margin', '0', 'important');
-            pressureMetaLabelNode.style.setProperty('text-align', 'right', 'important');
-            pressureMetaLabelNode.style.setProperty('width', 'auto', 'important');
-            pressureMetaLabelNode.style.setProperty('white-space', 'nowrap', 'important');
-
-            const feelsLabelRef = root?.querySelector('.weather-header-card__feels-label');
-            const feelsLabelComputed = feelsLabelRef ? window.getComputedStyle(feelsLabelRef) : null;
-
-            pressureMetaUnitNode.style.setProperty('display', 'block', 'important');
-            if (feelsLabelComputed) {
-              pressureMetaUnitNode.style.setProperty('font-family', feelsLabelComputed.fontFamily, 'important');
-              pressureMetaUnitNode.style.setProperty('font-weight', feelsLabelComputed.fontWeight, 'important');
-            } else {
-              pressureMetaUnitNode.style.setProperty('font-weight', '400', 'important');
-            }
-            pressureMetaUnitNode.style.setProperty('font-size', '5.8px', 'important');
-            pressureMetaUnitNode.style.setProperty('line-height', '5.8px', 'important');
-            pressureMetaUnitNode.style.setProperty('letter-spacing', '0.1px', 'important');
-            pressureMetaUnitNode.style.setProperty('text-transform', 'none', 'important');
-            pressureMetaUnitNode.style.setProperty('opacity', '0.96', 'important');
-            pressureMetaUnitNode.style.setProperty('transform', 'translateY(0)', 'important');
-            pressureMetaUnitNode.style.setProperty('margin', '0', 'important');
-            pressureMetaUnitNode.style.setProperty('text-align', 'right', 'important');
-            pressureMetaUnitNode.style.setProperty('width', 'auto', 'important');
-            pressureMetaUnitNode.style.setProperty('white-space', 'nowrap', 'important');
-
-            pressureSeparatorNode.style.setProperty('display', 'inline-flex', 'important');
-            pressureSeparatorNode.style.setProperty('align-items', 'center', 'important');
-            pressureSeparatorNode.style.setProperty('justify-content', 'center', 'important');
-            pressureSeparatorNode.style.setProperty('font-size', '6.4px', 'important');
-            pressureSeparatorNode.style.setProperty('line-height', '6.4px', 'important');
-            pressureSeparatorNode.style.setProperty('font-weight', '400', 'important');
-            pressureSeparatorNode.style.setProperty('letter-spacing', '0', 'important');
-            pressureSeparatorNode.style.setProperty('margin', '0', 'important');
-            pressureSeparatorNode.style.setProperty('padding', '0', 'important');
-            pressureSeparatorNode.style.setProperty('opacity', '0.95', 'important');
-            pressureSeparatorNode.style.setProperty('align-self', 'center', 'important');
-            pressureSeparatorNode.style.setProperty('transform', 'translateY(0)', 'important');
-
-            chipNode.style.setProperty('display', 'flex', 'important');
-            chipNode.style.setProperty('flex-direction', 'row', 'important');
-            chipNode.style.setProperty('align-items', 'center', 'important');
-            chipNode.style.setProperty('justify-content', 'flex-end', 'important');
-            chipNode.style.setProperty('row-gap', '0', 'important');
-            chipNode.style.setProperty('column-gap', '3px', 'important');
-            chipNode.style.setProperty('text-align', 'right', 'important');
-            chipNode.style.setProperty('padding-left', '0', 'important');
-            chipNode.style.setProperty('padding-right', '0', 'important');
-            chipNode.style.setProperty('width', 'max-content', 'important');
-            chipNode.style.setProperty('max-width', '100%', 'important');
-            chipNode.style.setProperty('align-self', 'flex-end', 'important');
-            chipNode.style.setProperty('flex', '0 0 auto', 'important');
-            chipNode.dataset.weatherPressureLayout = 'reference';
-
-            valueNode.style.setProperty('align-self', 'center', 'important');
-            pressureMetaNode.style.setProperty('align-self', 'center', 'important');
-            pressureMetaNode.style.setProperty('width', 'max-content', 'important');
-            pressureMetaNode.style.setProperty('max-width', '100%', 'important');
-
-            if (
-              chipNode.children.length !== 3 ||
-              chipNode.children[0] !== pressureMetaNode ||
-              chipNode.children[1] !== pressureSeparatorNode ||
-              chipNode.children[2] !== valueNode
-            ) {
-              chipNode.replaceChildren(pressureMetaNode, pressureSeparatorNode, valueNode);
-            }
-
-            const pressureValueWidth = Math.round((valueNode.getBoundingClientRect().width || 0) * 10) / 10;
-            if (pressureValueWidth > 0) {
-              const lockedPressureMetaWidth = `${pressureValueWidth}px`;
-              pressureMetaNode.style.setProperty('width', lockedPressureMetaWidth, 'important');
-              pressureMetaNode.style.setProperty('min-width', lockedPressureMetaWidth, 'important');
-              pressureMetaNode.style.setProperty('max-width', lockedPressureMetaWidth, 'important');
-            }
-
-            const pressureMetaHeight = pressureMetaNode.getBoundingClientRect().height || 0;
-            if (pressureMetaHeight > 0) {
-              const targetPressureValueSizePx = Math.max(15.5, Math.round((pressureMetaHeight - 2) * 10) / 10 + 1);
-              valueNode.style.setProperty('font-size', `${targetPressureValueSizePx}px`, 'important');
-              valueNode.style.setProperty('min-height', `${Math.round(pressureMetaHeight * 10) / 10}px`, 'important');
-              valueNode.style.setProperty('line-height', '1', 'important');
-            }
-
-            const pressureValueHeight = valueNode.getBoundingClientRect().height || 0;
-            if (pressureValueHeight > 0) {
-              const metaLabelComputed = window.getComputedStyle(pressureMetaLabelNode);
-              const metaUnitComputed = window.getComputedStyle(pressureMetaUnitNode);
-              const baseLabelFontSize = Number.parseFloat(metaLabelComputed.fontSize) || 8;
-              const baseUnitFontSize = Number.parseFloat(metaUnitComputed.fontSize) || 5;
-              const baseLabelLineHeight = Number.parseFloat(metaLabelComputed.lineHeight) || baseLabelFontSize;
-              const baseUnitLineHeight = Number.parseFloat(metaUnitComputed.lineHeight) || baseUnitFontSize;
-              const baseLabelLetterSpacing = Number.parseFloat(metaLabelComputed.letterSpacing) || 0;
-              const baseUnitLetterSpacing = Number.parseFloat(metaUnitComputed.letterSpacing) || 0;
-
-              const totalMetaLineHeight = baseLabelLineHeight + baseUnitLineHeight;
-              if (totalMetaLineHeight > pressureValueHeight) {
-                const fitRatio = Math.max(0.72, pressureValueHeight / totalMetaLineHeight);
-                const fittedLabelFontSize = Math.max(6.2, Math.round(baseLabelFontSize * fitRatio * 100) / 100);
-                const fittedUnitFontSize = Math.max(4.1, Math.round(baseUnitFontSize * fitRatio * 100) / 100);
-                const fittedLabelLineHeight = Math.max(6.2, Math.round(baseLabelLineHeight * fitRatio * 100) / 100);
-                const fittedUnitLineHeight = Math.max(4.1, Math.round(baseUnitLineHeight * fitRatio * 100) / 100);
-                const fittedLabelLetterSpacing = Math.round(baseLabelLetterSpacing * fitRatio * 100) / 100;
-                const fittedUnitLetterSpacing = Math.round(baseUnitLetterSpacing * fitRatio * 100) / 100;
-
-                pressureMetaLabelNode.style.setProperty('font-size', `${fittedLabelFontSize}px`, 'important');
-                pressureMetaLabelNode.style.setProperty('line-height', `${fittedLabelLineHeight}px`, 'important');
-                pressureMetaLabelNode.style.setProperty('letter-spacing', `${fittedLabelLetterSpacing}px`, 'important');
-
-                pressureMetaUnitNode.style.setProperty('font-size', `${fittedUnitFontSize}px`, 'important');
-                pressureMetaUnitNode.style.setProperty('line-height', `${fittedUnitLineHeight}px`, 'important');
-                pressureMetaUnitNode.style.setProperty('letter-spacing', `${fittedUnitLetterSpacing}px`, 'important');
-              }
-
-              const lockedPressureHeight = `${Math.round(pressureValueHeight * 10) / 10}px`;
-              pressureMetaNode.style.setProperty('height', lockedPressureHeight, 'important');
-              pressureMetaNode.style.setProperty('min-height', lockedPressureHeight, 'important');
-              pressureMetaNode.style.setProperty('max-height', lockedPressureHeight, 'important');
-            }
-          };
-
-          const parts = Array.from(chip.children).filter(el => el instanceof HTMLElement);
-          let labelEl = parts[0] || null;
-          let valueEl = parts[parts.length - 1] || null;
-          const chipText = (chip.textContent || '').toLowerCase();
-          const isPressureChip = /pressure|давлен|тиск|druck|presion/.test(chipText);
-          const isHumidityChip = /humid|влаж|feucht|волог|umid|humedad/.test(chipText);
-
-          if (
-            isPressureChip &&
-            chip.dataset.weatherPressureLayout === 'reference' &&
-            chip.querySelector(':scope > .weather-header-card__pressure-meta') instanceof HTMLElement &&
-            chip.querySelector(':scope > .weather-header-card__pressure-separator') instanceof HTMLElement &&
-            chip.querySelector(':scope > span:last-child') instanceof HTMLElement
-          ) {
-            chip.dataset.weatherTypographyReady = 'true';
-            return;
-          }
-
-          if (isPressureChip) {
-            const pressureValueNode = chip.querySelector(':scope > span:last-child');
-            const pressureMetaLabelNode = chip.querySelector(':scope .weather-header-card__pressure-meta-label');
-            const pressureSeparatorNode = chip.querySelector(':scope > .weather-header-card__pressure-separator');
-
-            if (pressureSeparatorNode instanceof HTMLElement && pressureValueNode instanceof HTMLElement) {
-              valueEl = pressureValueNode;
-            }
-
-            if (pressureMetaLabelNode instanceof HTMLElement) {
-              labelEl = pressureMetaLabelNode;
-            }
-          }
-
-          if (labelEl instanceof HTMLElement) {
-            if (metaComputed) {
-              labelEl.style.setProperty('font-family', metaComputed.fontFamily, 'important');
-              labelEl.style.setProperty('font-size', metaComputed.fontSize, 'important');
-              labelEl.style.setProperty('font-weight', metaComputed.fontWeight, 'important');
-              labelEl.style.setProperty('line-height', metaComputed.lineHeight, 'important');
-              labelEl.style.setProperty('letter-spacing', metaComputed.letterSpacing, 'important');
-              labelEl.style.setProperty('text-transform', metaComputed.textTransform, 'important');
-            }
-            labelEl.style.setProperty('opacity', '0.92', 'important');
-            labelEl.style.setProperty('margin', '0 0 1px 0', 'important');
-
-            if (isHumidityChip) {
-              labelEl.style.setProperty('font-size', '6.4px', 'important');
-              labelEl.style.setProperty('line-height', '6.4px', 'important');
-              labelEl.style.setProperty('letter-spacing', '0', 'important');
-              labelEl.style.setProperty('font-weight', '400', 'important');
-            }
-
-            if (isPressureChip) {
-              if (metaComputed) {
-                labelEl.style.setProperty('font-family', metaComputed.fontFamily, 'important');
-                labelEl.style.setProperty('font-size', metaComputed.fontSize, 'important');
-                labelEl.style.setProperty('line-height', metaComputed.lineHeight, 'important');
-              }
-              if (locationComputed) {
-                labelEl.style.setProperty('color', locationComputed.color, 'important');
-                labelEl.style.setProperty('opacity', locationComputed.opacity, 'important');
-              }
-            }
-
-            if (isHumidityChip) {
-              const pressureLabelRef = root?.querySelector('.weather-header-card__pressure-meta-label');
-              const pressureLabelComputed =
-                pressureLabelRef instanceof HTMLElement ? window.getComputedStyle(pressureLabelRef) : null;
-              if (pressureLabelComputed) {
-                labelEl.style.setProperty('font-family', pressureLabelComputed.fontFamily, 'important');
-                labelEl.style.setProperty('font-size', pressureLabelComputed.fontSize, 'important');
-                labelEl.style.setProperty('line-height', pressureLabelComputed.lineHeight, 'important');
-                labelEl.style.setProperty('font-weight', pressureLabelComputed.fontWeight, 'important');
-                labelEl.style.setProperty('letter-spacing', pressureLabelComputed.letterSpacing, 'important');
-              } else {
-                labelEl.style.setProperty('font-size', '6.4px', 'important');
-                labelEl.style.setProperty('line-height', '6.4px', 'important');
-                labelEl.style.setProperty('letter-spacing', '0', 'important');
-                labelEl.style.setProperty('font-weight', '400', 'important');
-              }
-              labelEl.style.setProperty('text-transform', 'uppercase', 'important');
-              if (locationComputed) {
-                labelEl.style.setProperty('color', locationComputed.color, 'important');
-                labelEl.style.setProperty('opacity', locationComputed.opacity, 'important');
-              }
-            }
-
-            if (isHumidityChip) {
-              const humidityLabelRaw = (labelEl.textContent || '').replace(/\s*[~≈]\s*$/u, '').trim();
-              labelEl.textContent = `${humidityLabelRaw} ≈`;
-            }
-          }
-
-          if (valueEl instanceof HTMLElement) {
-            const rawValue = (valueEl.textContent || '').trim();
-            const valueMatch = rawValue.match(/^(-?\d+(?:[.,]\d+)?|--)(.*)$/);
-
-            if (isPressureChip && valueMatch) {
-              const pressureNumberText = valueMatch[1] === '--' ? '--' : valueMatch[1].replace(',', '.');
-              const pressureUnitText = getHeaderWeatherPressureUnitText(host);
-              let pressureMeta = chip.querySelector('.weather-header-card__pressure-meta');
-              let pressureMetaLabel = pressureMeta?.querySelector('.weather-header-card__pressure-meta-label') || null;
-              let pressureMetaUnit = pressureMeta?.querySelector('.weather-header-card__pressure-meta-unit') || null;
-
-              if (!(pressureMeta instanceof HTMLElement)) {
-                pressureMeta = document.createElement('span');
-                pressureMeta.className = 'weather-header-card__pressure-meta';
-              }
-              if (!(pressureMetaLabel instanceof HTMLElement)) {
-                pressureMetaLabel = document.createElement('span');
-                pressureMetaLabel.className = 'weather-header-card__pressure-meta-label';
-              }
-              if (!(pressureMetaUnit instanceof HTMLElement)) {
-                pressureMetaUnit = document.createElement('span');
-                pressureMetaUnit.className = 'weather-header-card__pressure-meta-unit';
-              }
-
-              applyPressureFixedBlock({
-                chipNode: chip,
-                valueNode: valueEl,
-                labelNode: labelEl,
-                pressureNumberText,
-                pressureUnitText,
-                pressureMetaNode: pressureMeta,
-                pressureMetaLabelNode: pressureMetaLabel,
-                pressureMetaUnitNode: pressureMetaUnit,
-              });
-
-              chip.dataset.weatherTypographyReady = 'true';
-              return;
-            }
-
-            if (tempComputed && !isPressureChip) {
-              const tempSize = Number.parseFloat(tempComputed.fontSize) || 22;
-              const resolvedValueSize = `${Math.max(12.5, Math.min(15.5, tempSize * 0.58)).toFixed(2)}px`;
-              valueEl.style.setProperty('font-family', tempComputed.fontFamily, 'important');
-              valueEl.style.setProperty('font-weight', tempComputed.fontWeight, 'important');
-              valueEl.style.setProperty('line-height', '12px', 'important');
-              valueEl.style.setProperty('font-size', resolvedValueSize, 'important');
-            }
-
-            valueEl.style.setProperty('letter-spacing', '0', 'important');
-            valueEl.style.setProperty('text-transform', 'none', 'important');
-            valueEl.style.setProperty('display', 'flex', 'important');
-            valueEl.style.setProperty('align-items', 'baseline', 'important');
-            valueEl.style.setProperty('justify-content', 'flex-end', 'important');
-            valueEl.style.setProperty('flex-wrap', 'nowrap', 'important');
-            valueEl.style.setProperty('gap', '1px', 'important');
-            valueEl.style.setProperty('white-space', 'nowrap', 'important');
-            valueEl.style.setProperty('margin', '0 0 1px 0', 'important');
-
-            if (isHumidityChip) {
-              valueEl.style.setProperty('font-size', '12.5px', 'important');
-              valueEl.style.setProperty('line-height', '12.5px', 'important');
-              valueEl.style.setProperty('font-weight', '400', 'important');
-            }
-
-            if (valueMatch) {
-              const numberPart = document.createElement('span');
-              const unitPart = document.createElement('span');
-              const valueBaseSizePx =
-                Number.parseFloat(valueEl.style.fontSize || window.getComputedStyle(valueEl).fontSize) || 13.5;
-
-              numberPart.textContent = valueMatch[1].replace(',', '.');
-              numberPart.style.setProperty('display', 'inline', 'important');
-              numberPart.style.setProperty('line-height', '1', 'important');
-
-              let unitText = valueMatch[2].trim();
-              if (isPressureChip) {
-                unitText = normalizePressureUnit(unitText);
-              }
-              unitPart.textContent = unitText;
-              unitPart.style.setProperty('display', 'inline-block', 'important');
-              unitPart.style.setProperty('line-height', '1', 'important');
-              if (isHeaderWeatherCelsiusUnitText(unitText)) {
-                syncHeaderWeatherCelsiusUnitTopToDigit(unitPart, numberPart);
-              } else {
-                unitPart.style.setProperty('font-size', unitText.length <= 2 ? '0.58em' : '0.66em', 'important');
-                unitPart.style.setProperty(
-                  'transform',
-                  unitText.length <= 2 ? 'translateY(-0.42em)' : 'translateY(-0.14em)',
-                  'important'
-                );
-              }
-              unitPart.style.setProperty('text-transform', 'none', 'important');
-              unitPart.style.setProperty('font-variant', 'normal', 'important');
-              unitPart.style.setProperty('font-variant-caps', 'normal', 'important');
-              unitPart.style.setProperty('font-feature-settings', '"smcp" 0, "c2sc" 0', 'important');
-              if (isPressureChip) {
-                numberPart.style.setProperty('font-size', `${valueBaseSizePx.toFixed(2)}px`, 'important');
-                unitPart.style.setProperty('font-size', '5px', 'important');
-                unitPart.style.setProperty('transform', 'translateY(0)', 'important');
-                unitPart.style.setProperty('line-height', '1', 'important');
-                unitPart.style.setProperty('margin-left', '1px', 'important');
-                valueEl.style.setProperty('gap', '1px', 'important');
-                valueEl.style.setProperty('align-items', 'flex-end', 'important');
-              }
-              unitPart.style.setProperty('letter-spacing', '0', 'important');
-              unitPart.style.setProperty('opacity', '0.96', 'important');
-
-              if (isHumidityChip) {
-                applyHumidityFixedBlock({
-                  chipNode: chip,
-                  valueNode: valueEl,
-                  numberNode: numberPart,
-                  unitNode: unitPart,
-                  valueBaseSizePx,
-                });
-              }
-
-              valueEl.replaceChildren(numberPart, unitPart);
-            }
-          }
-
-          chip.dataset.weatherTypographyReady = 'true';
-        };
-
-        const windChip = allChips.find(chip => /wind|ветер|вітер/i.test(chip.textContent || '')) || null;
-        // Metrics are moved out of `chips` after the first pass. Reuse those
-        // rows instead of treating their second child (the ≈ sign) as a value.
-        let humidityChip =
-          root.querySelector('[data-weather-metric="humidity"], .weather-header-card__chip--humidity-fallback') ||
-          allChips.find(chip => /humid|влаж|feucht|волог|umid|humedad/i.test(chip.textContent || '')) || null;
-        let pressureChip =
-          root.querySelector('[data-weather-metric="pressure"], .weather-header-card__chip--pressure-fallback') ||
-          allChips.find(chip => /pressure|давлен|тиск|druck|presion/i.test(chip.textContent || '')) || null;
-        // Always render humidity row; value is sourced from menu humidity item when available.
-        if (!humidityChip && root) {
-          const lang = (document.documentElement.lang || 'ru').toLowerCase();
-          const labelByLang = {
-            ru: 'ВЛАЖНОСТЬ',
-            uk: 'ВОЛОГІСТЬ',
-            de: 'LUFTFEUCHTE',
-            en: 'HUMIDITY',
-          };
-          const fallbackLabel = labelByLang[lang] || 'HUMIDITY';
-
-          let fallbackChip = root.querySelector('.weather-header-card__chip--humidity-fallback');
-          if (!(fallbackChip instanceof HTMLElement)) {
-            fallbackChip = document.createElement('div');
-            fallbackChip.className = 'weather-header-card__chip weather-header-card__chip--humidity-fallback';
-            const labelEl = document.createElement('span');
-            const valueEl = document.createElement('span');
-            fallbackChip.append(labelEl, valueEl);
-          }
-
-          const children = Array.from(fallbackChip.children).filter(el => el instanceof HTMLElement);
-          const labelEl = children[0];
-          const valueEl = children[1];
-          if (labelEl instanceof HTMLElement && valueEl instanceof HTMLElement) {
-            labelEl.textContent = fallbackLabel;
-            valueEl.textContent = host?.__weatherHumidityValue || '--';
-          }
-
-          humidityChip = fallbackChip;
-        }
-
-        if (humidityChip && root) {
-          const syncHumidityValue = () => {
-            hydrateHeaderWeatherReadingsFromCache(host);
-
-            const snapshotHumidity = host?.__weatherReadingsSnapshot?.humidity;
-            if (snapshotHumidity) {
-              const normalizedSnapshotHumidity = normalizeHeaderWeatherHumidityValue(snapshotHumidity);
-              if (normalizedSnapshotHumidity) {
-                host.__weatherHumidityValue = normalizedSnapshotHumidity;
-                writeHeaderWeatherReadingsCache(host, { humidity: normalizedSnapshotHumidity });
-              }
-            } else {
-              const directHumidity = Number(host?.__weatherCurrentMeta?.humidity);
-              if (Number.isFinite(directHumidity) && directHumidity >= 0) {
-                const nextHumidity = normalizeHeaderWeatherHumidityValue(directHumidity);
-                if (nextHumidity) {
-                  host.__weatherHumidityValue = nextHumidity;
-                  writeHeaderWeatherReadingsCache(host, { humidity: nextHumidity });
-                }
-              } else {
-                const previewHumidityChip = Array.from(root.querySelectorAll('.weather-header-card__chip')).find(el =>
-                  /(влажност[ьи]|humidity|luftfeuchte|вологіст[ьи]|humedad)/i.test(el.textContent || '')
-                );
-                const previewMatch = (previewHumidityChip?.textContent || '').match(/(\d{1,3})\s*%/);
-                if (previewMatch && host) {
-                  const nextHumidity = normalizeHeaderWeatherHumidityValue(`${previewMatch[1]}%`);
-                  if (nextHumidity) {
-                    host.__weatherHumidityValue = nextHumidity;
-                    writeHeaderWeatherReadingsCache(host, { humidity: nextHumidity });
-                  }
-                }
-              }
-            }
-
-            updateHeaderWeatherHumidityValue(humidityChip, host?.__weatherHumidityValue || '--');
-
-            return Boolean(host?.__weatherHumidityValue && host.__weatherHumidityValue !== '--');
-          };
-
-          const hasHumidityNow = syncHumidityValue();
-
-          // Short bounded retries so humidity appears immediately after async menu rendering.
-          if (host) {
-            if (host.__weatherHumidityRetryTimer) {
-              window.clearTimeout(host.__weatherHumidityRetryTimer);
-              host.__weatherHumidityRetryTimer = null;
-            }
-
-            if (!hasHumidityNow) {
-              let attempts = 0;
-              const retrySync = () => {
-                attempts += 1;
-                const ok = syncHumidityValue();
-                if (ok || attempts >= 8) {
-                  host.__weatherHumidityRetryTimer = null;
-                  return;
-                }
-                host.__weatherHumidityRetryTimer = window.setTimeout(retrySync, 250);
-              };
-
-              host.__weatherHumidityRetryTimer = window.setTimeout(retrySync, 120);
-            }
-          }
-        }
-
-        // Pressure row: keep a strict locale-specific unit and never mix formats.
-        if (!pressureChip && root) {
-          const lang = getHeaderWeatherPressureLang(host);
-          const labelByLang = {
-            ru: 'ДАВЛЕНИЕ',
-            uk: 'АТМОСФЕРНИЙ ТИСК',
-            de: 'LUFTDRUCK',
-            en: 'PRESSURE',
-          };
-          const fallbackLabel = labelByLang[lang] || 'PRESSURE';
-          const fallbackValue = formatHeaderWeatherPressureValue(host, host?.__weatherPressureMmHg);
-
-          let fallbackChip = root.querySelector('.weather-header-card__chip--pressure-fallback');
-          if (!(fallbackChip instanceof HTMLElement)) {
-            fallbackChip = document.createElement('div');
-            fallbackChip.className = 'weather-header-card__chip weather-header-card__chip--pressure-fallback';
-            const labelEl = document.createElement('span');
-            const valueEl = document.createElement('span');
-            fallbackChip.append(labelEl, valueEl);
-          }
-
-          const children = Array.from(fallbackChip.children).filter(el => el instanceof HTMLElement);
-          const labelEl = children[0];
-          const valueEl = children[1];
-          if (labelEl instanceof HTMLElement && valueEl instanceof HTMLElement) {
-            labelEl.textContent = fallbackLabel;
-            valueEl.textContent = fallbackValue;
-          }
-
-          pressureChip = fallbackChip;
-        }
-
-        if (pressureChip && root) {
-          hydrateHeaderWeatherReadingsFromCache(host);
-
-          const rootText = (root.textContent || '').replace(/\s+/g, ' ');
-
-          let pressureMmHg = null;
-
-          if (Number.isFinite(Number(host?.__weatherPressureMmHg)) && Number(host.__weatherPressureMmHg) > 0) {
-            pressureMmHg = Number(host.__weatherPressureMmHg);
-          }
-
-          const directPressureHpa = Number(
-            host?.__weatherCurrentMeta?.surfacePressure ?? host?.__weatherCurrentMeta?.pressureMsl
-          );
-          if (pressureMmHg === null && Number.isFinite(directPressureHpa) && directPressureHpa > 0) {
-            pressureMmHg = Math.round(directPressureHpa * 0.750061683);
-          }
-
-          if (pressureMmHg === null) {
-            const previewPressureChip = Array.from(root.querySelectorAll('.weather-header-card__chip')).find(el =>
-              /(давлен|pressure|druck|тиск|presion)/i.test(el.textContent || '')
-            );
-            const previewPressureText = (previewPressureChip?.textContent || '').replace(/\s+/g, ' ');
-            const mmMatch = previewPressureText.match(/(\d{2,4})\s*(мм|mm)/i);
-            const hpaMatch = previewPressureText.match(/(\d{2,4})\s*(hpa|mb|mbar|гпа)/i);
-
-            if (mmMatch) {
-              pressureMmHg = Number(mmMatch[1]);
-            } else if (hpaMatch) {
-              const hpa = Number(hpaMatch[1]);
-              pressureMmHg = Number.isFinite(hpa) ? Math.round(hpa * 0.750061683) : null;
-            }
-          }
-
-          if (pressureMmHg === null) {
-            const rootMmMatch = rootText.match(/(давлен|pressure|druck|тиск|presion)[^\d]{0,20}(\d{2,4})\s*(мм|mm)/i);
-            const rootHpaMatch = rootText.match(
-              /(давлен|pressure|druck|тиск|presion)[^\d]{0,20}(\d{2,4})\s*(hpa|mb|mbar|гпа)/i
-            );
-            if (rootMmMatch) {
-              pressureMmHg = Number(rootMmMatch[2]);
-            } else if (rootHpaMatch) {
-              const hpa = Number(rootHpaMatch[2]);
-              pressureMmHg = Number.isFinite(hpa) ? Math.round(hpa * 0.750061683) : null;
-            }
-          }
-
-          if (pressureMmHg !== null && Number.isFinite(pressureMmHg) && host) {
-            host.__weatherPressureMmHg = pressureMmHg;
-            host.__weatherPressureValue = formatHeaderWeatherPressureValue(host, pressureMmHg);
-            writeHeaderWeatherReadingsCache(host, { pressureMmHg });
-          }
-
-          const valueEl = pressureChip.lastElementChild;
-          if (valueEl instanceof HTMLElement) {
-            const nextPressureValue = formatHeaderWeatherPressureValue(host, host?.__weatherPressureMmHg);
-            const nextPressureMatch = nextPressureValue.match(/^(-?\d+(?:[.,]\d+)?|--)(.*)$/);
-            if (pressureChip.dataset.weatherPressureLayout === 'reference' && nextPressureMatch) {
-              const nextPressureNumber = nextPressureMatch[1] === '--' ? '--' : nextPressureMatch[1].replace(',', '.');
-              if (valueEl.textContent !== nextPressureNumber) {
-                valueEl.textContent = nextPressureNumber;
-              }
-            } else if (valueEl.textContent !== nextPressureValue) {
-              valueEl.textContent = nextPressureValue;
-              delete pressureChip.dataset.weatherTypographyReady;
-            }
-          }
-        }
-
-        layoutPressureChip = pressureChip;
-        layoutHumidityChip = humidityChip;
-
-        if (tempRow instanceof HTMLElement) {
-          sanitizeHeaderWeatherBottomRow(tempRow, chips);
-        }
-
-        if (humidityChip) {
-          normalizeInlineText(humidityChip);
-
-          humidityChip.style.setProperty('display', 'flex', 'important');
-          humidityChip.style.setProperty('flex-direction', 'row', 'important');
-          humidityChip.style.setProperty('align-items', 'baseline', 'important');
-          humidityChip.style.setProperty('justify-content', 'flex-end', 'important');
-          humidityChip.style.setProperty('column-gap', '4px', 'important');
-
-          Array.from(humidityChip.children).forEach(child => {
-            if (!(child instanceof HTMLElement)) {
-              return;
-            }
-            normalizeInlineText(child);
-            child.style.setProperty('display', 'inline-block', 'important');
-            child.style.setProperty('width', 'auto', 'important');
-            child.style.setProperty('white-space', 'nowrap', 'important');
-            child.style.setProperty('text-align', 'right', 'important');
-            child.style.setProperty('margin', '0', 'important');
-          });
-
-          applyChipTypography(humidityChip);
-        }
-
-        if (pressureChip) {
-          normalizeInlineText(pressureChip);
-
-          if (pressureChip.dataset.weatherPressureLayout !== 'reference') {
-            delete pressureChip.dataset.weatherTypographyReady;
-          }
-
-          pressureChip.style.setProperty('display', 'inline-flex', 'important');
-          const isReferencePressureLayout = pressureChip.dataset.weatherPressureLayout === 'reference';
-          pressureChip.style.setProperty('flex-direction', isReferencePressureLayout ? 'row' : 'column', 'important');
-          pressureChip.style.setProperty(
-            'align-items',
-            isReferencePressureLayout ? 'flex-end' : 'flex-end',
-            'important'
-          );
-          pressureChip.style.setProperty(
-            'justify-content',
-            isReferencePressureLayout ? 'flex-end' : 'flex-start',
-            'important'
-          );
-          pressureChip.style.setProperty('column-gap', isReferencePressureLayout ? '8px' : '0', 'important');
-
-          if (pressureChip.dataset.weatherPressureLayout === 'reference') {
-            const pressureValueNode = pressureChip.querySelector(':scope > span:last-child');
-            const pressureMetaNode = pressureChip.querySelector(':scope > .weather-header-card__pressure-meta');
-            if (pressureValueNode instanceof HTMLElement) {
-              pressureValueNode.style.setProperty('display', 'block', 'important');
-              pressureValueNode.style.setProperty('font-size', '10.5px', 'important');
-              pressureValueNode.style.setProperty('line-height', '0.92', 'important');
-              pressureValueNode.style.setProperty('font-weight', '300', 'important');
-              pressureValueNode.style.setProperty('white-space', 'nowrap', 'important');
-              pressureValueNode.style.setProperty('margin', '0', 'important');
-              pressureValueNode.style.setProperty('align-self', 'flex-end', 'important');
-              pressureValueNode.style.setProperty('text-align', 'right', 'important');
-            }
-            if (pressureMetaNode instanceof HTMLElement) {
-              pressureMetaNode.style.setProperty('display', 'flex', 'important');
-              pressureMetaNode.style.setProperty('flex-direction', 'column', 'important');
-              pressureMetaNode.style.setProperty('align-items', 'flex-end', 'important');
-              pressureMetaNode.style.setProperty('justify-content', 'flex-start', 'important');
-              pressureMetaNode.style.setProperty('text-align', 'right', 'important');
-              pressureMetaNode.style.setProperty('row-gap', '0', 'important');
-            }
-          } else {
-            Array.from(pressureChip.children).forEach(child => {
-              if (!(child instanceof HTMLElement)) {
-                return;
-              }
-              normalizeInlineText(child);
-              child.style.setProperty('display', 'block', 'important');
-              child.style.setProperty('width', 'auto', 'important');
-              child.style.setProperty('white-space', 'nowrap', 'important');
-              child.style.setProperty('text-align', 'right', 'important');
-            });
-
-            const pressureChildren = Array.from(pressureChip.children).filter(child => child instanceof HTMLElement);
-            const pressureLabel = pressureChildren[0] || null;
-            if (pressureLabel instanceof HTMLElement) {
-              pressureLabel.style.setProperty('display', 'block', 'important');
-              pressureLabel.style.setProperty('width', 'max-content', 'important');
-              pressureLabel.style.setProperty('margin-left', 'auto', 'important');
-              pressureLabel.style.setProperty('text-align', 'right', 'important');
-            }
-          }
-
-          applyChipTypography(pressureChip);
-        }
-
-        if (windChip) {
-          windChip.dataset.weatherMetric = 'wind';
-          windChip.style.setProperty('display', 'none', 'important');
-        }
-
-        const tempRowChips = tempRow?.querySelector('.weather-header-card__chips');
-        if (tempRowChips instanceof HTMLElement) {
-          tempRowChips.style.setProperty('display', 'flex', 'important');
-          Array.from(tempRowChips.querySelectorAll('.weather-header-card__chip')).forEach(chip => {
-            if (/wind|ветер|вітер/i.test(chip.textContent || '')) {
-              chip.dataset.weatherMetric = 'wind';
-              chip.style.setProperty('display', 'none', 'important');
-              return;
-            }
-            if (/gef|ощущ|feels|відчува|apparent/i.test(chip.textContent || '')) {
-              chip.classList.add('weather-header-card__chip--feels-like');
-            }
-          });
-        }
-
-        if (!chips.children.length) {
-          chips.style.setProperty('display', 'none', 'important');
-        }
-      }
-
-      if (rightColumn instanceof HTMLElement) {
-        rightColumn.style.setProperty('display', showMetrics ? 'flex' : 'none', 'important');
-        const metricChipPool = [
-          ...Array.from(rightColumn.querySelectorAll('.weather-header-card__chip')),
-          ...(chips instanceof HTMLElement ? Array.from(chips.querySelectorAll('.weather-header-card__chip')) : []),
-          ...Array.from(
-            root.querySelectorAll(
-              '.weather-header-card__chip--pressure-fallback, .weather-header-card__chip--humidity-fallback'
-            )
-          ),
-        ];
-        const pressureChipForLayout =
-          layoutPressureChip ||
-          rightColumn.querySelector('.weather-header-card__chip--pressure-fallback') ||
-          metricChipPool.find(chip => /pressure|давлен|тиск|druck|presion/i.test(chip.textContent || '')) ||
-          null;
-        const humidityChipForLayout =
-          layoutHumidityChip ||
-          rightColumn.querySelector('.weather-header-card__chip--humidity-fallback') ||
-          metricChipPool.find(chip => /humid|влаж|feucht|волог|umid|humedad/i.test(chip.textContent || '')) ||
-          null;
-
-        syncHeaderWeatherRightColumnAlign(host, {
-          rightColumn,
-          condition,
-          pressureChip: pressureChipForLayout,
-          humidityChip: humidityChipForLayout,
-          infoPanel,
-          titleBlock,
-          tempRow,
-        });
-
-        rightColumn.style.setProperty('display', showMetrics ? 'flex' : 'none', 'important');
-        rightColumn.style.setProperty('visibility', showMetrics ? 'visible' : 'hidden', 'important');
-        rightColumn.style.setProperty('pointer-events', showMetrics ? 'auto' : 'none', 'important');
-        rightColumn.setAttribute('aria-hidden', showMetrics ? 'false' : 'true');
-
-        const rightColumnMetrics = rightColumn.querySelectorAll(
-          '.weather-header-card__chip, .weather-header-card__condition'
-        );
-        rightColumnMetrics.forEach(metricNode => {
-          if (!(metricNode instanceof HTMLElement)) {
-            return;
-          }
-          metricNode.style.setProperty('display', showMetrics ? 'flex' : 'none', 'important');
-          metricNode.style.setProperty('visibility', showMetrics ? 'visible' : 'hidden', 'important');
-          metricNode.setAttribute('aria-hidden', showMetrics ? 'false' : 'true');
-        });
-      }
-
-      refreshHeaderWeatherPreviewValues(host);
-
-      let feelsLikeChipForAlign = null;
-      const previewTempHost = tempRow instanceof HTMLElement ? tempRow : bottom instanceof HTMLElement ? bottom : null;
-      if (previewTempHost instanceof HTMLElement) {
-        const strayFeelsChip = content?.querySelector('.weather-header-card__chip--feels-like');
-        const tempRowChipsForFeels = previewTempHost.querySelector('.weather-header-card__chips');
-        if (strayFeelsChip instanceof HTMLElement && tempRowChipsForFeels instanceof HTMLElement) {
-          tempRowChipsForFeels.appendChild(strayFeelsChip);
-        }
-        feelsLikeChipForAlign = applyHeaderWeatherFeelsLikePreview(host, {
-          tempRow: previewTempHost,
-          chips,
-          root,
-          infoPanel,
-        });
-        ensureHeaderWeatherInfoPanel(root, topRow, titleBlock, bottom);
-        if (feelsLikeChipForAlign instanceof HTMLElement) {
-          const feelsLabel = feelsLikeChipForAlign.querySelector('.weather-header-card__feels-label');
-          if (feelsLabel instanceof HTMLElement) {
-            alignHeaderWeatherFeelsLikeRow(feelsLikeChipForAlign, feelsLabel, {
-              root,
-              tempRow: previewTempHost,
-              eyebrow,
-              locationLabel,
-              locationCurrent,
-            });
-          }
-        }
-      }
-
-      syncHeaderWeatherLeftTextColumn(host, {
-        eyebrow,
-        titleBlock,
-        locationRow,
-        locationLabel,
-        meta,
-        tempRow,
-        locationCurrent,
-        infoPanel,
-        feelsLikeChip: feelsLikeChipForAlign,
-      });
-      runHeaderWeatherPostLayoutPass(() => syncHeaderWeatherMetaWidthToEyebrow(host, { eyebrow, meta }), 4);
-
-      ensureHeaderWeatherMenuToggleAnchor(root, card);
-
-      if (feelsLikeChipForAlign instanceof HTMLElement) {
-        const feelsLabelFinal = feelsLikeChipForAlign.querySelector('.weather-header-card__feels-label');
-        if (feelsLabelFinal instanceof HTMLElement) {
-          alignHeaderWeatherFeelsLikeRow(feelsLikeChipForAlign, feelsLabelFinal, {
-            root,
-            tempRow,
-            eyebrow,
-            locationLabel,
-            locationCurrent,
-          });
-        }
-      }
-
-      const finalizedFeelsChip = ensureHeaderWeatherCollapsedFeelsFallback(host, root);
-      if (finalizedFeelsChip instanceof HTMLElement) {
-        const finalFeelsLabel = finalizedFeelsChip.querySelector('.weather-header-card__feels-label');
-        if (finalFeelsLabel instanceof HTMLElement) {
-          alignHeaderWeatherFeelsLikeRow(finalizedFeelsChip, finalFeelsLabel, {
-            root,
-            tempRow,
-            eyebrow,
-            locationLabel,
-            locationCurrent,
-          });
-        }
-      }
-
-      const finalFeelsChipForBaseline =
-        finalizedFeelsChip instanceof HTMLElement ? finalizedFeelsChip : feelsLikeChipForAlign;
-      if (finalFeelsChipForBaseline instanceof HTMLElement) {
-        const applyFinalFeelsBaseline = () => {
-          const mainTempNode =
-            tempRow?.querySelector('.weather-header-card__temperature') ||
-            bottom?.querySelector('.weather-header-card__temperature') ||
-            root.querySelector('.weather-header-card__temperature');
-          const finalFeelsValueRow = finalFeelsChipForBaseline.querySelector(
-            '.weather-header-card__feels-value, .weather-header-card__feels-row'
-          );
-
-          if (!(mainTempNode instanceof HTMLElement) || !(finalFeelsValueRow instanceof HTMLElement)) {
-            return;
-          }
-
-          syncHeaderWeatherFeelsBaseline(finalFeelsChipForBaseline, mainTempNode, finalFeelsValueRow);
-        };
-
-        runHeaderWeatherPostLayoutPass(applyFinalFeelsBaseline, 2);
-      } else {
-        scheduleHeaderWeatherPlacementRetry(host);
-      }
-
-      const syncPressureLabelToLocationColor = () => {
-        const finalLocationLabelNode = root.querySelector('.weather-header-card__location');
-        const finalPressureMetaLabelNode = root.querySelector('.weather-header-card__pressure-meta-label');
-        if (!(finalLocationLabelNode instanceof HTMLElement) || !(finalPressureMetaLabelNode instanceof HTMLElement)) {
-          return;
-        }
-
-        const locationFinalComputed = window.getComputedStyle(finalLocationLabelNode);
-        finalPressureMetaLabelNode.style.setProperty('color', locationFinalComputed.color, 'important');
-        finalPressureMetaLabelNode.style.setProperty('opacity', locationFinalComputed.opacity, 'important');
-      };
-      runHeaderWeatherPostLayoutPass(syncPressureLabelToLocationColor, 2);
-
-      const setImportantStyles = (node, styles) => {
-        if (!(node instanceof HTMLElement)) {
-          return;
-        }
-
-        Object.entries(styles).forEach(([property, value]) => {
-          node.style.setProperty(property, value, 'important');
-        });
-      };
-
-      const syncPressureAndHumidityLabels = () => {
-        const metricLang = getHeaderWeatherPressureLang(host);
-        const feelsLabel = root.querySelector('.weather-header-card__feels-label');
-        const labelFontFamily = feelsLabel ? window.getComputedStyle(feelsLabel).fontFamily : 'Inter, sans-serif';
-        const METRIC_ROW_SHIFT_X_PX = 0;
-        const APPROX_COLUMN_PX = 5;
-        const VALUE_COLUMN_WIDTH_PX = 24.3;
-        const METRIC_COLUMN_GAP_PX = 2.4;
-        const PRESSURE_META_HEIGHT_PX = 17;
-        const HUMIDITY_LABEL_AND_APPROX_SHIFT_Y_PX = 3.2;
-        const conditionNode = root.querySelector('.weather-header-card__right-column .weather-header-card__condition');
-        const finalPressureChipNode = root.querySelector(
-          '.weather-header-card__chip[data-weather-metric="pressure"], .weather-header-card__chip--pressure-fallback'
-        );
-        const finalHumidityChipNode = root.querySelector(
-          '.weather-header-card__chip[data-weather-metric="humidity"], .weather-header-card__chip--humidity-fallback'
-        );
-
-        const setMetricRowStyles = (node, order) => {
-          setImportantStyles(node, {
-            display: 'grid',
-            'grid-template-columns': `max-content ${APPROX_COLUMN_PX}px ${VALUE_COLUMN_WIDTH_PX}px`,
-            'column-gap': `${METRIC_COLUMN_GAP_PX}px`,
-            'align-items': 'center',
-            'justify-items': 'stretch',
-            'justify-content': 'end',
-            width: 'max-content',
-            'min-width': '0',
-            'max-width': '100%',
-            'align-self': 'flex-end',
-            position: 'relative',
-            inset: 'auto 0 auto auto',
-            transform: METRIC_ROW_SHIFT_X_PX === 0 ? 'none' : `translateX(${METRIC_ROW_SHIFT_X_PX}px)`,
-            margin: '0',
-            padding: '0',
-            'text-align': 'right',
-            'white-space': 'nowrap',
-            order: String(order),
-          });
-        };
-
-        if (conditionNode instanceof HTMLElement) {
-          setImportantStyles(conditionNode, {
-            display: 'flex',
-            'flex-direction': 'column',
-            'align-items': 'flex-end',
-            'justify-content': 'flex-start',
-            width: '100%',
-            'min-width': '0',
-            'max-width': '100%',
-            'align-self': 'stretch',
-            margin: '0',
-            padding: '0',
-            transform: 'none',
-            'text-align': 'right',
-            'white-space': 'normal',
-            order: '0',
-          });
-
-          conditionNode.querySelectorAll('.weather-header-card__condition-line').forEach(line => {
-            setImportantStyles(line, {
-              display: 'block',
-              width: '100%',
-              'max-width': '100%',
-              margin: '0',
-              padding: '0',
-              'text-align': 'right',
-              'white-space': 'nowrap',
-            });
-          });
-        }
-
-        const setMetricLabelStyles = (node, sizePx = HEADER_WEATHER_FEELS_LABEL_FONT_SIZE_PX) => {
-          setImportantStyles(node, {
-            'grid-column': '1',
-            display: 'inline-flex',
-            'align-items': 'center',
-            'justify-content': 'flex-end',
-            'justify-self': 'end',
-            'align-self': 'center',
-            width: 'max-content',
-            'min-width': '0',
-            'max-width': '100%',
-            margin: '0',
-            'font-family': labelFontFamily,
-            'font-size': `${sizePx}px`,
-            'line-height': `${sizePx}px`,
-            'font-weight': '400',
-            'letter-spacing': `${HEADER_WEATHER_FEELS_LABEL_LETTER_SPACING_PX}px`,
-            'text-transform': 'uppercase',
-            'text-align': 'right',
-            'white-space': 'nowrap',
-            transform: 'none',
-          });
-        };
-
-        const setApproxStyles = (node, translateYPx = 0) => {
-          setImportantStyles(node, {
-            'grid-column': '2',
-            position: 'static',
-            display: 'inline-flex',
-            'align-items': 'center',
-            'justify-content': 'center',
-            'justify-self': 'center',
-            'align-self': 'center',
-            width: `${APPROX_COLUMN_PX}px`,
-            'min-width': `${APPROX_COLUMN_PX}px`,
-            'max-width': `${APPROX_COLUMN_PX}px`,
-            margin: '0',
-            padding: '0',
-            'font-size': '7px',
-            'line-height': '6px',
-            'font-weight': '400',
-            'letter-spacing': '0',
-            'text-align': 'center',
-            'white-space': 'nowrap',
-            transform: `translateY(${translateYPx}px)`,
-            'pointer-events': 'none',
-          });
-        };
-
-        const setMetricValueStyles = (node, fontSizePx, letterSpacingPx = 0, translateYPx = 0, lineHeightPx = null) => {
-          setImportantStyles(node, {
-            'grid-column': '3',
-            display: 'inline-flex',
-            'align-items': 'center',
-            'justify-content': 'flex-end',
-            'justify-self': 'end',
-            'align-self': 'center',
-            width: `${VALUE_COLUMN_WIDTH_PX}px`,
-            'min-width': `${VALUE_COLUMN_WIDTH_PX}px`,
-            'max-width': `${VALUE_COLUMN_WIDTH_PX}px`,
-            margin: '0',
-            'font-size': `${fontSizePx}px`,
-            'line-height': lineHeightPx === null ? `${fontSizePx}px` : `${lineHeightPx}px`,
-            'font-weight': '400',
-            'letter-spacing': `${letterSpacingPx}px`,
-            'text-align': 'right',
-            'white-space': 'nowrap',
-            transform: translateYPx === 0 ? 'none' : `translateY(${translateYPx}px)`,
-          });
-        };
-
-        if (finalPressureChipNode instanceof HTMLElement) {
-          const finalPressureSeparatorNode = finalPressureChipNode.querySelector(
-            ':scope > .weather-header-card__pressure-separator'
-          );
-          const finalPressureValueNode = finalPressureChipNode.querySelector(':scope > span:last-child') || null;
-          const finalPressureMetaNode = finalPressureChipNode.querySelector(
-            ':scope > .weather-header-card__pressure-meta'
-          );
-          const finalPressureMetaLabelNode =
-            finalPressureChipNode.querySelector(':scope .weather-header-card__pressure-meta-label') ||
-            finalPressureChipNode.querySelector(':scope > span:first-child');
-          const finalPressureMetaUnitNode = finalPressureChipNode.querySelector(
-            ':scope .weather-header-card__pressure-meta-unit'
-          );
-
-          setMetricRowStyles(finalPressureChipNode, 1);
-
-          setImportantStyles(finalPressureMetaNode, {
-            'grid-column': '1',
-            display: 'inline-flex',
-            'flex-direction': 'column',
-            'align-items': 'stretch',
-            'justify-content': 'center',
-            'row-gap': '0.4px',
-            width: 'max-content',
-            'min-width': '0',
-            'max-width': '100%',
-            height: `${PRESSURE_META_HEIGHT_PX}px`,
-            'min-height': `${PRESSURE_META_HEIGHT_PX}px`,
-            'max-height': `${PRESSURE_META_HEIGHT_PX}px`,
-            margin: '0',
-            'text-align': 'left',
-            'white-space': 'normal',
-            transform: 'none',
-            'align-self': 'center',
-            'justify-self': 'end',
-          });
-
-          const localizedPressureLabel = { de: 'LUFTDRUCK', uk: 'АТМОСФЕРНИЙ ТИСК' }[metricLang];
-          if (localizedPressureLabel && finalPressureMetaLabelNode instanceof HTMLElement && finalPressureMetaLabelNode.textContent !== localizedPressureLabel) {
-            finalPressureMetaLabelNode.textContent = localizedPressureLabel;
-          }
-          setMetricLabelStyles(finalPressureMetaLabelNode);
-          setImportantStyles(finalPressureMetaLabelNode, {
-            width: 'max-content',
-            'min-width': '0',
-            'max-width': '100%',
-          });
-          setMetricLabelStyles(finalPressureMetaUnitNode, 5.2);
-          setImportantStyles(finalPressureMetaUnitNode, {
-            width: '100%',
-            'min-width': '0',
-            'max-width': '100%',
-            'justify-content': 'flex-end',
-            'text-align': 'right',
-            'box-sizing': 'border-box',
-            padding: '0',
-            'letter-spacing': '0',
-            'text-transform': 'none',
-            opacity: '0.96',
-          });
-          setApproxStyles(finalPressureSeparatorNode, 0);
-          setMetricValueStyles(finalPressureValueNode, 15, 0, 0, PRESSURE_META_HEIGHT_PX);
-        }
-
-        if (finalHumidityChipNode instanceof HTMLElement) {
-          const finalHumidityLabelNode =
-            finalHumidityChipNode.querySelector(':scope > span:first-child') ||
-            Array.from(finalHumidityChipNode.children).find(el => el instanceof HTMLElement) ||
-            null;
-          const finalHumidityValueNode =
-            Array.from(finalHumidityChipNode.children).find(
-              el => el instanceof HTMLElement && /%|--/.test(el.textContent || '')
-            ) ||
-            finalHumidityChipNode.querySelector(':scope > span:last-child') ||
-            null;
-          let humidityApproxNode = finalHumidityChipNode.querySelector('.weather-header-card__humidity-approx');
-
-          if (!(humidityApproxNode instanceof HTMLElement)) {
-            humidityApproxNode = document.createElement('span');
-            humidityApproxNode.className = 'weather-header-card__humidity-approx';
-            humidityApproxNode.textContent = '≈';
-          }
-
-          if (
-            humidityApproxNode instanceof HTMLElement &&
-            finalHumidityValueNode instanceof HTMLElement &&
-            humidityApproxNode.nextElementSibling !== finalHumidityValueNode
-          ) {
-            finalHumidityChipNode.insertBefore(humidityApproxNode, finalHumidityValueNode);
-          }
-
-          if (finalHumidityLabelNode instanceof HTMLElement) {
-            let humidityLabelTextNode = finalHumidityLabelNode.querySelector(
-              '.weather-header-card__humidity-label-text'
-            );
-            if (!(humidityLabelTextNode instanceof HTMLElement)) {
-              humidityLabelTextNode = document.createElement('span');
-              humidityLabelTextNode.className = 'weather-header-card__humidity-label-text';
-              humidityLabelTextNode.textContent = (finalHumidityLabelNode.textContent || '')
-                .replace(/[≈~]+/g, '')
-                .trim();
-              finalHumidityLabelNode.replaceChildren(humidityLabelTextNode);
-            }
-
-            setMetricLabelStyles(finalHumidityLabelNode);
-            setMetricLabelStyles(humidityLabelTextNode);
-            setImportantStyles(finalHumidityLabelNode, {
-              transform: `translateY(${HUMIDITY_LABEL_AND_APPROX_SHIFT_Y_PX}px)`,
-            });
-          }
-
-          setMetricRowStyles(finalHumidityChipNode, 2);
-          setApproxStyles(humidityApproxNode, HUMIDITY_LABEL_AND_APPROX_SHIFT_Y_PX);
-          setMetricValueStyles(finalHumidityValueNode, 12.5, 0.2, 1.15, 13);
-        }
-      };
-      runHeaderWeatherPostLayoutPass(syncPressureAndHumidityLabels, 2);
-      runHeaderWeatherPostLayoutPass(syncPressureAndHumidityLabels, 3);
-
-      const enforceHeaderWeatherMetricsRightEdge = () => {
-        const rightColumnNode = root.querySelector('.weather-header-card__right-column');
-        const metricsBlockNode = root.querySelector('.weather-header-card__metrics-block');
-
-        setImportantStyles(rightColumnNode, {
-          'align-items': 'flex-end',
-          'text-align': 'right',
-        });
-        setImportantStyles(metricsBlockNode, {
-          'align-items': 'flex-end',
-          'justify-content': 'space-between',
-          'align-self': 'stretch',
-          width: '100%',
-          'max-width': '100%',
-          height: '100%',
-          'min-height': '100%',
-          'max-height': '100%',
-          flex: '1 1 auto',
-          'row-gap': '0',
-          'text-align': 'right',
-        });
-        syncPressureAndHumidityLabels();
-      };
-      runHeaderWeatherPostLayoutPass(enforceHeaderWeatherMetricsRightEdge, 2);
-      runHeaderWeatherPostLayoutPass(syncPressureAndHumidityLabels, 4);
-
-      normalizeHeaderWeatherCelsiusUnits(host);
-      if (HEADER_WEATHER_STRICT_STYLE_LOCK && hasCompleteLockedPreview()) {
-        resetHeaderWeatherPlacementRetry(host);
-        host.__weatherPlacementLockedOnce = true;
-      } else {
-        scheduleHeaderWeatherPlacementRetry(host);
-      }
-    } finally {
-      host.__weatherPlacementApplying = false;
-    }
+    // Resize events can precede widget creation. Mount waits for the layout module.
+    placeHeaderWeatherMenu?.(host);
   }
 
   function ensureHeaderWeatherMenuPlacementLock(host) {
@@ -11684,11 +10538,14 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   }
 
   function applyHeaderWeatherSkyBackdrop(container, palette) {
+    // The unmasked glass and the scrolling panel share the selected forecast's light.
+    const glass = container.parentElement?.classList.contains('weather-header-dropdown-frame')
+      ? container.parentElement : container;
     let backdrop = container.querySelector(':scope > .weather-sky-backdrop');
     if (!palette) {
       if (backdrop && !backdrop.hidden) {
         backdrop.hidden = true;
-        container.style.removeProperty('--weather-sky-daylight');
+        glass.style.removeProperty('--weather-sky-daylight');
       }
       return;
     }
@@ -11701,14 +10558,13 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     backdrop.hidden = false;
     if (backdrop.dataset.skyPhase !== palette.phase) backdrop.dataset.skyPhase = palette.phase;
     const daylight = String(palette.daylight);
-    if (container.style.getPropertyValue('--weather-sky-daylight') !== daylight) {
-      container.style.setProperty('--weather-sky-daylight', daylight);
+    if (glass.style.getPropertyValue('--weather-sky-daylight') !== daylight) {
+      glass.style.setProperty('--weather-sky-daylight', daylight);
     }
     const values = {
       '--weather-sky-top': palette.top,
       '--weather-sky-bottom': palette.bottom,
       '--weather-sky-opacity': String(palette.opacity),
-      '--weather-sky-horizon-glow': String(palette.horizonGlow ?? 0),
     };
     for (const [name, value] of Object.entries(values)) {
       if (backdrop.style.getPropertyValue(name) !== value) backdrop.style.setProperty(name, value);
@@ -12453,7 +11309,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   }
 
   // This path only applies cached data; it remains independent of network refreshes.
-  function syncHeaderWeatherCachedOrbPhase(host) {
+  function syncHeaderWeatherCachedOrbPhase(host, clockTick = false) {
     syncHeaderWeatherPrecipitation(host);
     if (!host?.isConnected || host.dataset.weatherMounted !== 'true' || !host.shadowRoot
       || !host.__weatherSolarClock || !isHeaderWeatherCoordinateSelectionApplied(host)) return false;
@@ -12461,7 +11317,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     if (!deviceCoordinates) return false;
     const snapshot = host.__weatherAstroSnapshot;
     const astroData = snapshot?.location === host.dataset.weatherLocation ? snapshot.data : null;
-    renderHeaderWeatherOrbOverlay(host, astroData, deviceCoordinates);
+    renderHeaderWeatherOrbOverlay(host, astroData, deviceCoordinates, clockTick);
     return true;
   }
 
@@ -12489,7 +11345,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }).catch(() => {});
   }
 
-  function renderHeaderWeatherOrbOverlay(host, astroData, deviceCoordinates) {
+  function renderHeaderWeatherOrbOverlay(host, astroData, deviceCoordinates, clockTick = false) {
     if (window.innerWidth <= 900 && (host.hasAttribute('data-weather-panel-retained') ||
       host.dataset.weatherExpanded === 'true' &&
       !host.shadowRoot.querySelector('.weather-header-dropdown[data-weather-panel-scene]'))) return;
@@ -12581,7 +11437,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     if (header) applyHeaderWeatherSkyBackdrop(header, currentBackdrop);
     if (mobileNav) applyHeaderWeatherSkyBackdrop(mobileNav, currentBackdrop);
     const previewContainer = host.shadowRoot.querySelector('.weather-header-preview');
-    if (previewContainer) {
+    if (previewContainer && !(clockTick && host.hasAttribute('data-weather-curtain-open'))) {
       const starWeight = resolveHeaderWeatherStarOpacity(presentation);
       const stars = solarClock?.resolveHeaderWeatherStarLayers(starWeight, orbAtmosphere, currentSky);
       const starsBack = ensureHeaderWeatherStarsBackLayer(previewContainer);
@@ -12590,12 +11446,13 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
           const siteHeader = document.querySelector('.header');
           if (!siteHeader?.isConnected || !previewContainer.isConnected || !starsBack.isConnected) return;
           const headerRect = siteHeader.getBoundingClientRect();
-          const previewRect = previewContainer.getBoundingClientRect();
+          // The preview moves with the curtain. Its host stays at the layout origin.
+          const hostRect = host.getBoundingClientRect();
           const headerCenter = headerRect.left + headerRect.width / 2;
-          const previewCenter = previewRect.left + previewRect.width / 2;
-          const sceneShift = clampHeaderWeatherValue((previewCenter - headerCenter) * 0.75, -360, 360);
-          starsBack.style.setProperty('--header-stars-left', `${(headerRect.left - previewRect.left).toFixed(2)}px`);
-          starsBack.style.setProperty('--header-stars-top', `${(headerRect.top - previewRect.top).toFixed(2)}px`);
+          const hostCenter = hostRect.left + hostRect.width / 2;
+          const sceneShift = clampHeaderWeatherValue((hostCenter - headerCenter) * 0.75, -360, 360);
+          starsBack.style.setProperty('--header-stars-left', `${(headerRect.left - hostRect.left).toFixed(2)}px`);
+          starsBack.style.setProperty('--header-stars-top', `${(headerRect.top - hostRect.top).toFixed(2)}px`);
           starsBack.style.setProperty('--header-stars-width', `${headerRect.width.toFixed(2)}px`);
           starsBack.style.setProperty('--header-stars-height', `${headerRect.height.toFixed(2)}px`);
           starsBack.style.setProperty('--header-stars-scene-shift-x', `${sceneShift.toFixed(2)}px`);
@@ -12653,13 +11510,21 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       applyOrbStack(dropdownStack, true, dropdownAtmosphere, dropdownContext, dropdownSky);
     }
 
-    enforceHeaderWeatherToggleArrow(host);
-    scheduleHeaderWeatherMenuPlacement(host);
+    // A one-second sky tick must not repeatedly lay out the same text.
+    // Location, data, panel, viewport and forecast events still refresh immediately.
+    const minute = Math.floor(geoState.timeMs / 60000);
+    const previous = host.__weatherReadingClock;
+    if (!clockTick || previous?.minute !== minute || previous.weather !== weather ||
+        previous.panel !== dropdownMenu || previous.phase !== presentation.phase) {
+      host.__weatherReadingClock = { minute, weather, panel: dropdownMenu, phase: presentation.phase };
+      enforceHeaderWeatherToggleArrow(host);
+      scheduleHeaderWeatherMenuPlacement(host);
+      syncHeaderWeatherUnifiedReadings(host);
+      scheduleHeaderWeatherReadingsSync(host);
+      syncHeaderWeatherLiveClock(host, geoState.timeMs);
+      syncHeaderWeatherCloudBandLayout(host);
+    }
     syncHeaderWeatherShootingStars(host);
-    syncHeaderWeatherUnifiedReadings(host);
-    scheduleHeaderWeatherReadingsSync(host);
-    syncHeaderWeatherLiveClock(host, geoState.timeMs);
-    syncHeaderWeatherCloudBandLayout(host);
     host.__weatherWidgetInstance?.syncClock?.(geoState.timeMs);
   }
 
@@ -12759,7 +11624,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     root?.querySelector('.weather-header-preview')?.toggleAttribute('inert', expanded && mobile);
     syncHeaderWeatherDropdownPlacement(host);
     const setCurtain = open => {
-      host.toggleAttribute('data-weather-curtain-open', open);
+      // The desktop header stays visible behind its popover. Only the mobile
+      // curtain hides the preview and suspends the cloud, rain and sun clocks.
+      host.toggleAttribute('data-weather-curtain-open', open && mobile);
       host.closest('header.header')?.toggleAttribute('data-weather-curtain-open', open);
     };
     if (expanded && mobile && dropdown) {
@@ -12769,7 +11636,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
           host.__weatherCurtainFrame = 0;
           if (!dropdown.isConnected || root.querySelector('.weather-header-trigger')?.getAttribute('aria-expanded') !== 'true') return;
           // Place the hidden panel at its starting offset without animating that placement.
-          void window.getComputedStyle(dropdown).transform;
+          void window.getComputedStyle(dropdown.parentElement).transform;
           host.setAttribute('data-weather-curtain-armed', '');
           setCurtain(true);
         });
@@ -12777,7 +11644,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     } else {
       if (host.__weatherCurtainFrame) window.cancelAnimationFrame(host.__weatherCurtainFrame);
       host.__weatherCurtainFrame = 0;
+      const revealPreview = host.hasAttribute('data-weather-curtain-open') && (!expanded || !mobile);
       setCurtain(expanded && Boolean(dropdown));
+      if (revealPreview) scheduleHeaderWeatherReadingsSync(host);
+      if (revealPreview && !host.hasAttribute('data-weather-panel-retained')) syncHeaderWeatherCachedOrbPhase(host);
       if (!expanded && bodyNeedsSync && mobile &&
         (document.activeElement === document.body || document.activeElement === host)) {
         trigger?.focus({ preventScroll: true });
@@ -12992,6 +11862,176 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }
   }
 
+  // Opt-in, local-only sampling. Count completed layer updates separately
+  // from animation callbacks. No polling of rendering contexts or network I/O.
+  // Learn the fastest sustained browser cadence. A single early callback
+  // (or a long hitch) must not change the visual budget.
+  function createWeatherFrameBudget() {
+    let target = 1000 / 60, expanded;
+    let last = null, burst = 0, count = 0, late = 0, duration = 0, slow = 0, steady = 0;
+    let level = 0, cooldown = 0, severe = 0, headerLevel = 0;
+    const modes = ['', 'balanced', 'fast'];
+    return (time, open) => {
+      if (last === null || open !== expanded) {
+        // Keep the learned refresh interval across panels. Re-sample it
+        // after visibility changes or when the window moves to a new screen.
+        // Keep the header's measured budget when the menu closes. Pressure
+        // specific to the larger menu must not downgrade a healthy header.
+        if (open) headerLevel = level;
+        else level = headerLevel;
+        expanded = open;
+        last = time;
+        burst = count = late = duration = slow = steady = cooldown = severe = 0;
+        return modes[level];
+      }
+      // Visibility events reset the sampler separately. A very slow visible
+      // device still needs relief, but one hitch must not dominate a window.
+      const dt = Math.min(300, time - last);
+      if (dt <= 0) return modes[level];
+      last = time;
+      // Several seconds can elapse before a full sampling window on a
+      // heavily loaded screen. Ignore one stall, react to two in succession.
+      severe = dt > Math.max(80, target * 5) ? severe + 1 : 0;
+      if (severe >= 2 && level !== 2) {
+        level = 2;
+        burst = count = late = duration = slow = steady = 0;
+        return modes[level];
+      }
+      if (dt > target * 1.22) late++;
+      burst += dt;
+      duration += dt;
+      count++;
+      if (count % 6 === 0) {
+        target = Math.min(target, burst / 6);
+        burst = 0;
+      }
+      if (duration < 900 || count < 3) return modes[level];
+
+      const load = late >= 3 ? duration / (count * target) : 1;
+      // Move down quickly when drawing is far behind. Require several
+      // healthy windows to restore effects, one tier at a time.
+      slow = load > 1.25 ? slow + 1 : 0;
+      steady = load < 1.09 ? steady + duration : 0;
+      cooldown = Math.max(0, cooldown - duration);
+      if (load > 2.4 || (slow >= 2 && load > 1.65)) {
+        level = 2;
+      } else if (slow >= 2 && !level) {
+        level = 1;
+      } else if (steady >= 6500 && level && !cooldown) {
+        level--;
+        steady = 0;
+        cooldown = 15000;
+      }
+      burst = count = late = duration = 0;
+      return modes[level];
+    };
+  }
+
+  function bindWeatherPerformance(host) {
+    if (host.__stopWeatherPerformance) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let frame = null, visible = true, sample;
+    const apply = mode => {
+      if ((host.dataset.weatherPerformance || '') === mode) return;
+      if (mode) host.dataset.weatherPerformance = mode;
+      else delete host.dataset.weatherPerformance;
+    };
+    const tick = time => {
+      frame = null;
+      if (!host.isConnected) { host.__stopWeatherPerformance(); return; }
+      apply(sample(time, host.dataset.weatherExpanded === 'true'));
+      frame = window.requestAnimationFrame(tick);
+    };
+    const sync = () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      frame = null;
+      if (visible && !document.hidden && !reduced.matches) {
+        sample = createWeatherFrameBudget();
+        frame = window.requestAnimationFrame(tick);
+      } else apply('');
+    };
+    const observer = window.IntersectionObserver && new window.IntersectionObserver(entries => {
+      const shown = entries[entries.length - 1]?.isIntersecting;
+      if (shown !== visible) { visible = shown; sync(); }
+    });
+    observer?.observe(host);
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('resize', sync);
+    reduced.addEventListener?.('change', sync);
+    host.__stopWeatherPerformance = () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      observer?.disconnect();
+      reduced.removeEventListener?.('change', sync);
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('resize', sync);
+      apply('');
+      delete host.__stopWeatherPerformance;
+    };
+    sync();
+  }
+
+  function bindWeatherFrameMeter(host) {
+    if (!['localhost', '127.0.0.1', '[::1]', 'preview.hundesalon-nika.com'].includes(window.location.hostname) ||
+        new URLSearchParams(window.location.search).get('weather-fps') !== '1' || host.__stopWeatherMeter) return;
+    const label = document.createElement('span');
+    label.setAttribute('aria-hidden', 'true');
+    label.style.cssText = 'position:fixed;left:50%;bottom:max(4px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147483647;pointer-events:none;white-space:nowrap;background:#061510ed;color:#ffe8b7;border-radius:12px;padding:4px 11px;font:600 12px/1.35 system-ui;font-variant-numeric:tabular-nums';
+    label.textContent = 'rAF …   ·   ☁︎ …   ·   ☂︎ …';
+    document.body.append(label);
+    let frame, start, callbacks, expanded, counts;
+    const mark = canvas => counts?.set(canvas, (counts.get(canvas) || 0) + 1);
+    const tick = time => {
+      if (!host.isConnected) { host.__stopWeatherMeter(); return; }
+      const open = host.dataset.weatherExpanded === 'true';
+      if (start == null || expanded !== open) {
+        start = time;
+        callbacks = 0;
+        counts = new WeakMap();
+        expanded = open;
+      } else {
+        callbacks++;
+        const elapsed = time - start;
+        if (elapsed >= 2000) {
+          const region = host.shadowRoot.querySelector(open ? '.weather-header-dropdown' : '.weather-header-preview');
+          const rate = value => {
+            const perSecond = value * 1000 / elapsed;
+            if (perSecond < .1) return '<0.1';
+            return perSecond < 10 ? perSecond.toFixed(1) : Math.round(perSecond);
+          };
+          const layer = selector => {
+            const canvas = region?.querySelector(selector);
+            // Native motion continues between uploads. Never report texture
+            // uploads as the display rate of the browser compositor.
+            if (canvas?.dataset?.weatherCloudPlayback === 'native') return 'WAAPI';
+            const updates = canvas && counts.get(canvas);
+            return updates ? rate(updates) : '—';
+          };
+          label.textContent = 'rAF ' + rate(callbacks) + '  ·  ☁︎ ' + layer('canvas[data-weather-procedural-cloud]') +
+            '  ·  ☂︎ ' + layer('canvas[data-weather-layer="rain"]');
+          start = time;
+          callbacks = 0;
+          counts = new WeakMap();
+        }
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    const sync = () => {
+      window.cancelAnimationFrame(frame);
+      start = counts = null;
+      if (!document.hidden) frame = window.requestAnimationFrame(tick);
+    };
+    host.__stopWeatherMeter = () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', sync);
+      if (window.__nikaWeatherFrame === mark) delete window.__nikaWeatherFrame;
+      label.remove();
+      delete host.__stopWeatherMeter;
+    };
+    window.__nikaWeatherFrame = mark;
+    document.addEventListener('visibilitychange', sync);
+    sync();
+  }
+
   function bindHeaderWeatherState(host) {
     if (!host || host.__weatherStateObserver || !host.shadowRoot) {
       return;
@@ -13005,7 +12045,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       }
       const shouldSync = mutations.some(
         mutation => mutation.attributeName === 'aria-expanded' ||
-          Array.from(mutation.addedNodes || []).some(node => node.matches?.('.weather-header-dropdown'))
+          Array.from(mutation.addedNodes || []).some(node => node.matches?.('.weather-header-dropdown-frame'))
       );
       const sceneReady = mutations.some(mutation => mutation.attributeName === 'data-weather-panel-scene' &&
         mutation.target.hasAttribute('data-weather-panel-scene'));
@@ -13016,7 +12056,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         mutation.type === 'attributes' && (
           mutation.attributeName === 'class' && mutation.target?.matches?.('.weather-header-dropdown__forecast-pill') ||
           mutation.attributeName === 'data-forecast-hour-time' && mutation.target?.matches?.('.weather-header-dropdown') ||
-          mutation.attributeName === 'data-forecast-period' && mutation.target?.matches?.('.weather-header-dropdown__forecast-pill.is-active')
+          ['data-forecast-period', 'data-forecast-phase', 'data-forecast-sample'].includes(mutation.attributeName) && mutation.target?.matches?.('.weather-header-dropdown__forecast-pill.is-active')
         )
       );
 
@@ -13029,17 +12069,21 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         bindHeaderWeatherDropdownScrollState(host);
       }
       if (sceneReady) {
-        const panel = host.shadowRoot.querySelector('.weather-header-dropdown[data-weather-panel-scene]');
-        if (window.innerWidth <= 900 && panel && host.dataset.weatherExpanded === 'true' &&
+        const frame = host.shadowRoot.querySelector('.weather-header-dropdown[data-weather-panel-scene]')?.parentElement;
+        if (window.innerWidth <= 900 && frame && host.dataset.weatherExpanded === 'true' &&
           (document.activeElement === document.body || document.activeElement === host) &&
-          !panel.contains(host.shadowRoot.activeElement)) {
-          panel.querySelector('.weather-header-dropdown__close')?.focus({ preventScroll: true });
+          !frame.contains(host.shadowRoot.activeElement)) {
+          frame.querySelector('.weather-header-dropdown__close')?.focus({ preventScroll: true });
         }
         scheduleHeaderWeatherSceneClipRelease(host);
         scheduleHeaderWeatherOrbSync(host);
         scheduleHeaderWeatherReadingsSync(host);
       }
-      if (shouldSyncForecast || sceneReady) syncHeaderWeatherCachedOrbPhase(host);
+      // The panel remains mounted through its closing transition. Restore
+      // the current sky as soon as the presence guard releases it.
+      const released = mutations.some(mutation => mutation.attributeName === 'data-weather-panel-retained') &&
+        !host.hasAttribute('data-weather-panel-retained') && host.dataset.weatherExpanded !== 'true';
+      if (shouldSyncForecast || sceneReady || released) syncHeaderWeatherCachedOrbPhase(host);
       if (shouldRestoreLocation) {
         scheduleHeaderWeatherAreaLocationLabelRestore(host);
       }
@@ -13050,9 +12094,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       childList: true,
       characterData: true,
       subtree: true,
-      attributeFilter: ['aria-expanded', 'class', 'data-weather-panel-scene', 'data-forecast-period', 'data-forecast-hour-time'],
+      attributeFilter: ['aria-expanded', 'class', 'data-weather-panel-scene', 'data-forecast-period', 'data-forecast-phase', 'data-forecast-sample', 'data-forecast-hour-time'],
     });
 
+    observer.observe(host, { attributes: true, attributeFilter: ['data-weather-panel-retained'] });
     host.__weatherStateObserver = observer;
 
     if (!host.__weatherMenuStrictTapBound) {
@@ -13094,9 +12139,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     // Apply local timezone rendering immediately to avoid stale time flash on first paint.
     syncHeaderWeatherLiveClock(host);
 
-    const syncVisibleFrame = () => {
+    const syncVisibleFrame = (clockTick = false) => {
       if (!document.hidden && host.isConnected && host.dataset.weatherMounted === 'true' &&
-        !syncHeaderWeatherCachedOrbPhase(host)) syncHeaderWeatherLiveClock(host);
+        !syncHeaderWeatherCachedOrbPhase(host, clockTick)) syncHeaderWeatherLiveClock(host);
     };
     syncHeaderWeatherClockWithServers(true).catch(() => null).finally(syncVisibleFrame);
 
@@ -13116,7 +12161,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       }
     }, HEADER_WEATHER_ASTRO_REFRESH_INTERVAL);
     host.__weatherSolarPhaseRefreshId = window.setInterval(() => {
-      syncVisibleFrame();
+      syncVisibleFrame(true);
     }, HEADER_WEATHER_SOLAR_PHASE_REFRESH_INTERVAL);
     host.__weatherAstroVisibilityHandler = () => {
       host.__weatherShootingStars?.sync(true);
@@ -13362,7 +12407,29 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       (host.__weatherLifecycleGeneration || 0) === lifecycle &&
       (host.__weatherLocationGeneration || 0) === generation && data.weatherLocation === location;
     if (!isCurrent()) return false;
-    const refresh = force && refreshHeaderWeatherWidgetData(host);
+    // React finishes the initial request after mountWeatherWidget returns.
+    // Adopt its successful timestamp only for this same coordinate selection.
+    const state = host.__weatherWidgetInstance?.getState?.();
+    const currentCoords = parseHeaderWeatherCoordinates(data.weatherLocation);
+    const loadedCoords = typeof state?.location === 'string'
+      ? parseHeaderWeatherCoordinates(state.location)
+      : state?.location;
+    const updatedAt = Number(state?.lastUpdatedAt);
+    if (
+      state?.weather && !state.weather.stale &&
+      currentCoords && Number.isFinite(loadedCoords?.latitude) && Number.isFinite(loadedCoords?.longitude) &&
+      Math.abs(currentCoords.latitude - loadedCoords.latitude) <= 0.000001 &&
+      Math.abs(currentCoords.longitude - loadedCoords.longitude) <= 0.000001 &&
+      (data.weatherManualLocation !== 'true' || data.weatherGeoSource === 'manual') &&
+      updatedAt > Number(data.weatherDataUpdatedAt || 0) && updatedAt <= Date.now()
+    ) {
+      data.weatherDataUpdatedAt = String(updatedAt);
+    }
+
+    // iOS may deliver pageshow, visibilitychange and online together. The
+    // weather deadline must not wait on a new GPS fix or reverse geocoding.
+    const overdue = Date.now() - Number(data.weatherDataUpdatedAt || 0) >= HEADER_WEATHER_WIDGET_REFRESH_INTERVAL;
+    const refresh = (force || overdue && !host.__weatherLifecyclePromise?.refresh) && refreshHeaderWeatherWidgetData(host);
     let operation = host.__weatherLifecyclePromise;
     if (operation) {
       if (refresh) operation.refresh = refresh;
@@ -13373,29 +12440,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         await refreshHeaderWeatherGeoLocation(host);
       }
       if (!isCurrent()) return false;
-      // React finishes the initial request after mountWeatherWidget returns.
-      // Adopt its successful timestamp only for this same coordinate selection.
-      const state = host.__weatherWidgetInstance?.getState?.();
-      const currentCoords = parseHeaderWeatherCoordinates(data.weatherLocation);
-      const loadedCoords = typeof state?.location === 'string'
-        ? parseHeaderWeatherCoordinates(state.location)
-        : state?.location;
-      const updatedAt = Number(state?.lastUpdatedAt);
-      if (
-        state?.weather && !state.weather.stale &&
-        currentCoords && Number.isFinite(loadedCoords?.latitude) && Number.isFinite(loadedCoords?.longitude) &&
-        Math.abs(currentCoords.latitude - loadedCoords.latitude) <= 0.000001 &&
-        Math.abs(currentCoords.longitude - loadedCoords.longitude) <= 0.000001 &&
-        (data.weatherManualLocation !== 'true' || data.weatherGeoSource === 'manual') &&
-        updatedAt > Number(data.weatherDataUpdatedAt || 0) && updatedAt <= Date.now()
-      ) {
-        data.weatherDataUpdatedAt = String(updatedAt);
-      }
-      return refresh || operation?.refresh || (
-        Date.now() - Number(data.weatherDataUpdatedAt || 0) >= HEADER_WEATHER_WIDGET_REFRESH_INTERVAL &&
-        refreshHeaderWeatherWidgetData(host)
-      );
+      return operation?.refresh || refresh || false;
     })();
+    operation.refresh = refresh;
     host.__weatherLifecyclePromise = operation;
     try {
       return await operation;
@@ -13466,6 +12513,11 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   }
 
   function loadHeaderWeatherWidgetLoader(scriptSrc) {
+    return Promise.all([loadHeaderWeatherWidgetScript(scriptSrc), loadHeaderWeatherPlacement()])
+      .then(([widget]) => widget);
+  }
+
+  function loadHeaderWeatherWidgetScript(scriptSrc) {
     if (window.Weather3DWidget) {
       return Promise.resolve(window.Weather3DWidget);
     }
@@ -13553,7 +12605,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         '.weather-app--header, .weather-app--header .weather-header-preview, .weather-app--header .weather-app__scene, .weather-app--header .weather-app__scene--header, .weather-app--header .weather-app__scene div, .weather-app--header .weather-app__scene--header div, .weather-header-dropdown__hero, .weather-header-dropdown__scene'
       )
       .forEach(node => {
-        if (node.closest?.('.weather-scene-recovery, .weather-orb-overlay.is-moon')) return;
+        // The moving powder strip is twice as wide as its clipped snowfield.
+        if (node.closest?.('.weather-scene-recovery, .weather-orb-overlay.is-moon, [data-weather-cloud-viewport], [data-weather-layer="snow-dunes"]')) return;
         node.style.setProperty('overflow', 'visible', 'important');
         node.style.setProperty('clip-path', 'none', 'important');
         node.style.setProperty('contain', 'none', 'important');
@@ -13561,7 +12614,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       });
 
     root.querySelectorAll('.weather-app--header canvas, .weather-header-dropdown__scene canvas').forEach(canvas => {
-      if (canvas.closest('.weather-orb-overlay.is-moon')) return;
+      if (canvas.closest('.weather-orb-overlay.is-moon, [data-weather-cloud-viewport], [data-weather-layer="snow-dunes"]')) return;
       canvas.style.setProperty('clip-path', 'none', 'important');
       canvas.style.setProperty('max-width', 'none', 'important');
       canvas.style.setProperty('max-height', 'none', 'important');
@@ -13593,9 +12646,19 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     if (!document.getElementById('header-weather-sky-styles')) {
       const style = document.createElement('style');
       style.id = 'header-weather-sky-styles';
-      style.textContent = `${HEADER_WEATHER_SKY_BACKDROP_STYLES}
-.header > .weather-sky-backdrop { inset: -10px 0 -18px; }`;
+      style.textContent = HEADER_WEATHER_SKY_BACKDROP_STYLES;
       document.head.appendChild(style);
+      // Observe static decoration once, well before it scrolls into view.
+      // Never read layout from the weather animation frame.
+      if (window.IntersectionObserver) {
+        const observer = new IntersectionObserver(entries => {
+          for (const { target, isIntersecting } of entries) {
+            target.toggleAttribute('data-decoration-offscreen', !isIntersecting);
+          }
+        }, { rootMargin: '96px' });
+        document.querySelectorAll('.price .currency-inline, .newsletter-form button, .footer-socials .social-link, .footer-socials .social-link i')
+          .forEach(element => observer.observe(element));
+      }
     }
 
     const existing = host.shadowRoot.querySelector('style[data-header-weather-transparent="true"]');
@@ -13629,6 +12692,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     host.removeAttribute('data-weather-curtain-armed');
     header?.removeAttribute('data-weather-curtain-open');
     delete host.__weatherCurrentBackdrop;
+    delete host.__weatherReadingClock;
+    host.__stopWeatherPerformance?.();
+    host.__stopWeatherMeter?.();
     const mobileNav = document.getElementById?.('mobile-nav');
     for (const region of [header, mobileNav]) if (region) clearHeaderWeatherOrbResources(region);
     if (header) applyHeaderWeatherSkyBackdrop(header, null);
@@ -13749,7 +12815,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }
     if (!container.querySelector('.weather-header-preview')) {
       // React replaces this loading marker in the same mount container.
-      container.innerHTML = '<div class="weather-header-preview" role="status" aria-busy="true"><div class="weather-header-state"><div class="weather-header-state__inner"><div class="weather-header-state__spinner"></div></div></div></div>';
+      container.innerHTML = '<div class="weather-header-preview" aria-busy="true"></div>';
     }
     startHeaderWeatherMeteorScenes(host);
   }
@@ -13795,13 +12861,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       if (!isCurrentMount()) return;
       const geoPending = geoResult === geoPendingMarker;
 
-      if (!parseHeaderWeatherCoordinates(host.dataset.weatherLocation) && host.dataset.weatherManualLocation !== 'true') {
-        host.dataset.weatherLocation = HEADER_WEATHER_SALON_LOCATION;
-        host.dataset.weatherGeoSource = 'salon';
-        host.dataset.weatherAreaState = 'resolving';
-      }
       const requestedLocation = host.dataset.weatherLocation || '';
-      const startedAtSalon = host.dataset.weatherGeoSource === 'salon';
 
       const widgetApi = await weatherWidget.mountWeatherWidget(host, {
         variant: 'header',
@@ -13836,6 +12896,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       host.closest('.header-weather-shell')?.classList.add('weather-shell-ready');
       applyHeaderWeatherTransparency(host);
       bindHeaderWeatherState(host);
+      bindWeatherPerformance(host);
+      bindWeatherFrameMeter(host);
       syncHeaderWeatherPublicLocationLabel(host);
       bindHeaderWeatherLayoutObserver(host);
       ensureHeaderWeatherMenuPlacementLock(host);
@@ -13919,7 +12981,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
             ) {
               return null;
             }
-            if (!startedAtSalon && host.dataset.weatherLocation === requestedLocation) return null;
+            if (host.dataset.weatherLocation === requestedLocation) return null;
             headerWeatherCurrentCache.clear();
             host.__weatherCurrentMeta = null;
             delete host.dataset.weatherResolvedLocationLabel;
@@ -14315,10 +13377,13 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   };
 
   const getHeaderNavigationWidth = navigation => {
-    const items = Array.from(navigation.children).filter(item => item.matches('a, .dropdown, .filter-btn'));
+    // Hidden sections (including the shop) contribute neither width nor a gap.
+    const widths = Array.from(navigation.children)
+      .filter(item => item.matches('a, .dropdown, .filter-btn'))
+      .map(item => item.getBoundingClientRect().width)
+      .filter(width => width > 0);
     const gap = parseFloat(getComputedStyle(navigation).columnGap) || 0;
-    return Math.ceil(items.reduce((width, item) => width + item.getBoundingClientRect().width, 0)
-      + Math.max(0, items.length - 1) * gap);
+    return Math.ceil(widths.reduce((sum, width) => sum + width, 0) + Math.max(0, widths.length - 1) * gap);
   };
 
   function initHeaderAdaptiveLayout({ pageHeader, pageTopRow, pageWeatherShell, pageNavMain, pageHeaderControls, onLayout }) {
@@ -14412,41 +13477,17 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       pageHeader.classList.toggle('header--weather-crowded', largestInjectedGap > 28);
     };
 
-    const syncDesktopBurgerAxis = () => {
-      const headerRoot = document.querySelector('header.header');
-      if (!headerRoot) {
-        return;
+    const syncSocialShareAxis = () => {
+      const strip = pageHeader?.querySelector('.social-bar-inner');
+      const theme = pageHeaderControls?.querySelector('.theme-btn');
+      if (!strip || !theme) return;
+      const button = theme.getBoundingClientRect();
+      const bounds = strip.getBoundingClientRect();
+      if (!button.width || !bounds.width) return;
+      const inset = (bounds.right - button.left - button.width / 2).toFixed(2) + 'px';
+      if (strip.style.getPropertyValue('--social-theme-inset') !== inset) {
+        strip.style.setProperty('--social-theme-inset', inset);
       }
-
-      const socialBar = headerRoot.querySelector('.social-bar');
-      const socialBarVisible =
-        socialBar?.classList.contains('show-social') || headerRoot.classList.contains('header-social-visible');
-      if (!socialBarVisible) {
-        headerRoot.style.removeProperty('--burger-align-shift');
-        return;
-      }
-
-      const pageBurger = headerRoot.querySelector('.premium-burger');
-      const axisTarget =
-        headerRoot.querySelector('.social-icons-toggle-img') ||
-        headerRoot.querySelector('.social-icons-toggle');
-      if (!pageBurger || !axisTarget) {
-        headerRoot.style.removeProperty('--burger-align-shift');
-        return;
-      }
-
-      const burgerRect = pageBurger.getBoundingClientRect();
-      const targetRect = axisTarget.getBoundingClientRect();
-      if (burgerRect.width < 1 || targetRect.width < 1) {
-        headerRoot.style.removeProperty('--burger-align-shift');
-        return;
-      }
-
-      const burgerCenterX = burgerRect.left + burgerRect.width / 2;
-      const targetCenterX = targetRect.left + targetRect.width / 2;
-      const shift = Math.round(targetCenterX - burgerCenterX);
-      const clampedShift = Math.max(-180, Math.min(180, shift));
-      headerRoot.style.setProperty('--burger-align-shift', `${clampedShift}px`);
     };
 
     const syncHomeButtonMaxWidth = () => {
@@ -14487,6 +13528,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       const headerRoot = document.querySelector('header.header');
       if (!headerRoot || window.innerWidth <= 900) {
         headerRoot?.style.removeProperty('--social-divider-shift-x');
+        headerRoot?.style.removeProperty('--social-player-offset');
         return;
       }
 
@@ -14512,6 +13554,23 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       const shift = burgerCenterX - baseDividerCenterX;
       const clampedShift = Math.max(-220, Math.min(220, shift));
       headerRoot.style.setProperty('--social-divider-shift-x', `${clampedShift.toFixed(2)}px`);
+
+      const label = headerRoot.querySelector('.social-home a > span');
+      const player = headerRoot.querySelector('.social-player-wrap');
+      const icon = player?.querySelector('.social-player-icon');
+      if (!label || !player || !icon) return;
+      const text = label.getBoundingClientRect();
+      const box = player.getBoundingClientRect();
+      if (!text.width || !box.width) return;
+      // The visible artwork in multimedia.png occupies 196 of 276 units
+      // when contained in a square. Mirror the text edge about the divider.
+      const current = parseFloat(headerRoot.style.getPropertyValue('--social-player-offset')) || 0;
+      const middle = box.left + box.width / 2 - current;
+      const offset = 2 * (baseDividerCenterX + clampedShift) - text.right + icon.clientWidth * 98 / 276 - middle;
+      const value = offset.toFixed(2) + 'px';
+      if (headerRoot.style.getPropertyValue('--social-player-offset') !== value) {
+        headerRoot.style.setProperty('--social-player-offset', value);
+      }
     };
 
     const syncHeaderGrid = () => {
@@ -14519,8 +13578,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       clearDesktopHeaderWeatherClearance();
       if (window.innerWidth <= 900) {
         pageHeader.dataset.headerLayout = 'mobile';
-        ['--header-row-height', '--header-weather-inset-left', '--header-weather-inset-right',
-          '--header-nav-inset-left', '--header-nav-inset-right', '--header-inline-weather-width'].forEach(property => {
+        ['--header-row-height', '--header-nav-inset-left', '--header-nav-inset-right'].forEach(property => {
           pageHeader.style.removeProperty(property);
         });
         return;
@@ -14528,12 +13586,16 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       const logo = pageTopRow.querySelector('.logo-wrapper');
       const burger = pageTopRow.querySelector('.premium-burger');
       if (!logo || !burger) return;
-      const gap = 12;
       const topStyle = getComputedStyle(pageTopRow);
+      const gap = parseFloat(topStyle.columnGap) || 0;
+      const weatherMargins = (parseFloat(topStyle.getPropertyValue('--weather-leading')) || 0)
+        + (parseFloat(topStyle.getPropertyValue('--weather-trailing')) || 0);
       const availableWidth = pageTopRow.clientWidth - parseFloat(topStyle.paddingLeft) - parseFloat(topStyle.paddingRight);
       const navigationWidth = getHeaderNavigationWidth(pageNavMain);
-      const fixedInlineWidth = logo.offsetWidth + burger.offsetWidth + navigationWidth + pageHeaderControls.offsetWidth + 6 * gap;
-      const requiredWidth = fixedInlineWidth + 280;
+      // Reserve at least the content width of a 320px phone for the readings and toggle.
+      const minInlineWeatherWidth = 296;
+      const requiredWidth = logo.offsetWidth + burger.offsetWidth + navigationWidth + pageHeaderControls.offsetWidth
+        + 4 * gap + weatherMargins + minInlineWeatherWidth;
       const reserve = Math.ceil(Math.max(logo.offsetWidth + burger.offsetWidth + 2 * gap, pageHeaderControls.offsetWidth + gap));
       const mode = getHeaderLayoutMode(window.innerWidth, availableWidth, requiredWidth, availableWidth - 2 * reserve, pageHeader.dataset.headerLayout);
       // Measure the controls in the new grid, including the first frame after zooming.
@@ -14542,29 +13604,24 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       const language = pageHeaderControls.querySelector('.lang-dropdown-btn');
       const openingLeft = burger.getBoundingClientRect().right - rowBox.left;
       const openingRight = (language || pageHeaderControls).getBoundingClientRect().left - rowBox.left;
-      const openingCenter = (openingLeft + openingRight) / 2;
+      const openingCenter = mode === 'stacked' ? (openingLeft + openingRight) / 2 : availableWidth / 2;
       // Keep every navigation label visible when a narrow desktop cannot fit the exact center.
       const halfNavigation = Math.min(navigationWidth, availableWidth) / 2;
       const navigationCenter = Math.max(halfNavigation, Math.min(availableWidth - halfNavigation, openingCenter));
-      const weatherLeft = mode === 'weather-row' ? Math.max(0, 2 * navigationCenter - availableWidth) : openingLeft + gap;
-      const weatherRight = mode === 'weather-row' ? Math.max(0, availableWidth - 2 * navigationCenter) : availableWidth - openingRight + gap;
       const controlsMargin = parseFloat(getComputedStyle(pageHeaderControls).marginTop) || 0;
       const rowHeight = Math.ceil(Math.max(78, pageHeaderControls.offsetHeight + controlsMargin));
       const setSize = (property, value) => {
         if (pageHeader.style.getPropertyValue(property) !== value) pageHeader.style.setProperty(property, value);
       };
-      setSize('--header-weather-inset-left', `${weatherLeft.toFixed(2)}px`);
-      setSize('--header-weather-inset-right', `${weatherRight.toFixed(2)}px`);
       setSize('--header-nav-inset-left', `${Math.max(0, 2 * navigationCenter - availableWidth).toFixed(2)}px`);
       setSize('--header-nav-inset-right', `${Math.max(0, availableWidth - 2 * navigationCenter).toFixed(2)}px`);
-      setSize('--header-inline-weather-width', `${Math.min(480, Math.max(280, availableWidth - fixedInlineWidth)).toFixed(2)}px`);
       setSize('--header-row-height', `${rowHeight}px`);
     };
 
     const applyHeaderAdaptiveLayout = () => {
       syncHeaderGrid();
       syncDesktopHeaderWeatherClearance();
-      syncDesktopBurgerAxis();
+      if (window.innerWidth > 900) syncSocialShareAxis();
       syncHomeButtonMaxWidth();
       syncSocialDividerWithBurger();
       syncHeaderWeatherDropdownPlacement(getHeaderWeatherHost());

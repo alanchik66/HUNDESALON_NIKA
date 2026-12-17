@@ -74,15 +74,15 @@ export default [
     },
   },
   {
-    files: ['assets/js/weather-meteor-scene.js', 'assets/js/weather-loading-scene.js', 'assets/js/motion-visibility.js', 'assets/js/header-weather-sun-scene.js', 'assets/js/header-weather-sun-recovery.js', 'assets/js/header-weather-sun-software-scene.js', 'assets/js/header-weather-moon-scene.js', 'assets/js/header-weather-satellite-clouds.js', 'assets/js/header-weather-moon-work.js', 'assets/js/header-weather-moon-worker.js', 'assets/js/header-weather-rain-layer.js', 'assets/js/header-weather-rain-integration.js', 'assets/js/header-weather-sky-motion.js', 'assets/js/header-weather-fog-layer.js', 'assets/js/weather-sky-frame.js', 'assets/js/weather-cloud-motion.js', 'assets/js/weather-solar-time.js', 'assets/js/weather-lunar-time.js', 'assets/js/weather-sun-check.js', 'assets/js/menu-contour.js', 'assets/js/opening-notice.js', 'assets/js/nav-plasma.js', 'assets/js/shop.js', 'assets/js/shop-model.js', 'assets/js/shop-catalog.js', 'assets/js/telegram-menu.js', 'assets/js/telegram-menu-copy.js'],
+    files: ['assets/js/weather-meteor-scene.js', 'assets/js/weather-loading-scene.js', 'assets/js/motion-visibility.js', 'assets/js/header-weather-placement.js', 'assets/js/header-weather-sun-scene.js', 'assets/js/header-weather-sun-recovery.js', 'assets/js/header-weather-sun-software-scene.js', 'assets/js/header-weather-moon-scene.js', 'assets/js/header-weather-satellite-clouds.js', 'assets/js/header-weather-moon-work.js', 'assets/js/header-weather-moon-worker.js', 'assets/js/header-weather-rain-layer.js', 'assets/js/header-weather-rain-integration.js', 'assets/js/header-weather-sky-motion.js', 'assets/js/header-weather-fog-layer.js', 'assets/js/weather-sky-frame.js', 'assets/js/weather-cloud-motion.js', 'assets/js/weather-solar-time.js', 'assets/js/weather-lunar-time.js', 'assets/js/weather-sun-check.js', 'assets/js/menu-contour.js', 'assets/js/opening-notice.js', 'assets/js/nav-plasma.js', 'assets/js/shop.js', 'assets/js/shop-model.js', 'assets/js/shop-catalog.js', 'assets/js/telegram-menu.js', 'assets/js/telegram-menu-copy.js'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
     },
   },
   {
-    files: ['assets/js/booking-draft-photo.js', 'assets/js/preopening-copy.js', 'assets/js/site-select.js', 'assets/js/weather-forecast-tile-*.js', 'assets/js/weather-rain-glass.js'],
-    languageOptions: { sourceType: 'module' },
+    files: ['assets/js/booking-draft-photo.js', 'assets/js/preopening-copy.js', 'assets/js/site-select.js', 'assets/js/weather-forecast-*.js', 'assets/js/weather-precipitation-motion.js', 'assets/js/weather-water-optics.js', 'assets/js/weather-snowfield.js', 'assets/js/weather-procedural-clouds.js', 'assets/js/weather-rain-glass.js'],
+    languageOptions: { ecmaVersion: 2022, sourceType: 'module' },
   },
   {
     files: ['tools/**/*.{js,mjs,cjs}', '3d-weather-codrops-main/scripts/**/*.mjs', 'docs/vendor/obsidian/verify.mjs'],

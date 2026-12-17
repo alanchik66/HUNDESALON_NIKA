@@ -32,6 +32,18 @@ test('navigation measurement ignores progress and plasma decoration', () => {
   );
 });
 
+test('a hidden shop consumes no gap and showing it adds its width plus one gap', () => {
+  const item = width => ({ matches: () => true, getBoundingClientRect: () => ({ width }) });
+  const shop = item(0);
+  const navigation = { children: [item(94), shop, item(78)] };
+  const measure = () => navigationWidth(navigation, () => ({ columnGap: '10px' }));
+  assert.equal(measure(), 182);
+  shop.getBoundingClientRect = () => ({ width: 85 });
+  assert.equal(measure(), 277);
+  shop.getBoundingClientRect = () => ({ width: 0 });
+  assert.equal(measure(), 182);
+});
+
 test('the 900px boundary consistently selects the mobile header', () => {
   assert.equal(mode(900, 876, 400, 300, 'inline'), 'mobile');
   assert.equal(mode(901, 877, 600, 300, 'mobile'), 'inline');

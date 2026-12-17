@@ -310,6 +310,34 @@ html {
   outline-offset: 3px;
 }
 
+/* The editable text must already be legible when iOS focuses the field. */
+@media (any-pointer: coarse), (max-width: 1000px) {
+  input:where(:not([type='checkbox'], [type='radio'], [type='range'], [type='hidden'],
+    [type='submit'], [type='button'], [type='reset'], [type='image'], [type='color'])),
+  textarea,
+  select,
+  [contenteditable]:not([contenteditable='false']) {
+    font-size: max(16px, 1rem);
+    touch-action: manipulation;
+  }
+
+  /* Keep the same size before and during focus. The extra room covers the
+     booking entrance scale and the smaller type used by compact menus. */
+  input:is([type='search'], [inputmode='search'], [role='combobox']) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    font-size: max(18px, 1rem, 1em) !important;
+  }
+
+  /* Rapid taps on neighbouring options should still allow pan and pinch. */
+  .site-select__trigger,
+  [role='listbox'],
+  [data-price-breed-select] {
+    touch-action: manipulation;
+  }
+}
+
 a,
 button,
 input,
@@ -1207,8 +1235,8 @@ body.light.player-active .header::before {
 
 @media (width >= 900px) {
   .header {
-    padding-top: 4px;
-    padding-bottom: 4px;
+    padding-top: 2px;
+    padding-bottom: 0;
     gap: 0;
   }
 
@@ -4726,7 +4754,7 @@ body.light .header-controls .lang-dropdown-menu li:hover .flag {
 .social-bar {
   display: block;
   border-top: none;
-  margin-top: 5px;
+  margin-top: 1px;
   position: relative;
   z-index: 1;
   opacity: 0;
@@ -5113,29 +5141,79 @@ body.light .social-music-item-icon {
   display: block;
 }
 
-.social-bar::before {
-  content: '';
+/* The renderer draws one physical pixel per edge. Reduce only the
+   upper row's coverage and keep the same fades during startup. */
+.social-bar > canvas.social-divider-edges,
+.social-bar::before,
+.social-bar::after {
+  --divider-top: linear-gradient(90deg, transparent 3%, rgb(0 0 0 / 55%) 12% 88%, transparent 97%);
+  --divider-bottom: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent);
+
   position: absolute;
-  left: 0;
-  right: 0;
-  background: linear-gradient(
-    90deg,
-    rgb(255 255 255 / 0%) 0%,
-    rgb(155 124 67 / 4%) 18%,
-    rgb(225 193 126 / 16%) 50%,
-    rgb(155 124 67 / 4%) 82%,
-    rgb(255 255 255 / 0%) 100%
-  );
-  background-size: 220% 100%;
-  background-position: 50% 50%;
-  box-shadow: none;
-  opacity: 0.16;
-  animation: siriHeaderLineFlow 7.8s ease-in-out infinite;
+  inset-inline: 0;
   pointer-events: none;
 }
 
-.social-bar::after {
+.social-bar > canvas.social-divider-edges {
+  --divider-mask:
+    var(--divider-top) top / 100% 50% no-repeat,
+    var(--divider-bottom) bottom / 100% 50% no-repeat;
+
+  -webkit-mask: var(--divider-mask);
+  mask: var(--divider-mask);
+  top: var(--social-divider-inset, 0px);
+  width: 100%;
+  height: calc(100% - 2 * var(--social-divider-inset, 0px));
+}
+
+.social-bar[data-menu-contour='ready']::before,
+.social-bar[data-menu-contour='ready']::after {
   display: none;
+}
+
+.social-bar::before,
+.social-bar::after {
+  content: '';
+  height: 1px;
+  opacity: 0.2;
+  background:
+    linear-gradient(90deg, transparent, rgb(255 255 255 / 72%), transparent) 0% 50% / 12% 100% no-repeat,
+    linear-gradient(90deg, var(--social-rgb-stops, #ff405f, #ffd343, #38eaa3, #3ed4ff, #a463ff, #ff57d2)) 0% 50% / 160% 100% no-repeat;
+  animation:
+    social-divider-flow var(--social-rgb-cycle, 6.4s) ease-in-out infinite,
+    social-divider-hue var(--social-rgb-hue, 12.8s) linear infinite;
+}
+
+.social-bar::before {
+  -webkit-mask-image: var(--divider-top);
+  mask-image: var(--divider-top);
+  top: var(--social-divider-inset, 0px);
+  transform-origin: top;
+}
+
+.social-bar::after {
+  -webkit-mask-image: var(--divider-bottom);
+  mask-image: var(--divider-bottom);
+  bottom: var(--social-divider-inset, 0px);
+  transform-origin: bottom;
+}
+
+@media (resolution >= 2dppx) {
+  .social-bar::before,
+  .social-bar::after {
+    transform: scaleY(0.3);
+    opacity: 0.64;
+  }
+}
+
+@keyframes social-divider-flow {
+  0%, 100% { background-position: -14% 50%, 0% 50%; }
+  50% { background-position: 114% 50%, 100% 50%; }
+}
+
+@keyframes social-divider-hue {
+  from { filter: hue-rotate(0deg); }
+  to { filter: hue-rotate(360deg); }
 }
 
 .social-bar,
@@ -5190,23 +5268,6 @@ body.light .social-music-item-icon {
   }
 }
 
-@keyframes siriHeaderLineFlow {
-  0% {
-    background-position: 18% 50%;
-    opacity: 0.4;
-  }
-
-  50% {
-    background-position: 50% 50%;
-    opacity: 0.52;
-  }
-
-  100% {
-    background-position: 82% 50%;
-    opacity: 0.4;
-  }
-}
-
 @keyframes siriHeaderAuraShift {
   0% {
     transform: translateY(0) translateX(-2%) scaleX(0.94) scaleY(0.72);
@@ -5240,7 +5301,6 @@ body.light .social-music-item-icon {
   align-items: center;
   justify-self: end;
   gap: 18px;
-  transform: translateX(12px);
 }
 
 .social-icons--desktop {
@@ -5488,11 +5548,8 @@ body.light .social-music-item-icon {
   background-image: url('../images/icons/viber.webp');
 }
 
-@media (width >= 900px) {
+@media (width >= 901px) {
   .social-bar {
-    --social-band-base-shift: 2px;
-    --social-band-item-shift: 1px;
-
     display: flex;
     align-items: center;
     min-height: 36px;
@@ -5503,7 +5560,6 @@ body.light .social-music-item-icon {
     align-items: center;
     align-content: center;
     column-gap: 10px;
-    transform: translateY(var(--social-band-base-shift));
   }
 
   .social-bar-start,
@@ -5520,8 +5576,7 @@ body.light .social-music-item-icon {
 
   .social-player-divider {
     height: 20px;
-    transform: translateX(var(--social-divider-shift-x, 0px))
-      translateY(var(--social-band-item-shift));
+    transform: translateX(var(--social-divider-shift-x, 0px));
   }
 
   .social-player-toggle {
@@ -5550,7 +5605,6 @@ body.light .social-music-item-icon {
 
   .social-icons {
     gap: 14px;
-    transform: translateY(var(--social-band-item-shift));
   }
 
   .social-icons--desktop {
@@ -5569,27 +5623,6 @@ body.light .social-music-item-icon {
     width: var(--social-bar-icon-size);
     height: var(--social-bar-icon-size);
     flex: 0 0 var(--social-bar-icon-size);
-  }
-
-  .social-bar .social-home a > span {
-    transform: translateY(var(--social-band-item-shift));
-  }
-
-  html[lang='ru'] .social-bar .social-home a > span,
-  html[lang='uk'] .social-bar .social-home a > span {
-    transform: translateY(var(--social-band-item-shift));
-  }
-
-  html[lang='en'] .social-bar .social-home a > span {
-    transform: translateY(var(--social-band-item-shift));
-  }
-
-  html[lang='de'] .social-bar .social-home a > span {
-    transform: translateY(var(--social-band-item-shift));
-  }
-
-  .social-player-wrap {
-    transform: translateY(var(--social-band-item-shift));
   }
 }
 
@@ -5619,8 +5652,9 @@ body.light .social-music-item-icon {
   }
 
   .social-bar {
-    padding-top: 1px;
-    margin-top: 4px;
+    --social-divider-inset: 2px;
+
+    margin-top: 0;
   }
 
   .social-bar-inner {
@@ -10823,6 +10857,18 @@ body.light .header-online-btn__label {
   }
 }
 
+/* Fully transparent controls still create costly backdrop surfaces in some
+   engines. These selectors only affect controls that cannot currently be used. */
+body.header-weather-expanded .custom-scrollbar-track--page,
+body.header-weather-expanded .custom-scrollbar-thumb--page,
+body.header-weather-expanded #mobile-nav:not(.active),
+body.header-weather-expanded #mobile-nav:not(.active) :is(.custom-scrollbar-track, .custom-scrollbar-thumb),
+body.header-weather-expanded .nika-tooltip:not(.nika-tooltip--visible),
+body.header-weather-expanded .hn-ai-chat:not([data-open='true']) :is(.hn-ai-panel, .hn-ai-registration-submit) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 body.header-weather-expanded .header,
 body.header-weather-expanded .header-weather-shell,
 body.header-weather-expanded .header-weather-widget {
@@ -11227,7 +11273,6 @@ body.header-weather-expanded .site-scroll-root {
   .header.header-social-visible::after,
   .header.header-social-visible .top-row::before,
   .header.header-social-visible .top-row::after,
-  .header.header-social-visible .social-bar::before,
   .header.header-social-visible .social-bar::after {
     pointer-events: none !important;
     z-index: 0 !important;
@@ -11257,63 +11302,6 @@ body.header-weather-expanded .site-scroll-root {
     -webkit-mask-image: none !important;
 
     mask-image: none !important;
-  }
-
-  /* Restore decorative lines but place them lower (near social house chimney). */
-  .header:has(.header-weather-widget[data-weather-widget])::before {
-    content: '' !important;
-    display: block !important;
-    left: 0 !important;
-    right: 0 !important;
-    bottom: -1px !important;
-    width: auto !important;
-    height: 1px !important;
-    border-radius: 0 !important;
-    background: linear-gradient(
-      90deg,
-      rgb(255 255 255 / 0%) 0%,
-      rgb(155 124 67 / 4%) 18%,
-      rgb(225 193 126 / 16%) 50%,
-      rgb(155 124 67 / 4%) 82%,
-      rgb(255 255 255 / 0%) 100%
-    ) !important;
-    box-shadow: none !important;
-    background-size: 220% 100% !important;
-    background-position: 50% 50% !important;
-    opacity: 0.28 !important;
-    z-index: 1 !important;
-    animation: siriHeaderLineFlow 7.8s ease-in-out infinite !important;
-  }
-
-  .header:has(.header-weather-widget[data-weather-widget]) .social-bar::before {
-    content: '' !important;
-    display: block !important;
-    left: 0 !important;
-    right: 0 !important;
-    top: -1px !important;
-    bottom: auto !important;
-    width: auto !important;
-    height: 1px !important;
-    border-radius: 0 !important;
-    background: linear-gradient(
-      90deg,
-      rgb(255 255 255 / 0%) 0%,
-      rgb(155 124 67 / 4%) 18%,
-      rgb(225 193 126 / 16%) 50%,
-      rgb(155 124 67 / 4%) 82%,
-      rgb(255 255 255 / 0%) 100%
-    ) !important;
-    box-shadow: none !important;
-    background-size: 220% 100% !important;
-    background-position: 50% 50% !important;
-    opacity: 0.22 !important;
-    animation: siriHeaderLineFlow 7.8s ease-in-out infinite !important;
-  }
-
-  /* Fallback without :has() to guarantee raised lower line. */
-  .header .social-bar::before {
-    top: -1px !important;
-    bottom: auto !important;
   }
 
   /* Keep cloud/mask overlays disabled in mobile day-cloud variant. */
@@ -11547,18 +11535,10 @@ body.light .social-icons-toggle.is-open {
 }
 
 /* ══════════════════════════════════════════════════════════════════
-   SOCIAL BAR: separator line lower, bar height = icon height
+   SOCIAL BAR: bar height follows icon height
    ══════════════════════════════════════════════════════════════════ */
 .social-bar {
   --social-bar-icon-size: 36px;
-  padding-top: 2px !important;
-  padding-bottom: 2px !important;
-}
-
-.social-bar::before {
-  top: -1px !important;
-  bottom: auto !important;
-  height: 1px !important;
 }
 
 .social-bar-inner {
@@ -11574,9 +11554,6 @@ body.light .social-icons-toggle.is-open {
 @media (width >= 900px) {
   .social-bar {
     --social-bar-icon-size: 40px;
-    padding-top: 3px !important;
-    padding-bottom: 3px !important;
-    margin-top: 2px !important;
   }
 
   .social-bar-inner {
@@ -11967,11 +11944,6 @@ body.light .social-icons-toggle.is-open {
     padding: 4px 0 0 !important;
   }
 
-  /* Visual nudge only — layout box unchanged, social bar stays put. */
-  body:not(.hide-header) .header .top-row {
-    transform: translateY(-3px) !important;
-  }
-
   .header .top-row > .logo-wrapper {
     grid-area: logo !important;
     width: var(--header-edge-slot) !important;
@@ -12199,12 +12171,6 @@ body.light .social-icons-toggle.is-open {
 /* Mobile social-bar icon scale + alignment
    36px -> 25px (~30% smaller), pixel-perfect spacing for mobile layout. */
 @media (width <= 900px) {
-  .header .social-bar {
-    padding-top: 0 !important;
-    padding-bottom: 0 !important;
-    margin-top: 1px !important;
-  }
-
   /* Bar inner: 2-column grid, fixed 10px column-gap, strict center alignment */
   .header .social-bar-inner {
     min-height: 25px !important;
@@ -12311,7 +12277,6 @@ body.light .social-icons-toggle.is-open {
   .header .social-icons-wrap,
   .header .social-icons-toggle {
     transform: translateX(0) !important;
-    justify-content: flex-end !important;
   }
 
   .header .home-icon-img,
@@ -12346,7 +12311,7 @@ body.light .social-icons-toggle.is-open {
    ========================================================= */
 @media (width >= 900px) {
   .header {
-    --header-menu-pad-y: 1px;
+    --header-menu-pad-y: 0px;
     /* Keep 1px on regular desktop, then scale side inset smoothly on ultra-wide. */
     --header-menu-pad-x: clamp(1px, calc((100vw - 1600px) * 0.015 + 1px), 12px);
     --header-menu-icon: 36px;
@@ -12547,17 +12512,17 @@ body.light .social-icons-toggle.is-open {
    ========================================================= */
 @media (width <= 900px) {
   :root {
-    --header-weather-panel-h: clamp(82px, 18vw, 88px);
+    --header-weather-panel-h: clamp(76px, 16vw, 80px);
   }
 }
 
 @media (width <= 560px) {
   :root {
-    --header-weather-panel-h: clamp(78px, 20vw, 80px);
+    --header-weather-panel-h: clamp(74px, 18vw, 76px);
   }
 }
 
-@media (width >= 900px) {
+@media (width >= 901px) {
   :root {
     --header-weather-panel-h: 78px;
     --header-menu-weather-h: var(--header-weather-panel-h);
@@ -12585,11 +12550,11 @@ body.light .social-icons-toggle.is-open {
   }
 
   .header {
-    padding-top: 5px !important;
-    padding-bottom: 5px !important;
+    padding-top: env(safe-area-inset-top, 0px) !important;
+    padding-bottom: 0 !important;
     padding-left: 12px !important;
     padding-right: 12px !important;
-    gap: 2px !important;
+    gap: 0 !important;
   }
 
   .header .top-row {
@@ -12667,8 +12632,13 @@ body.light .social-icons-toggle.is-open {
 /* Shared header modes follow measured content widths rather than a fixed desktop breakpoint. */
 @media (width >= 901px) {
   .header .top-row {
+    /* Balance the logo's transparent rim, the 24px bars in a 36px
+       button and the weather readings' 2px inset. */
+    --weather-leading: 3px;
+    --weather-trailing: 7px;
+
     grid-template-areas:
-      'logo burger . controls'
+      'logo burger weather controls'
       'nav nav nav nav' !important;
     grid-template-columns:
       max-content
@@ -12678,7 +12648,7 @@ body.light .social-icons-toggle.is-open {
     grid-template-rows: minmax(var(--header-row-height, 78px), auto) auto !important;
     align-items: center !important;
     justify-content: start !important;
-    gap: 8px 12px !important;
+    gap: 3px 12px !important;
   }
 
   .header .top-row > .logo-wrapper {
@@ -12692,13 +12662,13 @@ body.light .social-icons-toggle.is-open {
 
   .header .top-row > .header-weather-shell,
   .top-row > .header-weather-shell {
-    grid-area: 1 / 1 / 2 / -1 !important;
-    justify-self: start !important;
+    grid-area: weather !important;
+    justify-self: stretch !important;
     align-self: center !important;
-    width: calc(100% - var(--header-weather-inset-left, 120px) - var(--header-weather-inset-right, 320px)) !important;
+    width: auto !important;
     min-width: 0 !important;
     max-width: none !important;
-    margin: 0 0 0 var(--header-weather-inset-left, 120px) !important;
+    margin: 0 var(--weather-trailing) 0 var(--weather-leading) !important;
     transform: none !important;
   }
 
@@ -12727,26 +12697,14 @@ body.light .social-icons-toggle.is-open {
     margin: 0 !important;
   }
   .header[data-header-layout='inline'] .top-row {
-    grid-template-areas: 'logo burger . weather nav . controls' !important;
+    grid-template-areas: 'logo burger weather nav controls' !important;
     grid-template-columns:
       max-content
       var(--header-menu-icon, 36px)
       minmax(0, 1fr)
-      var(--header-inline-weather-width, 280px)
       max-content
-      minmax(0, 1fr)
       max-content !important;
     grid-template-rows: minmax(var(--header-row-height, 78px), auto) !important;
-  }
-
-  .header[data-header-layout='inline'] .top-row > .header-weather-shell {
-    grid-area: weather !important;
-    justify-self: center !important;
-    width: 100% !important;
-    min-width: 280px !important;
-    max-width: 480px !important;
-    margin: 0 !important;
-    transform: none !important;
   }
 
   .header[data-header-layout='inline'] .top-row > .nav-main {
@@ -12767,11 +12725,11 @@ body.light .social-icons-toggle.is-open {
       'logo burger . controls'
       'weather weather weather weather'
       'nav nav nav nav' !important;
-    grid-template-rows: minmax(var(--header-row-height, 78px), auto) auto auto !important;
+    grid-template-rows: auto auto auto !important;
   }
 
   .header[data-header-layout='weather-row'] .top-row > .header-weather-shell {
-    grid-area: weather !important;
+    margin: 0 !important;
   }
 }
 
@@ -12839,16 +12797,9 @@ body.light .social-icons-toggle.is-open {
 
 /* Mobile header density: keep the premium structure, but reduce the vertical footprint on phones. */
 @media (width <= 560px) {
-  .header {
-    padding-top: 3px !important;
-    padding-bottom: 3px !important;
-    gap: 1px !important;
-  }
-
   .header .top-row {
     row-gap: 2px !important;
     padding-top: 2px !important;
-    transform: translateY(-2px) !important;
   }
 
   .header .top-row > .header-weather-shell,
@@ -12886,10 +12837,15 @@ body.light .social-icons-toggle.is-open {
 
 /* Professional polish layer: calmer header density, readable hero, stable motion. */
 @media (width >= 1401px) {
+  /* Measure the same padding before and after the navigation moves into the top row. */
+  .header .top-row > .nav-main:has(> .nav-shop:not([hidden])) {
+    --header-link-padding: clamp(8px, 8px + (100vw - 1440px) / 16, 13px);
+  }
+
   .header .top-row > .nav-main > a,
   .header .top-row > .nav-main > .dropdown > a {
     min-height: 38px !important;
-    padding: 7px 13px !important;
+    padding: 7px var(--header-link-padding, 13px) !important;
   }
 
   .header .top-row > .header-controls {
@@ -12962,6 +12918,14 @@ body.light .social-icons-toggle.is-open {
     padding: 7px 13px;
     font-size: 13px;
     text-align: center;
+  }
+}
+
+@media (width <= 375px) {
+  /* Give long booking labels the space left by the narrower menu button. */
+  .header[data-header-layout='mobile'] .top-row {
+    grid-template-columns: var(--header-edge-slot) minmax(0, 1fr) max-content !important;
+    column-gap: 3px !important;
   }
 }
 
@@ -14110,7 +14074,7 @@ body.price-page main.page-offset-top {
   body.price-page .price-page-hero[data-price-hero] .price-breed-search__input {
     min-height: 42px;
     padding-block: 0.45rem;
-    font-size: 0.95rem;
+    font-size: max(16px, 0.95rem);
   }
 
   body.price-page .price-page-hero[data-price-hero] .price-breed-search__filters {
@@ -14216,7 +14180,7 @@ body.price-page main.page-offset-top {
     min-height: 36px;
     padding-block: 0.35rem;
     padding-left: 2.7rem;
-    font-size: 0.75rem;
+    font-size: max(16px, 0.75rem);
   }
 
   body.price-page .price-page-hero[data-price-hero] .price-breed-search__icon {
@@ -14511,6 +14475,16 @@ body:is(.booking-modal-open, .price-modal-open, .nav-open, .header-weather-expan
   flex: 0 0 var(--social-bar-icon-size) !important;
 }
 
+@media (min-width: 901px) {
+  .header .social-bar-inner .social-player-wrap {
+    left: var(--social-player-offset, 0px);
+  }
+
+  .header .social-bar-inner .social-icons--desktop {
+    right: calc(var(--social-theme-inset, 22px) - 22px);
+  }
+}
+
 @media (max-width: 900px) {
   .header .top-row {
     padding-inline: 0 !important;
@@ -14551,6 +14525,8 @@ body:is(.booking-modal-open, .price-modal-open, .nav-open, .header-weather-expan
     --social-toggle-slot: 44px;
     --social-toggle-target: 24px;
 
+    /* Center the icon in the last 24px, directly below the burger bars. */
+    justify-content: flex-end !important;
     width: var(--social-toggle-slot) !important;
     min-width: var(--social-toggle-slot) !important;
     flex: 0 0 var(--social-toggle-slot) !important;
@@ -14594,7 +14570,7 @@ body:is(.booking-modal-open, .price-modal-open, .nav-open, .header-weather-expan
   }
 
   .header .social-bar-inner .social-icons-wrap .social-icons > .social-icon {
-    --social-rollout-x: calc((7.5 - var(--social-rollout-index, 0)) * var(--social-rollout-step) + var(--social-toggle-target) - var(--social-bar-icon-size) / 2);
+    --social-rollout-x: calc((7.5 - var(--social-rollout-index, 0)) * var(--social-rollout-step) + var(--social-toggle-target) / 2);
     --coin-opacity: 1;
 
     width: var(--social-rollout-step) !important;
@@ -14692,6 +14668,7 @@ body:is(.booking-modal-open, .price-modal-open, .nav-open, .header-weather-expan
     pointer-events: none;
   }
 
+  /* The rotating 20px artwork needs room for its diagonal below the RGB line. */
   @keyframes social-icon-rollout {
     0% {
       opacity: 0;
@@ -14700,12 +14677,12 @@ body:is(.booking-modal-open, .price-modal-open, .nav-open, .header-weather-expan
 
     18% {
       opacity: 1;
-      transform: translate3d(calc(var(--social-rollout-x) * 0.92), -6px, 0) rotate(1300deg) rotateY(-35deg) scale(0.82);
+      transform: translate3d(calc(var(--social-rollout-x) * 0.92), -3px, 0) rotate(1300deg) rotateY(-35deg) scale(0.82);
     }
 
     62% {
       opacity: 1;
-      transform: translate3d(calc(var(--social-rollout-x) * 0.12), -9px, 0) rotate(180deg) rotateY(20deg) scale(1.08);
+      transform: translate3d(calc(var(--social-rollout-x) * 0.12), -2px, 0) rotate(180deg) rotateY(20deg) scale(1.08);
     }
 
     82% {

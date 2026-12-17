@@ -6,13 +6,17 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { assertProductionAssetContent, assertProductionSourcePath, isProductionSourceOnlyPath } from './lib/production-assets.mjs';
+import { COPY_ENTRIES } from './lib/production-build-inputs.mjs';
 import { stampWeatherModuleReferences, stampWeatherRuntimeVersions } from './lib/weather-asset-versions.mjs';
 import { deployedModulePaths } from '../3d-weather-codrops-main/scripts/module-source.mjs';
 import { transformSync } from 'esbuild';
 import { stripLocalDevRefreshBootstrap } from './lib/production-dev-refresh.mjs';
 import { startStaticTestServer } from './lib/static-test-server.mjs';
 
-test('private drafts are bundled by Pages Functions only', () => {
+test('Pages Functions, their tests and private drafts stay out of public assets', () => {
+  assert.equal(COPY_ENTRIES.includes('functions'), false);
+  assert.equal(isProductionSourceOnlyPath('functions/api/weather.js'), true);
+  assert.equal(isProductionSourceOnlyPath('functions\\sendmail.test.js'), true);
   assert.equal(isProductionSourceOnlyPath('functions/_lib/promotion-defaults.json'), true);
 });
 

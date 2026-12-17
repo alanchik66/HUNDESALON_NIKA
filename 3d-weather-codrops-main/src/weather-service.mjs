@@ -5,7 +5,7 @@
  * Existing dependency runtimes remain explicitly vendored build inputs.
  */
 import { n as e } from '../dist-widget/rolldown-runtime-CwX0HnDi.mjs';
-import { hasCompleteForecast, WEATHER_REFRESH_INTERVAL_MS, isCurrentWeatherFresh, parseWeatherCurrentTime } from './weather-lifecycle.mjs?v=20261201-weather-live-v1';
+import { hasCompleteForecast, WEATHER_REFRESH_INTERVAL_MS, isCurrentWeatherFresh, parseWeatherCurrentTime, currentSatelliteFrames } from './weather-lifecycle.mjs?v=20261201-weather-live-v1';
 function t(e, t) {
   return function () {
     return e.apply(t, arguments);
@@ -2516,6 +2516,67 @@ var compiledWeatherConfiguration = {
       return e;
     }
   },
+  windBearing = value => {
+    if ((typeof value !== 'number' && typeof value !== 'string') || typeof value === 'string' && !value.trim()) return null;
+    const degrees = Number(value);
+    return Number.isFinite(degrees) && degrees >= 0 && degrees <= 360 ? degrees % 360 : null;
+  },
+  // Open-Meteo returns ISO timestamps in one fixed offset. Convert each
+  // instant into the selected place's calendar before assigning it to a tile.
+  attachOpenMeteoHours = (days, data) => {
+    const hours = data.hourly;
+    if (!Array.isArray(hours?.time)) return;
+    let clock;
+    try {
+      if (data.timezone) clock = new Intl.DateTimeFormat('en-CA', {
+        timeZone: data.timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      });
+    } catch { /* Use the provider's original local timestamp if its zone is unknown. */ }
+    const dates = new Map(days.map(day => [day.date, day]));
+    const seen = new Set();
+    for (const [index, raw] of hours.time.entries()) {
+      const ms = parseWeatherCurrentTime(raw, data.utc_offset_seconds);
+      if (ms === null || seen.has(ms)) continue;
+      const number = (field, min = -Infinity, max = Infinity) => {
+        const value = hours[field]?.[index];
+        return Number.isFinite(value) && value >= min && value <= max ? value : null;
+      };
+      const temperature = number('temperature_2m');
+      if (temperature === null) continue;
+      let time = Rn(raw).slice(0, 16);
+      if (clock) {
+        const parts = Object.fromEntries(clock.formatToParts(ms).map(part => [part.type, part.value]));
+        time = parts.year + '-' + parts.month + '-' + parts.day + ' ' + parts.hour + ':' + parts.minute;
+      }
+      const date = dates.get(time.slice(0, 10));
+      if (!date) continue;
+      seen.add(ms);
+      const code = number('weather_code', 0, 99);
+      const day = number('is_day', 0, 1);
+      const wind = number('wind_speed_10m', 0), gust = number('wind_gusts_10m', 0);
+      const visibility = number('visibility', 0), pressure = number('pressure_msl', 1);
+      const feels = number('apparent_temperature'), precipitation = number('precipitation', 0);
+      (date.hour ??= []).push({
+        time, time_epoch: Math.floor(ms / 1000), appearanceTimeMs: ms,
+        temp_c: temperature, temp_f: Y(temperature), is_day: day, weatherCode: code,
+        condition: code === null ? null : Bn(code, day), cloud: number('cloud_cover', 0, 100),
+        humidity: number('relative_humidity_2m', 0, 100),
+        wind_degree: windBearing(number('wind_direction_10m')),
+        wind_kph: wind, wind_mph: wind === null ? null : Cn(wind),
+        gust_kph: gust, gust_mph: gust === null ? null : Cn(gust),
+        feelslike_c: feels, feelslike_f: feels === null ? null : Y(feels),
+        pressure_mb: pressure, pressure_in: pressure === null ? null : En(pressure),
+        vis_km: visibility === null ? null : visibility / 1000,
+        vis_miles: visibility === null ? null : wn(visibility / 1000),
+        precip_mm: precipitation, precip_in: precipitation === null ? null : Tn(precipitation),
+        precipitationIntervalSeconds: precipitation === null ? null : 3600,
+        precipitationRateMmPerHour: precipitation,
+      });
+    }
+  },
+  openMeteoHoursReady = data => data.weatherMeta?.source !== 'open-meteo' ||
+    data.forecast.forecastday.slice(1).every(day => day.hour?.length > 0),
   Gn = (e, t) => {
     const temperature = value => (typeof value === 'number' || (typeof value === 'string' && value.trim())) && Number.isFinite(Number(value)) ? Number(value) : null;
     const weatherCode = temperature(e.weather_code?.[t]);
@@ -2541,6 +2602,7 @@ var compiledWeatherConfiguration = {
         avgtemp_f: i === null ? null : Y(i),
         maxwind_mph: s === null ? null : Cn(s),
         maxwind_kph: s === null ? null : J(s),
+        wind_degree: windBearing(e.wind_direction_10m_dominant?.[t]),
         gust_mph: gustKph === null ? null : Cn(gustKph),
         gust_kph: gustKph === null ? null : J(gustKph),
         totalprecip_mm: J(a),
@@ -2564,6 +2626,7 @@ var compiledWeatherConfiguration = {
     const validAt = parseWeatherCurrentTime(r.time, n.utc_offset_seconds);
     const numeric = value => (typeof value === 'number' || typeof value === 'string' && value.trim() !== '') && Number.isFinite(Number(value));
     if (validAt === null || !numeric(r.temperature_2m) || !numeric(r.weather_code)) throw Error('Invalid current weather observation.');
+    const direction = windBearing(r.wind_direction_10m);
     const precipitation = numeric(r.precipitation) && Number(r.precipitation) >= 0 ? Number(r.precipitation) : null;
     const interval = numeric(r.interval) ? Number(r.interval) : null;
     const precipitationIntervalSeconds = Number.isInteger(interval) && interval > 0 && interval <= 3600 ? interval : null;
@@ -2581,8 +2644,9 @@ var compiledWeatherConfiguration = {
       m = Number(r.precipitation ?? 0),
       h = Bn(Number(r.weather_code), a),
       g = r.time,
-      _ = Array.from({ length: Math.min(i.time?.length || 0, 4) }, (e, t) => Gn(i, t)),
+      _ = Array.from({ length: Math.min(i.time?.length || 0, 5) }, (e, t) => Gn(i, t)),
       v = _[0]?.day;
+    attachOpenMeteoHours(_, n);
     return (
       {
         location: {
@@ -2605,8 +2669,8 @@ var compiledWeatherConfiguration = {
           condition: h,
           wind_mph: c === null ? null : Cn(c),
           wind_kph: c === null ? null : J(c),
-          wind_degree: Number(r.wind_direction_10m ?? 0),
-          wind_dir: Dn(r.wind_direction_10m ?? 0),
+          wind_degree: direction,
+          wind_dir: direction === null ? null : Dn(direction),
           pressure_mb: d === null ? null : J(d),
           pressure_in: d === null ? null : En(d),
           precip_mm: J(m),
@@ -2615,7 +2679,7 @@ var compiledWeatherConfiguration = {
           cloud: p === null ? null : Math.round(p),
           feelslike_c: s === null ? null : J(s),
           feelslike_f: s === null ? null : Y(s),
-          vis_km: u === null ? null : J(u),
+          vis_km: u === null || u < 1 ? u : J(u),
           vis_miles: u === null ? null : wn(u),
           uv: v?.uv ?? 0,
           gust_mph: l === null ? null : Cn(l),
@@ -2641,7 +2705,7 @@ var compiledWeatherConfiguration = {
         params: {
           key: pn,
           q: e,
-          days: 4,
+          days: 5,
           aqi: `no`,
           alerts: `no`,
         },
@@ -2649,25 +2713,27 @@ var compiledWeatherConfiguration = {
       })
     ).data,
   Yn = async (e, t = {}) => {
+    const weatherFields = [
+      `temperature_2m`,
+      `relative_humidity_2m`,
+      `apparent_temperature`,
+      `is_day`,
+      `precipitation`,
+      `weather_code`,
+      `cloud_cover`,
+      `pressure_msl`,
+      `wind_speed_10m`,
+      `wind_direction_10m`,
+      `wind_gusts_10m`,
+      `visibility`,
+    ].join(`,`);
     let n = await Hn(e, Z(t.locale)),
       r = await axios.get(gn, {
         params: {
           latitude: n.latitude,
           longitude: n.longitude,
-          current: [
-            `temperature_2m`,
-            `relative_humidity_2m`,
-            `apparent_temperature`,
-            `is_day`,
-            `precipitation`,
-            `weather_code`,
-            `cloud_cover`,
-            `pressure_msl`,
-            `wind_speed_10m`,
-            `wind_direction_10m`,
-            `wind_gusts_10m`,
-            `visibility`,
-          ].join(`,`),
+          current: weatherFields,
+          hourly: weatherFields,
           daily: [
             `weather_code`,
             `temperature_2m_max`,
@@ -2677,9 +2743,10 @@ var compiledWeatherConfiguration = {
             `snowfall_sum`,
             `wind_speed_10m_max`,
             `wind_gusts_10m_max`,
+            `wind_direction_10m_dominant`,
             `uv_index_max`,
           ].join(`,`),
-          forecast_days: 4,
+          forecast_days: 5,
           timezone: `auto`,
         },
         timeout: 1e4,
@@ -2693,8 +2760,8 @@ var compiledWeatherConfiguration = {
       let n = Pn(e),
         r = n.query,
         i = Z(t.locale),
-        a = `hn_weather_resilience_v4:${i}:${r}`,
-        previousCacheKey = `hn_weather_resilience_v3:${i}:${r}`,
+        a = `hn_weather_resilience_v6:${i}:${r}`,
+        previousCacheKeys = [5, 4, 3].map(version => `hn_weather_resilience_v${version}:${i}:${r}`),
         selected = e => n.explicitMeta?.name ? Un(e, n.explicitMeta, true) : e,
         o = (e, t = !1) => {
           if (!e?.data?.current || !e.data.location || !Array.isArray(e.data.forecast?.forecastday)) return null;
@@ -2702,8 +2769,11 @@ var compiledWeatherConfiguration = {
             r = Number(e.expiresAt),
             i = Number(e.savedAt);
           if (!Number.isFinite(i) || i > n || !hasCompleteForecast(e.data, i)) return null;
+          const data = currentSatelliteFrames(e.data, n);
+          // Ask for fresh frames first. Offline, keep the unaffected weather fields.
+          if (data !== e.data) return t && n - i < 1728e5 ? selected(data) : null;
           if (Number.isFinite(r) && r > n && n - i < WEATHER_REFRESH_INTERVAL_MS &&
-            isCurrentWeatherFresh(e.data, n) && hasCompleteForecast(e.data, n))
+            isCurrentWeatherFresh(e.data, n) && hasCompleteForecast(e.data, n) && openMeteoHoursReady(e.data))
              return selected({ ...e.data, cached: true, fromCache: true, stale: false, cacheSavedAt: i });
            if (t && Number.isFinite(i) && n - i < 1728e5) return selected(e.data);
           return null;
@@ -2711,7 +2781,7 @@ var compiledWeatherConfiguration = {
         s = e => {
           if (typeof localStorage > `u`) return null;
           try {
-            let t = localStorage.getItem(a) ?? (e ? localStorage.getItem(previousCacheKey) : null);
+            let t = localStorage.getItem(a) ?? (e ? previousCacheKeys.map(key => localStorage.getItem(key)).find(Boolean) : null);
             if (!t) return null;
             let n = JSON.parse(t);
             return o(n, e);
@@ -2722,7 +2792,7 @@ var compiledWeatherConfiguration = {
         c = e => {
           if (!isCurrentWeatherFresh(e, Date.now())) throw Error('Current weather timestamp is stale or invalid.');
           // A partial response can update current readings without replacing the last complete forecast.
-           if (!e || e.stale || !hasCompleteForecast(e, Date.now()) || typeof localStorage > `u`) return selected(e);
+           if (!e || e.stale || !hasCompleteForecast(e, Date.now()) || !openMeteoHoursReady(e) || typeof localStorage > `u`) return selected(e);
           try {
             localStorage.setItem(a, JSON.stringify({ savedAt: Date.now(), expiresAt: Date.now() + WEATHER_REFRESH_INTERVAL_MS, data: e }));
           } catch {}

@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createRemoteGateway } from './dev-remote-preview.mjs';
 import { createPreviewBuildSync } from './lib/preview-build-sync.mjs';
 import { startStaticTestServer } from './lib/static-test-server.mjs';
 
@@ -12,6 +14,8 @@ if (existsSync(path.join(output, 'persistent-config.json'))) {
 
 const journal = event => console.log(JSON.stringify(event));
 const sync = await createPreviewBuildSync({ root, output, journal, localOnly: true });
+const site = path.join(output, 'site');
+let staticServer;
 let server;
 let servedVersion;
 let stopped = false;
@@ -23,7 +27,15 @@ try {
     await sync.check();
     const { phase, builtVersion } = sync.state();
     if (!stopped && phase === 'local-ready' && builtVersion !== servedVersion) {
-      server ??= await startStaticTestServer(path.join(output, 'site'), { port: 8797, preserveHtml: true });
+      staticServer ??= await startStaticTestServer(site, { preserveHtml: true });
+      server ??= await createRemoteGateway({
+        root: site,
+        key: randomUUID(),
+        port: 8797,
+        websiteOrigin: staticServer.baseUrl,
+        publicReadOnly: true,
+        liveVisitorActions: false,
+      });
       const response = await fetch(server.baseUrl + '/config/deploy-asset-version.txt', {
         cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
       });
@@ -36,5 +48,9 @@ try {
     if (!stopped) await delay(1000);
   }
 } finally {
-  await server?.close();
+  try {
+    await server?.close();
+  } finally {
+    await staticServer?.close();
+  }
 }

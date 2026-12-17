@@ -901,6 +901,71 @@ test('motion validator accepts finite scientific CSS values and bounded long mat
   ]) assert.equal(sanitizeMotionDiagnostic(withStyle(invalid)), null, JSON.stringify(invalid));
 });
 
+test('closing a phone request cancels an outstanding fetch before it receives headers', async t => {
+  const request = globalThis.fetch;
+  const opened = Promise.withResolvers();
+  const aborted = Promise.withResolvers();
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (!String(url).endsWith('/assets/js/main.js')) return request(url, options);
+    opened.resolve();
+    return new Promise((_, reject) => {
+      options.signal.addEventListener('abort', () => {
+        aborted.resolve();
+        reject(options.signal.reason);
+      }, { once: true });
+    });
+  });
+  const gateway = await createRemoteGateway({
+    root: fileURLToPath(new URL('../', import.meta.url)), key: 'x'.repeat(43), publicReadOnly: true,
+  });
+  const client = new AbortController();
+  const pending = request(gateway.baseUrl + '/assets/js/main.js', { signal: client.signal }).catch(e => e.name);
+  let timer;
+  try {
+    await Promise.race([opened.promise, pending.then(() => assert.fail('upstream not requested'))]);
+    client.abort();
+    assert.equal(await pending, 'AbortError');
+    await Promise.race([aborted.promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('upstream request survived a client disconnect')), 3000);
+    })]);
+    const next = await request(gateway.baseUrl + '/__preview_health');
+    assert.equal((await next.json()).backendReady, true);
+  } finally {
+    clearTimeout(timer);
+    client.abort();
+    await gateway.close();
+  }
+});
+
+test('a timed-out body terminates just that response and a subsequent asset is complete', async t => {
+  const request = globalThis.fetch;
+  let controller, count = 0;
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (!String(url).endsWith('/assets/js/main.js')) return request(url, options);
+    if (++count > 1) return new Response('complete');
+    return new Response(new globalThis.ReadableStream({
+      start(stream) {
+        controller = stream;
+        stream.enqueue(new TextEncoder().encode('partial'));
+      },
+    }));
+  });
+  const gateway = await createRemoteGateway({
+    root: fileURLToPath(new URL('../', import.meta.url)), key: 'x'.repeat(43), publicReadOnly: true,
+  });
+  try {
+    const url = gateway.baseUrl + '/assets/js/main.js';
+    const response = await request(url);
+    const reader = response.body.getReader();
+    assert.equal(new TextDecoder().decode((await reader.read()).value), 'partial');
+    controller.error(new globalThis.DOMException('Request timed out', 'TimeoutError'));
+    await assert.rejects(reader.read());
+    assert.equal(await (await request(url)).text(), 'complete');
+  } finally {
+    await gateway.close();
+  }
+});
+
 test('an asynchronous request failure cannot terminate the preview gateway', async () => {
   const gateway = await createRemoteGateway({
     root: fileURLToPath(new URL('../', import.meta.url)), key: 'z'.repeat(43), publicReadOnly: true,

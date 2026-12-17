@@ -1,6 +1,13 @@
 import { preopeningCopy, preopeningTelegramCopy } from '../../assets/js/preopening-copy.js';
 
-export function applyPreopeningCopy(rewriter, path, isTelegramMenu) {
+const pauseNote = {
+  de: 'Sie können Ihre Auswahl prüfen. Es wird kein Termin reserviert und keine Zahlung ausgelöst.',
+  en: 'You can review your selection. No appointment will be reserved and no payment will be taken.',
+  ru: 'Можно проверить свой выбор. Время не бронируется, оплата не списывается.',
+  uk: 'Ви можете перевірити свій вибір. Час не бронюється, оплата не списується.',
+};
+
+export function applyPreopeningCopy(rewriter, path, isTelegramMenu, stage = 'entry') {
   if (isTelegramMenu) {
     rewriter.on('html', { element: element => element.setAttribute('data-preopening', '') });
     for (const [key, text] of Object.entries(preopeningTelegramCopy('de'))) {
@@ -13,18 +20,41 @@ export function applyPreopeningCopy(rewriter, path, isTelegramMenu) {
   if (segments.length > 2) return;
   const [locale, slug = 'index'] = segments;
   if (!Object.hasOwn(preopeningCopy, locale)) return;
+  const copy = preopeningCopy[locale];
+  const paused = stage !== 'entry' && stage !== 'hidden';
+  const status = paused ? copy.booking : copy.status;
+  if (paused && (slug === 'onlayn-bronirovanie' || slug === 'prays-list')) {
+    const note = status + ' ' + pauseNote[locale];
+    if (slug === 'onlayn-bronirovanie') {
+      rewriter.on('.booking-lead', { element: element => element.setInnerContent(note) });
+      // The first highlight promises a prompt appointment confirmation.
+      let first = true;
+      rewriter.on('.booking-highlights li', {
+        element(element) {
+          if (first) element.remove();
+          first = false;
+        },
+      });
+    }
+    rewriter.on('#booking-form', {
+      element(element) {
+        element.setAttribute('data-disable-draft', 'true');
+        if (stage === 'submit') element.prepend(`<p class="booking-payment-hint" data-booking-pause>${note}</p>`, { html: true });
+      },
+    });
+    return;
+  }
   const sections = { index: 'home', kontakty: 'contact', social: 'social' };
   if (!Object.hasOwn(sections, slug)) return;
-  const copy = preopeningCopy[locale];
   const page = sections[slug];
 
-  const description = `HUNDESALON NIKA · Leipzig. ${copy.status} ${copy[page]}`;
+  const description = `HUNDESALON NIKA · Leipzig. ${status} ${copy[page]}`;
   rewriter.on('meta[name="description"], meta[property="og:description"], meta[name="twitter:description"]', {
     element: element => element.setAttribute('content', description),
   });
 
   if (page === 'home') {
-    rewriter.on('[data-appointment-intro]', { element: element => element.setInnerContent(`${copy.status} ${copy.home}`) });
+    rewriter.on('[data-appointment-intro]', { element: element => element.setInnerContent(`${status} ${copy.home}`) });
     let json = '';
     rewriter.on('script[type="application/ld+json"]', {
       text(chunk) {
@@ -52,7 +82,7 @@ export function applyPreopeningCopy(rewriter, path, isTelegramMenu) {
     rewriter.on('[data-visiting-hours]', { element: element => element.remove() });
     // The inserted message comes from the fixed, localised copy above.
     rewriter.on('.contacts-info h1', {
-      element: element => element.after(`<p class="contacts-opening-note">${copy.status} ${copy.contact}</p>`, { html: true }),
+      element: element => element.after(`<p class="contacts-opening-note">${status} ${copy.contact}</p>`, { html: true }),
     });
   }
 }

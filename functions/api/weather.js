@@ -4,7 +4,12 @@ import {
   getPublicReadCorsOrigin,
   jsonResponse,
 } from '../_lib/http-security.js';
+import { attachCloudWind, loadCloudWindTimeline } from '../_lib/weather-cloud-wind.js';
+import { loadStationClouds } from '../_lib/weather-synop.js';
+import { loadRadarObservation } from '../_lib/weather-radar.js';
+import { CLOUD_FRAME_MAX_AGE_MS, loadCloudSatellite } from '../_lib/weather-satellite.js';
 import { solarPhase } from '../../assets/js/weather-solar-time.js';
+import { normalizePrecipitationBearing as windBearing, resolveForecastWindBearing } from '../../assets/js/weather-precipitation-motion.js';
 
 const BRIGHT_SKY_CURRENT_ENDPOINT = 'https://api.brightsky.dev/current_weather';
 const BRIGHT_SKY_FORECAST_ENDPOINT = 'https://api.brightsky.dev/weather';
@@ -12,11 +17,13 @@ const MET_LOCATIONFORECAST_ENDPOINT = 'https://api.met.no/weatherapi/locationfor
 const PHOTON_SEARCH_ENDPOINT = 'https://photon.komoot.io/api/';
 const NOMINATIM_SEARCH_ENDPOINT = 'https://nominatim.openstreetmap.org/search';
 const OPEN_METEO_TIME_ZONE_ENDPOINT = 'https://api.open-meteo.com/v1/forecast';
+// Today's hourly timeline plus one full local calendar date per forecast tile.
+const FORECAST_WINDOW_DAYS = 1 + 4;
 const WEATHER_CACHE_TTL_SECONDS = 5 * 60;
 const TIME_ZONE_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const CLIENT_CACHE_TTL_SECONDS = 60;
 const PROVIDER_TIMEOUT_MS = 8500;
-const TIME_ZONE_TIMEOUT_MS = 4500;
+const TIME_ZONE_TIMEOUT_MS = 2900;
 const MET_FORECAST_TIMEOUT_MS = 4500;
 const BRIGHT_SKY_FORECAST_TIMEOUT_MS = 3500;
 const PROVIDER_FAILURE_COOLDOWN_SECONDS = 30;
@@ -66,10 +73,10 @@ function hpaToInches(value) {
   return round(Number(value || 0) * 0.0295299830714);
 }
 
-function windDirectionLabel(value) {
-  const normalized = ((Number(value || 0) % 360) + 360) % 360;
+function windDirectionLabel(degrees) {
+  if (degrees === null) return null;
   const labels = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
-  return labels[Math.round(normalized / 22.5) % labels.length];
+  return labels[Math.round(degrees / 22.5) % labels.length];
 }
 
 export function parseWeatherCoordinates(latitudeValue, longitudeValue) {
@@ -277,6 +284,10 @@ export function weatherCodeFromBrightSky(iconValue, cloudCoverValue, fallback = 
   if (icon.includes('cloudy')) return 3;
   if (icon.includes('clear')) return 0;
 
+  return weatherCodeFromCloudCover(cloudCoverValue, fallback);
+}
+
+function weatherCodeFromCloudCover(cloudCoverValue, fallback) {
   const cloudCover = finiteNumber(cloudCoverValue);
   if (cloudCover !== null) {
     if (cloudCover >= 85) return 3;
@@ -304,7 +315,7 @@ export function weatherCodeFromMetSymbol(symbolValue, cloudCoverValue, fallback 
   if (symbol.includes('cloudy')) return 3;
   if (symbol.includes('fair')) return 1;
   if (symbol.includes('clearsky')) return 0;
-  return weatherCodeFromBrightSky('', cloudCoverValue, fallback);
+  return weatherCodeFromCloudCover(cloudCoverValue, fallback);
 }
 
 function weatherApiCondition(weatherCode, isDay = 1) {
@@ -407,9 +418,9 @@ export function normalizeBrightSkyCurrent(payload, coordinates, timeZone, nowMs 
     finiteNumber(current.wind_speed_30) ??
     finiteNumber(current.wind_speed_60);
   const windDirection =
-    finiteNumber(current.wind_direction_10) ??
-    finiteNumber(current.wind_direction_30) ??
-    finiteNumber(current.wind_direction_60);
+    windBearing(current.wind_direction_10) ??
+    windBearing(current.wind_direction_30) ??
+    windBearing(current.wind_direction_60);
   const gustKph =
     finiteNumber(current.wind_gust_speed_10) ??
     finiteNumber(current.wind_gust_speed_30) ??
@@ -437,7 +448,12 @@ export function normalizeBrightSkyCurrent(payload, coordinates, timeZone, nowMs 
     weatherCode,
     precipitationKind: [current.condition, current.icon].some(value => /sleet/i.test(String(value || ''))) ? 'mixed' : null,
     cloudCover,
-    fieldSources: cloudCover === null ? {} : { cloudCover: brightSkyFieldSource(payload, current, 'cloud_cover') },
+    fieldSources: {
+      temperature: brightSkyFieldSource(payload, current, 'temperature'),
+      ...(humidity === null ? {} : { humidity: brightSkyFieldSource(payload, current, 'relative_humidity') }),
+      ...(pressureMsl === null ? {} : { pressureMsl: brightSkyFieldSource(payload, current, 'pressure_msl') }),
+      ...(cloudCover === null ? {} : { cloudCover: brightSkyFieldSource(payload, current, 'cloud_cover') }),
+    },
     ...precipitation,
     humidity,
     temperature,
@@ -480,6 +496,45 @@ function metCloudLayers(details, time, updatedAt, fetchedAt) {
     low, mid, high, total: percent(details.cloud_area_fraction), source: 'met-norway-locationforecast',
     validTime: time, modelUpdatedAt: Number.isFinite(updated) ? new Date(updated).toISOString() : null, fetchedAt,
   };
+}
+
+function aggregateMetCloudLayers(hours) {
+  const samples = hours.map(hour => hour.cloudLayers).filter(Boolean);
+  if (!samples.length) return null;
+  const fields = ['low', 'mid', 'high', 'total'];
+  const cover = {}, samplesByLayer = {};
+  for (const field of fields) {
+    const values = samples.map(sample => sample[field]).filter(Number.isFinite);
+    samplesByLayer[field] = values.length;
+    cover[field] = values.length ? round(values.reduce((sum, value) => sum + value, 0) / values.length) : null;
+  }
+  const first = samples[0], last = samples.at(-1);
+  return {
+    ...cover, source: first.source, aggregation: 'available-instants-mean',
+    validFrom: first.validTime, validThrough: last.validTime,
+    modelUpdatedAt: first.modelUpdatedAt, fetchedAt: first.fetchedAt,
+    sampleCount: samples.length, samplesByLayer,
+  };
+}
+
+function aggregateForecastCloudWind(hours) {
+  let east = 0, north = 0, sampleCount = 0;
+  for (const hour of hours) {
+    const speed = finiteNumber(hour.wind_kph);
+    const bearing = windBearing(hour.wind_degree);
+    if (speed === null || speed < 0 || (speed > 0 && bearing === null)) continue;
+    sampleCount++;
+    if (!speed) continue;
+    const radians = bearing * Math.PI / 180;
+    east += speed * Math.sin(radians);
+    north += speed * Math.cos(radians);
+  }
+  if (!sampleCount) return null;
+  const speedKph = Math.hypot(east, north) / sampleCount;
+  // Use the magnitude and bearing of the same resultant. Opposing winds
+  // may cancel even when the daily maximum wind speed is substantial.
+  if (speedKph < 1e-8) return { speedKph: 0, directionDegrees: null, sampleCount };
+  return { speedKph, directionDegrees: (Math.atan2(east, north) * 180 / Math.PI + 360) % 360, sampleCount };
 }
 
 export function normalizeMetCurrent(payload, coordinates, timeZone, nowMs = Date.now()) {
@@ -531,7 +586,7 @@ export function normalizeMetCurrent(payload, coordinates, timeZone, nowMs = Date
     surfacePressure: null,
     pressureMmHg: pressureMsl === null ? null : Math.round(pressureMsl * 0.750061683),
     windSpeedKph,
-    windDirection: finiteNumber(details.wind_from_direction),
+    windDirection: windBearing(details.wind_from_direction),
     gustKph:
       finiteNumber(details.wind_speed_of_gust) === null
         ? null
@@ -542,9 +597,8 @@ export function normalizeMetCurrent(payload, coordinates, timeZone, nowMs = Date
   };
 }
 
-function formatDateParts(timestamp, timeZone) {
-  const date = new Date(timestamp);
-  const formatter = new Intl.DateTimeFormat('en-CA', {
+function weatherDateFormatter(timeZone) {
+  return new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
@@ -553,7 +607,10 @@ function formatDateParts(timestamp, timeZone) {
     minute: '2-digit',
     hourCycle: 'h23',
   });
-  const parts = Object.fromEntries(formatter.formatToParts(date).map(part => [part.type, part.value]));
+}
+
+function formatDateParts(timestamp, timeZone, formatter = weatherDateFormatter(timeZone)) {
+  const parts = Object.fromEntries(formatter.formatToParts(timestamp).map(part => [part.type, part.value]));
   return {
     date: `${parts.year}-${parts.month}-${parts.day}`,
     dateTime: `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`,
@@ -568,7 +625,7 @@ function addCalendarDays(date, offset) {
 
 function forecastTargetDates(timeZone) {
   const today = formatDateParts(Date.now(), timeZone).date;
-  return Array.from({ length: 4 }, (_, offset) => addCalendarDays(today, offset));
+  return Array.from({ length: FORECAST_WINDOW_DAYS }, (_, offset) => addCalendarDays(today, offset));
 }
 
 function hasCompleteForecast(days, timeZone) {
@@ -619,15 +676,20 @@ function forecastMeasurements({ humidities, pressures, visibilities, gustSpeeds 
 function periodForecast(samples, period) {
   if (!samples || samples.temperature === null || samples.code === null) return null;
   const isDay = period === 'day';
+  const avgcloud = samples.cloudCount ? round(samples.cloudTotal / samples.cloudCount) : null;
+  // A single overcast hour should not darken a clearing day. Use the tile's
+  // mean only for mixed sky codes with complete cover data. Hazards still win.
+  const weatherCode = samples.code <= 3 && samples.mixedConditions && samples.cloudCount === samples.conditionCount
+    ? weatherCodeFromCloudCover(avgcloud, samples.code) : samples.code;
   return {
     temp_c: round(samples.temperature),
     temp_f: celsiusToFahrenheit(samples.temperature),
     feelslike_c: samples.apparentTemperature === null ? null : round(samples.apparentTemperature),
     feelslike_f: samples.apparentTemperature === null ? null : celsiusToFahrenheit(samples.apparentTemperature),
     ...forecastMeasurements(samples),
-    weatherCode: samples.code,
-    condition: weatherApiCondition(samples.code, Number(isDay)),
-    ...(samples.cloudCount ? { avgcloud: round(samples.cloudTotal / samples.cloudCount) } : {}),
+    weatherCode,
+    condition: weatherApiCondition(weatherCode, Number(isDay)),
+    ...(avgcloud === null ? {} : { avgcloud }),
     ...(samples.maxWindKph === null ? {} : {
       maxwind_kph: round(samples.maxWindKph),
       maxwind_mph: kilometresToMiles(samples.maxWindKph),
@@ -636,7 +698,7 @@ function periodForecast(samples, period) {
 }
 
 function hourlyForecast({ entry, timestamp, time, temperature, apparentTemperature, humidity, windSpeed,
-  gustSpeed, pressure, visibility, cloudCover, isDay, code, token }) {
+  gustSpeed, pressure, visibility, cloudCover, cloudLayers, isDay, code, token }) {
   const windKph = windSpeed !== null && windSpeed >= 0 ? windSpeed * 3.6 : null;
   const gustKph = gustSpeed !== null && gustSpeed >= 0 ? gustSpeed * 3.6 : null;
   const visibilityKm = visibility !== null && visibility >= 0 ? visibility / 1000 : null;
@@ -660,7 +722,7 @@ function hourlyForecast({ entry, timestamp, time, temperature, apparentTemperatu
     humidity: validHumidity === null ? null : Math.round(validHumidity),
     wind_kph: windKph === null ? null : round(windKph),
     wind_mph: windKph === null ? null : kilometresToMiles(windKph),
-    wind_degree: finiteNumber(entry?.data?.instant?.details?.wind_from_direction),
+    wind_degree: windBearing(entry?.data?.instant?.details?.wind_from_direction),
     gust_kph: gustKph === null ? null : round(gustKph),
     gust_mph: gustKph === null ? null : kilometresToMiles(gustKph),
     pressure_mb: validPressure === null ? null : round(validPressure),
@@ -668,6 +730,7 @@ function hourlyForecast({ entry, timestamp, time, temperature, apparentTemperatu
     vis_km: visibilityKm === null ? null : round(visibilityKm),
     vis_miles: visibilityKm === null ? null : kilometresToMiles(visibilityKm),
     cloud: cloudCover,
+    ...(cloudLayers ? { cloudLayers } : {}),
     precip_mm: precipitation,
     precip_in: precipitation === null ? null : millimetresToInches(precipitation),
     precipitationIntervalSeconds,
@@ -676,10 +739,11 @@ function hourlyForecast({ entry, timestamp, time, temperature, apparentTemperatu
   };
 }
 
-function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode, conditionToken, hourlyToken = conditionToken) {
+function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode, conditionToken, hourlyToken = conditionToken, metModel = null) {
   const groups = new Map();
   const oldestAllowed = Date.now() - 60 * 60 * 1000;
   const targetDates = forecastTargetDates(timeZone);
+  const formatter = weatherDateFormatter(timeZone);
   const coordinates = parseWeatherCoordinates(currentMeta?.latitude, currentMeta?.longitude);
 
   for (const entry of timeseries) {
@@ -687,7 +751,7 @@ function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode, con
     if (!Number.isFinite(timestamp) || timestamp < oldestAllowed) {
       continue;
     }
-    const { date, dateTime: time } = formatDateParts(timestamp, timeZone);
+    const { date, dateTime: time } = formatDateParts(timestamp, timeZone, formatter);
     if (!targetDates.includes(date)) continue;
     if (!groups.has(date)) {
       groups.set(date, []);
@@ -752,14 +816,16 @@ function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode, con
         const hourCloud = validCloudCover ? cloudCover : null;
         // The global MET model can supply six-hour instants. Keep those real
         // points, but never borrow the longer period's symbol or rainfall.
+        const cloudLayers = metModel ? metCloudLayers(details, entry.time, metModel.updatedAt, metModel.fetchedAt) : null;
         hours.set(timestamp, hourlyForecast({
           entry, timestamp, time, temperature, apparentTemperature, humidity, windSpeed, gustSpeed,
-          pressure, visibility, cloudCover: hourCloud, isDay,
+          pressure, visibility, cloudCover: hourCloud, cloudLayers, isDay,
           code: conditionCode(hourToken, hourCloud, null), token: hourToken,
         }));
       }
       const period = periodSamples[isDay ? 'day' : 'night'] ||= {
-        temperature: null, apparentTemperature: null, code: null, cloudTotal: 0, cloudCount: 0, maxWindKph: null,
+        temperature: null, apparentTemperature: null, code: null, maxWindKph: null,
+        conditionCount: 0, mixedConditions: false, cloudTotal: 0, cloudCount: 0,
         humidities: [], pressures: [], visibilities: [], gustSpeeds: [],
       };
       if (temperature !== null && (period.temperature === null ||
@@ -779,8 +845,11 @@ function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode, con
         period.cloudCount += 1;
       }
       if (windSpeed !== null && windSpeed >= 0) period.maxWindKph = Math.max(period.maxWindKph ?? 0, windSpeed * 3.6);
-      if ((token || validCloudCover) && (period.code === null || severity > conditionSeverity(period.code) ||
-        severity === conditionSeverity(period.code) && conditionIntensity(code) > conditionIntensity(period.code))) {
+      if (!token && !validCloudCover) continue;
+      period.conditionCount += 1;
+      if (period.code !== null && period.code !== code) period.mixedConditions = true;
+      if (period.code === null || severity > conditionSeverity(period.code) ||
+        severity === conditionSeverity(period.code) && conditionIntensity(code) > conditionIntensity(period.code)) {
         period.code = code;
       }
     }
@@ -795,11 +864,22 @@ function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode, con
     const averageTemperature = average(temperatures);
     const totalPrecipitation = precipitation.reduce((sum, value) => sum + value, 0);
     const maxWindKph = windSpeeds.length ? maximum(windSpeeds) : null;
+    const hourly = Array.from(hours.values()).sort((left, right) => left.appearanceTimeMs - right.appearanceTimeMs);
     const periods = {};
     for (const period of ['day', 'night']) {
       const forecast = periodForecast(periodSamples[period], period);
-      if (forecast) periods[period] = forecast;
+      if (forecast) {
+        forecast.wind_degree = resolveForecastWindBearing(null, hourly, period);
+        const periodHours = hourly.filter(hour => Boolean(hour.is_day) === (period === 'day'));
+        const cloudLayers = aggregateMetCloudLayers(periodHours);
+        if (cloudLayers) forecast.cloudLayers = cloudLayers;
+        const cloudSurfaceWind = aggregateForecastCloudWind(periodHours);
+        if (cloudSurfaceWind) forecast.cloudSurfaceWind = cloudSurfaceWind;
+        periods[period] = forecast;
+      }
     }
+    const cloudLayers = aggregateMetCloudLayers(hourly);
+    const cloudSurfaceWind = aggregateForecastCloudWind(hourly);
 
     forecastDays.push({
       date,
@@ -813,11 +893,14 @@ function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode, con
         avgtemp_f: celsiusToFahrenheit(averageTemperature),
         maxwind_mph: maxWindKph === null ? null : kilometresToMiles(maxWindKph),
         maxwind_kph: maxWindKph === null ? null : round(maxWindKph),
+        wind_degree: resolveForecastWindBearing(null, hourly),
         totalprecip_mm: round(totalPrecipitation),
         totalprecip_in: millimetresToInches(totalPrecipitation),
         totalsnow_cm: 0,
         ...forecastMeasurements({ humidities, pressures, visibilities, gustSpeeds }),
         avgcloud: cloudCovers.length ? round(average(cloudCovers)) : null,
+        ...(cloudLayers ? { cloudLayers } : {}),
+        ...(cloudSurfaceWind ? { cloudSurfaceWind } : {}),
         daily_will_it_rain: totalPrecipitation > 0 ? 1 : 0,
         daily_chance_of_rain: totalPrecipitation > 0 ? 100 : 0,
         daily_will_it_snow: [71, 73, 75, 77, 85, 86].includes(representativeCode) ? 1 : 0,
@@ -827,16 +910,17 @@ function buildForecastDays(timeseries, timeZone, currentMeta, conditionCode, con
         uv: 0,
         ...(Object.keys(periods).length ? { periods } : {}),
       },
-      hour: Array.from(hours.values()).sort((left, right) => left.appearanceTimeMs - right.appearanceTimeMs),
+      hour: hourly,
     });
   }
 
   return forecastDays;
 }
 
-function buildMetForecastDays(payload, timeZone, currentMeta) {
+function buildMetForecastDays(payload, timeZone, currentMeta, nowMs) {
   return buildForecastDays(getMetTimeseries(payload), timeZone, currentMeta,
-    weatherCodeFromMetSymbol, getMetSymbol, entry => firstText(entry?.data?.next_1_hours?.summary?.symbol_code));
+    weatherCodeFromMetSymbol, getMetSymbol, entry => firstText(entry?.data?.next_1_hours?.summary?.symbol_code),
+    { updatedAt: payload?.properties?.meta?.updated_at, fetchedAt: nowMs });
 }
 
 function buildBrightSkyForecastDays(payload, timeZone, currentMeta) {
@@ -863,10 +947,35 @@ function buildBrightSkyForecastDays(payload, timeZone, currentMeta) {
     weatherCodeFromBrightSky, entry => entry.icon);
 }
 
+// MET switches to multi-hour blocks farther out. Fill only missing hour
+// reports, retaining the original daily summaries and precise MET samples.
+function supplementForecastHours(forecast, backup, coarseTimes) {
+  if (!backup?.length) return forecast;
+  const byDate = new Map(backup.map(day => [day.date, day.hour]));
+  let changed = false;
+  const days = forecast.days.map(day => {
+    const extra = byDate.get(day.date);
+    if (!extra?.length || !day.hour.some(hour => coarseTimes.has(hour.appearanceTimeMs))) return day;
+    const points = new Map(day.hour.map(hour => [hour.appearanceTimeMs, hour]));
+    let added = false;
+    for (const hour of extra) {
+      const ms = hour.appearanceTimeMs;
+      if (!hour.condition || (points.has(ms) && !coarseTimes.has(ms))) continue;
+      points.set(ms, { ...hour, source: 'brightsky' });
+      added = true;
+    }
+    if (!added) return day;
+    changed = true;
+    return { ...day, hour: [...points.values()].sort((a, b) => a.appearanceTimeMs - b.appearanceTimeMs) };
+  });
+  return changed ? { ...forecast, days, providerLabel: 'MET Norway + DWD via Bright Sky' } : forecast;
+}
+
 function currentMetaToWeatherApi(meta) {
   const temperature = finiteNumber(meta.temperature) ?? 0;
   const apparentTemperature = finiteNumber(meta.apparentTemperature);
   const windSpeedKph = finiteNumber(meta.windSpeedKph);
+  const direction = windBearing(meta.windDirection);
   const gustKph = finiteNumber(meta.gustKph);
   const visibilityMeters = finiteNumber(meta.visibilityMeters);
   const visibilityKm = visibilityMeters === null ? null : visibilityMeters / 1000;
@@ -881,11 +990,14 @@ function currentMetaToWeatherApi(meta) {
     temp_c: round(temperature),
     temp_f: celsiusToFahrenheit(temperature),
     is_day: Number(meta.isDay) === 0 ? 0 : 1,
-    condition: weatherApiCondition(meta.weatherCode, meta.isDay),
+    condition: {
+      ...weatherApiCondition(meta.weatherCode, meta.isDay),
+      ...(meta.skyProfile ? { skyProfile: meta.skyProfile } : {}),
+    },
     wind_mph: windSpeedKph === null ? null : kilometresToMiles(windSpeedKph),
     wind_kph: windSpeedKph === null ? null : round(windSpeedKph),
-    wind_degree: Math.round(finiteNumber(meta.windDirection) ?? 0),
-    wind_dir: windDirectionLabel(meta.windDirection),
+    wind_degree: direction,
+    wind_dir: windDirectionLabel(direction),
     pressure_mb: pressureMsl === null ? null : round(pressureMsl),
     pressure_in: pressureMsl === null ? null : hpaToInches(pressureMsl),
     precip_mm: round(precipitation),
@@ -947,7 +1059,64 @@ async function fetchBrightSkyCurrent(coordinates, timeZone) {
   url.searchParams.set('tz', timeZone);
   url.searchParams.set('units', 'dwd');
   url.searchParams.set('max_dist', '50000');
-  return fetchJson(url);
+  return fetchJson(url, {}, false, 3800);
+}
+
+// Supplement the compiled record in parallel with the model request. The
+// station and satellite measure different boundaries, often at different times.
+async function enrichObservation(meta, location, now, reports, wmsKey) {
+  const field = meta.fieldSources.cloudCover;
+  const cloudy = meta.weatherCode >= 1 && meta.weatherCode <= 3 && meta.cloudCover > 0;
+  const [station, satellite, radar] = await Promise.all([
+    cloudy ? loadStationClouds(field, now, reports) : null,
+    cloudy && field?.wmoStationId && location.latitude >= 47 && location.latitude <= 55.8 &&
+      location.longitude >= 5 && location.longitude <= 16
+      ? loadCloudSatellite(location, meta.isDay, now, PROVIDER_USER_AGENT, reports, wmsKey).catch(() => null) : null,
+    loadRadarObservation(location, now),
+  ]);
+  if (radar) meta.radarObservation = radar;
+  if (satellite) meta.satelliteClouds = satellite;
+  if (station && Math.abs(station.totalPct - meta.cloudCover) <= 1) meta.cloudObservation = station;
+  applySkyProfile(meta);
+}
+
+function applySkyProfile(meta) {
+  const { satelliteClouds: satellite, cloudObservation: station } = meta;
+  const cloudy = meta.weatherCode >= 1 && meta.weatherCode <= 3 && meta.cloudCover > 0;
+  // Keep the station's sky fraction. One satellite pixel can disagree with the
+  // station or describe a different layer, so never infer a percentage from it.
+  const top = satellite?.top;
+  const type = satellite?.type;
+  const coincident = sample => sample && Math.abs(Date.parse(sample.time) - meta.observedAt) <= 20 * 60_000;
+  const pixel = coincident(satellite?.pixel) ? satellite.pixel : null;
+  const mask = coincident(satellite?.mask) ? satellite.mask : null;
+  const localTop = pixel?.topMeters;
+  // A local gap can lighten a high deck, but never cancels rain or sets the
+  // station's sky fraction to zero. Prefer the newer overhead mask.
+  const overhead = mask && (!pixel || Date.parse(mask.time) >= Date.parse(pixel.time)) ? mask : pixel;
+  const lowTop = (coincident(top) && top.topKm < 5) || (Number.isFinite(localTop) && localTop < 5000);
+  const tau = overhead?.cloudy === false ? null : pixel?.opticalThickness;
+  if (lowTop || !cloudy) return;
+  // A thin column with a high satellite top can fill in for missing SYNOP.
+  // Never infer that lower layers are absent solely from a high cloud top.
+  const thinColumn = localTop >= 6000 && tau > 0 && tau <= 1;
+  if (station ? station.baseMeters >= 6000 : thinColumn) {
+    // A clear local pixel is not a measured cloud. Keep the station's
+    // high cloud signature, without assigning optical depth to it.
+    const thin = tau > 0 ? tau <= 1 : overhead?.cloudy === false || (coincident(type) && type.thinIceSignal);
+    meta.skyProfile = thin ? 'thin-high' : 'high';
+    if (tau > 0) meta.skyOpticalThickness = tau;
+  }
+}
+
+async function currentObservation(location, timeZone, reports, wmsKey) {
+  const payload = await fetchBrightSkyCurrent(location, timeZone);
+  const now = Date.now();
+  const meta = normalizeBrightSkyCurrent(payload, location, timeZone, now);
+  if (meta && Number.isInteger(payload.weather.source_id)) {
+    await enrichObservation(meta, location, now, reports, wmsKey);
+  }
+  return meta;
 }
 
 async function fetchBrightSkyForecast(coordinates, timeZone) {
@@ -956,7 +1125,7 @@ async function fetchBrightSkyForecast(coordinates, timeZone) {
   url.searchParams.set('lat', coordinates.latitude.toFixed(5));
   url.searchParams.set('lon', coordinates.longitude.toFixed(5));
   url.searchParams.set('date', today);
-  url.searchParams.set('last_date', addCalendarDays(today, 4));
+  url.searchParams.set('last_date', addCalendarDays(today, FORECAST_WINDOW_DAYS));
   url.searchParams.set('tz', timeZone);
   url.searchParams.set('units', 'dwd');
   url.searchParams.set('max_dist', '50000');
@@ -995,13 +1164,69 @@ async function fetchMetForecast(context, cache, coordinates, timeZone) {
   return result.payload;
 }
 
+// Check the source timestamp on every response, including cache hits. A successful
+// download or a model refresh never renews an observation.
+const TARGET_MS = 15 * 60_000;
+const CURRENT_WINDOW_MS = 30 * 60_000;
+
+function ageOf(meta, now) {
+  const time = Date.parse(meta?.time);
+  return Number.isFinite(time) ? Math.max(0, now - time) : Infinity;
+}
+
+function sourceStatus(meta, now) {
+  const age = ageOf(meta, now);
+  return age <= TARGET_MS ? 'recent' : age <= CURRENT_WINDOW_MS ? 'current' : 'delayed';
+}
+
+function currentReading(station, model, now) {
+  if (!station) return model;
+  if (!model || ageOf(station, now) <= CURRENT_WINDOW_MS) return station;
+  return ageOf(model, now) <= CURRENT_WINDOW_MS && model.validAt <= now ? model : station;
+}
+
 function apiResponse(payload, { status = 200, cacheStatus = 'MISS', method = 'GET' } = {}) {
-  return new Response(method === 'HEAD' ? null : JSON.stringify(payload), {
+  const now = Date.now();
+  const statusOfReading = sourceStatus(payload.weatherMeta, now);
+  const meta = { ...payload.weatherMeta, freshness: statusOfReading };
+  const body = { ...payload, weatherMeta: meta };
+  let maxAge = CLIENT_CACHE_TTL_SECONDS;
+  // The cache age of the forecast does not tell us when any individual
+  // satellite image was taken. Keep independent products and their own clocks.
+  if (meta.satelliteClouds) {
+    const fresh = {};
+    let expired = false;
+    for (const [layer, sample] of Object.entries(meta.satelliteClouds)) {
+      if (!sample) continue;
+      const age = now - Date.parse(sample.time);
+      if (!(age >= 0 && age <= CLOUD_FRAME_MAX_AGE_MS)) {
+        expired = true;
+        continue;
+      }
+      fresh[layer] = sample;
+      maxAge = Math.min(maxAge, Math.floor((CLOUD_FRAME_MAX_AGE_MS - age) / 1000));
+    }
+    if (expired) {
+      if (Object.keys(fresh).length) meta.satelliteClouds = fresh;
+      else delete meta.satelliteClouds;
+      delete meta.skyProfile;
+      delete meta.skyOpticalThickness;
+      applySkyProfile(meta);
+      if (body.current?.condition) {
+        const condition = { ...body.current.condition };
+        if (meta.skyProfile) condition.skyProfile = meta.skyProfile;
+        else delete condition.skyProfile;
+        body.current = { ...body.current, condition };
+      }
+    }
+  }
+  return new Response(method === 'HEAD' ? null : JSON.stringify(body), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': payload.forecastStatus === 'complete'
-        ? `private, max-age=${CLIENT_CACHE_TTL_SECONDS}, stale-while-revalidate=240` : 'no-store',
+      'Cache-Control': payload.forecastStatus === 'complete' && statusOfReading !== 'delayed' && cacheStatus !== 'RESERVE'
+        ? 'private, max-age=' + maxAge + ', must-revalidate' : 'no-store',
+      'X-Weather-Freshness': statusOfReading,
       'X-Content-Type-Options': 'nosniff',
       'X-Weather-Cache': cacheStatus,
       Vary: 'Accept-Language',
@@ -1033,9 +1258,10 @@ function storeCachedPayload(context, cache, cacheKey, payload, ttl = WEATHER_CAC
   });
   // Cache availability must not invalidate an otherwise successful provider response.
   const operation = Promise.resolve().then(() => cache.put(cacheKey, cacheResponse)).catch(() => {});
-  if (typeof context.waitUntil === 'function') {
+  if (typeof context?.waitUntil === 'function') {
     context.waitUntil(operation);
   }
+  return operation;
 }
 
 export async function onRequest(context) {
@@ -1101,13 +1327,18 @@ export async function onRequest(context) {
     }
   }
   const cacheKey = new Request(
-    `https://weather-cache.hundesalon-nika.internal/v10/${location.latitude.toFixed(4)}/${location.longitude.toFixed(4)}/${encodeURIComponent(timeZone)}/${language}`
+    `https://weather-cache.hundesalon-nika.internal/v15/${location.latitude.toFixed(4)}/${location.longitude.toFixed(4)}/${encodeURIComponent(timeZone)}/${language}`
   );
   const cachedPayload = await readCachedPayload(cache, cacheKey);
-  if (cachedPayload?.forecastStatus === 'complete' && hasCompleteForecast(cachedPayload.forecast?.forecastday, timeZone) &&
-      currentTimestamp(cachedPayload.weatherMeta?.time, Date.now()) !== null) {
-    cachedPayload.cached = true;
-    return respond(apiResponse(cachedPayload, { cacheStatus: 'HIT', method: request.method }));
+  const checkedAt = Date.now();
+  const cachedMeta = cachedPayload?.weatherMeta;
+  const usable = cachedPayload?.forecastStatus === 'complete' &&
+    hasCompleteForecast(cachedPayload.forecast?.forecastday, timeZone) &&
+    currentTimestamp(cachedMeta?.time, checkedAt) !== null;
+  const checkedAge = checkedAt - (cachedMeta?.fetchedAt ?? Date.parse(cachedMeta?.time));
+  if (usable && checkedAge >= 0 && checkedAge < WEATHER_CACHE_TTL_SECONDS * 1000 &&
+      sourceStatus(cachedMeta, checkedAt) === sourceStatus(cachedMeta, checkedAt - checkedAge)) {
+    return respond(apiResponse({ ...cachedPayload, cached: true }, { cacheStatus: 'HIT', method: request.method }));
   }
 
   if (!rateLimitChecked) {
@@ -1117,16 +1348,43 @@ export async function onRequest(context) {
     }
   }
 
+  const cloudWind = loadCloudWindTimeline(context, location);
+  // Overlap optional hourly coverage with station and wind lookups. A slow
+  // supplement must never hold up a complete forecast or the current weather.
+  const coarseTimes = new Set();
+  let backupTask, backupResult;
+  const requestBackup = () => backupTask ??= fetchBrightSkyForecast(location, timeZone)
+    .catch(() => null).then(result => (backupResult = result));
   const [brightSkyResult, metResult] = await Promise.allSettled([
-    fetchBrightSkyCurrent(location, timeZone),
-    fetchMetForecast(context, cache, location, timeZone),
+    currentObservation(location, timeZone, cache && {
+      read: key => readCachedPayload(cache, key),
+      write: (key, report, ttl) => storeCachedPayload(context, cache, key, report, ttl),
+    }, context.env?.KNMI_WMS_API_KEY),
+    fetchMetForecast(context, cache, location, timeZone).then(met => {
+      const dates = forecastTargetDates(timeZone).slice(1);
+      const formatter = weatherDateFormatter(timeZone);
+      for (const entry of getMetTimeseries(met)) {
+        if (entry?.data?.next_1_hours || !entry?.data?.next_6_hours) continue;
+        const ms = Date.parse(entry.time);
+        if (!Number.isFinite(ms)) continue;
+        if (dates.includes(formatDateParts(ms, timeZone, formatter).date)) coarseTimes.add(ms);
+      }
+      if (coarseTimes.size && request.method === 'GET' && context.waitUntil) context.waitUntil(requestBackup());
+      return met;
+    }),
   ]);
-  const brightSkyPayload = brightSkyResult.status === 'fulfilled' ? brightSkyResult.value : null;
+  const brightSkyCurrent = brightSkyResult.status === 'fulfilled' ? brightSkyResult.value : null;
   const metPayload = metResult.status === 'fulfilled' ? metResult.value : null;
   const nowMs = Date.now();
-  const brightSkyCurrent = normalizeBrightSkyCurrent(brightSkyPayload, location, timeZone, nowMs);
   const metCurrent = normalizeMetCurrent(metPayload, location, timeZone, nowMs);
-  const currentMeta = brightSkyCurrent || metCurrent;
+  const currentMeta = currentReading(brightSkyCurrent, metCurrent, nowMs);
+  // During outages, only reuse a recent complete response for the same place.
+  // Never write it back or move its observation time forward.
+  if (usable && ageOf(cachedMeta, nowMs) <= CURRENT_WINDOW_MS &&
+      (!currentMeta || ageOf(currentMeta, nowMs) > CURRENT_WINDOW_MS)) {
+    return respond(apiResponse({ ...cachedPayload, cached: true, reserve: true },
+      { cacheStatus: 'RESERVE', method: request.method }));
+  }
 
   if (!currentMeta) {
     return respond(jsonResponse({ error: 'Weather providers are temporarily unavailable' }, 502));
@@ -1136,7 +1394,7 @@ export async function onRequest(context) {
   // and their condition. They neither replace the measured total nor imply opacity.
   currentMeta.cloudLayers = metCurrent?.cloudLayers || null;
 
-  if (brightSkyCurrent?.cloudCover === null && metCurrent && metCurrent.cloudCover !== null) {
+  if (currentMeta === brightSkyCurrent && brightSkyCurrent?.cloudCover === null && metCurrent && metCurrent.cloudCover !== null) {
     currentMeta.cloudCover = metCurrent.cloudCover;
     currentMeta.fieldSources = {
       ...currentMeta.fieldSources,
@@ -1148,7 +1406,7 @@ export async function onRequest(context) {
     }
   }
 
-  const metDays = buildMetForecastDays(metPayload, timeZone, currentMeta);
+  const metDays = buildMetForecastDays(metPayload, timeZone, currentMeta, nowMs);
   let forecast = {
     days: metDays,
     providerLabel: metDays.length ? 'MET Norway' : null,
@@ -1156,14 +1414,30 @@ export async function onRequest(context) {
     updatedAt: metDays.length ? firstText(metPayload?.properties?.meta?.updated_at) || null : null,
   };
   if (!hasCompleteForecast(metDays, timeZone)) {
-    // Current (8.5s) and MET (4.5s) run in parallel; this bounded backup adds at most 3.5s.
-    const backup = await fetchBrightSkyForecast(location, timeZone).catch(() => null);
+    // Keep room for the station supplements and fallback within the 15 s client deadline.
+    const backup = await requestBackup();
     const backupDays = buildBrightSkyForecastDays(backup, timeZone, currentMeta);
     if (backupDays.length > metDays.length) {
       forecast = { days: backupDays, providerLabel: 'DWD via Bright Sky', attributionUrl: 'https://brightsky.dev/', updatedAt: null };
     }
   }
-  const payload = buildWeatherPayload(location, currentMeta, forecast, timeZone);
-  if (payload.forecastStatus === 'complete') storeCachedPayload(context, cache, cacheKey, payload);
+  const wind = await cloudWind;
+  const buildPayload = selected => attachCloudWind(buildWeatherPayload(location, currentMeta, selected, timeZone), wind);
+  const withHours = raw => supplementForecastHours(forecast, buildBrightSkyForecastDays(raw, timeZone, currentMeta), coarseTimes);
+  const supplemental = backupTask && coarseTimes.size && forecast.days === metDays;
+  const payload = buildPayload(supplemental && backupResult ? withHours(backupResult) : forecast);
+  if (payload.forecastStatus === 'complete') {
+    // Revalidate after five minutes. Retain the outage copy only within
+    // the source window, with a five-minute floor for normal request reuse.
+    const ttl = Math.max(WEATHER_CACHE_TTL_SECONDS, Math.floor((CURRENT_WINDOW_MS - ageOf(currentMeta, nowMs)) / 1000));
+    if (supplemental && backupResult === undefined && cache && context.waitUntil) {
+      // Only a valid five-date forecast reaches this path. Store the enriched
+      // version on the next cache hit even if the backup finished late.
+      context.waitUntil(backupTask.then(raw => {
+        const enriched = raw && withHours(raw);
+        return storeCachedPayload(null, cache, cacheKey, enriched && enriched !== forecast ? buildPayload(enriched) : payload, ttl);
+      }).catch(() => {}));
+    } else storeCachedPayload(context, cache, cacheKey, payload, ttl);
+  }
   return respond(apiResponse(payload, { method: request.method }));
 }

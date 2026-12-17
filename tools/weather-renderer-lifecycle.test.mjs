@@ -5,15 +5,17 @@ import { runInNewContext } from 'node:vm';
 import { parse } from 'espree';
 import postcss from 'postcss';
 import * as cloudMotion from '../assets/js/weather-cloud-motion.js';
+import { normalizePrecipitationBearing, snowPrecipitationProfile } from '../assets/js/weather-precipitation-motion.js';
 import { applyHeaderWeatherOrbAtmosphere } from '../assets/js/weather-solar-time.js';
 import {
-  createWeatherController, createForecastTileSceneRef, forecastSlotForPeriod, renderWeatherForecastTile, forecastPeriodLabel,
-  resolveWeatherSearchSelection, createRetryableModuleLoader, createRecoverableScene, WEATHER_REFRESH_INTERVAL_MS,
-  HEADER_WEATHER_RECOVERY_STYLES, resolveWeatherLocationNotice, resolveWeatherSceneFallback, renderWeatherSceneFallback,
+  createWeatherController, createForecastTileSceneRef, forecastSlotForPeriod, renderWeatherForecastTile, renderWeatherCardRim, forecastPeriodLabel,
+  resolveWeatherSearchSelection, createRetryableModuleLoader, createRecoverableScene, currentSatelliteFrames, WEATHER_REFRESH_INTERVAL_MS,
+  HEADER_WEATHER_RECOVERY_STYLES, resolveWeatherLocationNotice, renderWeatherLocationProgress, renderHeaderWeatherDropdown,
+  resolveWeatherSceneFallback, renderWeatherSceneFallback,
   resolveForecastCloudCover, buildForecastSlots, hasCompleteForecast, resolveForecastNoonMs, resolveForecastSceneMeta,
-  buildForecastSceneContext, weatherCurrentTimestamp, isCurrentWeatherFresh, parseWeatherCurrentTime, formatWeatherObservationTime,
+  buildForecastSceneContext, weatherCurrentTimestamp, isCurrentWeatherFresh, parseWeatherCurrentTime, formatWeatherObservationTime, weatherTimeLabel,
   weatherSceneSolarReady, buildForecastHourEntries, forecastSlotForHour, formatWeatherForecastHour, forecastHourAnchor,
-  forecastHourUnavailableLabel,
+  forecastHourUnavailableLabel, describeWeatherWind, renderWeatherWindReading,
 } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
 
 test('the complete authored weather module graph shares the shell cache revision', async () => {
@@ -22,7 +24,7 @@ test('the complete authored weather module graph shares the shell cache revision
   for (const name of ['header-preview', 'header-dropdown', 'widget', 'scene']) {
     const source = await readFile(new URL(`../3d-weather-codrops-main/src/${name}.mjs`, import.meta.url), 'utf8');
     const dependencies = [...source.matchAll(/['"]\.\/(weather-service|weather-lifecycle|scene)\.mjs([^'"]*)['"]/g)];
-    assert.equal(dependencies.length, name === 'scene' ? 1 : 3, name);
+    assert.equal(dependencies.length, name === 'scene' ? 2 : 3, name);
     for (const [, dependency, query] of dependencies) {
       assert.equal(new URLSearchParams(query.slice(1)).get('v'), version, `${name} -> ${dependency}`);
     }
@@ -30,8 +32,42 @@ test('the complete authored weather module graph shares the shell cache revision
 });
 
 const sourceDirectory = new URL('../3d-weather-codrops-main/src/', import.meta.url);
+
+test('standalone forecast portals take their rain peak and wind from the pictured daytime period', async () => {
+  const source = await readFile(new URL('scene.mjs', sourceDirectory), 'utf8');
+  const statement = parse(source, { ecmaVersion: 'latest', sourceType: 'module', range: true }).body
+    .find(node => node.type === 'FunctionDeclaration' && node.id.name === 'forecastPortalWeather');
+  const render = new Function('forecastSlotForPeriod', 'resolveForecastSceneMeta',
+    `return (${source.slice(...statement.range)});`)(forecastSlotForPeriod, resolveForecastSceneMeta);
+  const condition = { code: 1240, text: 'Rain showers' };
+  const slot = {
+    date: '2026-12-11',
+    day: {
+      maxtemp_c: 13, weatherCode: 82, condition, wind_degree: 180, maxwind_kph: 44, totalprecip_mm: 80,
+      periods: {
+        day: { temp_c: 12, weatherCode: 81, condition, avgwind_kph: 18, maxwind_kph: 24,
+          gust_kph: 36, verticalWindMps: -2 },
+        night: { temp_c: 5, weatherCode: 82, condition, wind_degree: 90, gust_kph: 56 },
+      },
+    },
+    hour: [
+      { is_day: 1, wind_degree: 270, wind_kph: 18, weatherCode: 81, condition, precipitationRateMmPerHour: 14 },
+      { is_day: 0, wind_degree: 90, wind_kph: 44, weatherCode: 82, condition, precipitationRateMmPerHour: 38 },
+    ],
+  };
+  const weather = render(slot, { name: 'Leipzig', tz_id: 'Europe/Berlin' });
+  assert.equal(weather.current.temp_c, 12);
+  assert.deepEqual([weather.current.wind_kph, weather.current.wind_degree, weather.current.gust_kph,
+    weather.current.verticalWindMps], [18, 270, 36, -2]);
+  assert.equal(weather.weatherMeta.weatherCode, 81);
+  assert.equal(weather.weatherMeta.rainDensityTier, 3);
+  assert.equal(weather.weatherMeta.precipitationRateMmPerHour, undefined);
+  const mildDay = render({ ...slot, hour: [{ ...slot.hour[0], precipitationRateMmPerHour: 2 }, slot.hour[1]] });
+  assert.equal(mildDay.weatherMeta.rainDensityTier, 2, 'the stronger nighttime shower does not raise the daytime density');
+});
+
 const payload = (name, timeMs = Date.now()) => {
-  const dates = Array.from({ length: 4 }, (_, index) => new Date(timeMs + index * 86400000).toISOString().slice(0, 10));
+  const dates = Array.from({ length: 5 }, (_, index) => new Date(timeMs + index * 86400000).toISOString().slice(0, 10));
   return {
     current: { temp_c: 7, last_updated_epoch: Math.floor(timeMs / 1000) }, location: { name, tz_id: 'UTC', localtime: `${dates[0]} 00:00` },
     forecast: { forecastday: dates.map((date, index) => ({ date, day: { maxtemp_c: 9 + index, mintemp_c: 4 + index, condition: { code: 1000, text: 'Clear' } } })) },
@@ -448,7 +484,7 @@ test('the dropdown selects its forecast atmosphere through the mounted pure help
   current.__weatherWidgetInstance = {
     getState: () => ({ weather: { current: { temp_c: 7 }, forecast: { forecastday: days } } }),
     getForecastCloudCover: resolveForecastCloudCover,
-    getForecastSlots: data => buildForecastSlots(data, Date.parse('2026-11-04T12:00:00Z')),
+    getForecastSlots: (data, _, options) => buildForecastSlots(data, Date.parse('2026-11-03T12:00:00Z'), options),
     getForecastSlotForHour: (slots, timeMs) => forecastSlotForHour(buildForecastHourEntries(slots), timeMs),
   };
   const pills = [{}, ...['2026-11-04', '2026-11-05', '2026-11-06'].map(forecastDate => ({ dataset: { forecastDate } }))];
@@ -486,24 +522,35 @@ test('forecast class changes immediately update solar atmosphere through the exi
   assert.ok(start > 0 && end > start);
   const calls = [];
   let callback;
-  let observed;
+  const observations = new Map();
   class Observer {
     constructor(handler) { callback = handler; }
-    observe(target, options) { observed = { target, options }; }
+    observe(target, options) { observations.set(target, options); }
   }
-  const host = { shadowRoot: {} };
+  let retained = true;
+  const host = { shadowRoot: {}, dataset: {}, hasAttribute: name => retained && name === 'data-weather-panel-retained' };
   const names = ['applyHeaderWeatherPressureCopy', 'syncHeaderWeatherExpandedState', 'syncHeaderWeatherToggleArrow', 'scheduleHeaderWeatherOrbSync', 'scheduleHeaderWeatherReadingsSync', 'syncHeaderWeatherAttribution', 'applyHeaderWeatherLocationSearchCopy', 'bindHeaderWeatherDropdownScrollState', 'scheduleHeaderWeatherAreaLocationLabelRestore', 'syncHeaderWeatherCachedOrbPhase'];
   const functions = Object.fromEntries(names.map(name => [name, () => calls.push(name)]));
   new Function('environment', `const { host, MutationObserver, ${names.join(', ')} } = environment; ${source.slice(start, end)}`)({ host, MutationObserver: Observer, ...functions });
-  assert.equal(observed.target, host.shadowRoot);
-  assert.ok(observed.options.attributeFilter.includes('class'));
-  assert.ok(observed.options.attributeFilter.includes('aria-expanded'));
+  assert.ok(observations.get(host.shadowRoot).attributeFilter.includes('class'));
+  assert.ok(observations.get(host.shadowRoot).attributeFilter.includes('aria-expanded'));
+  assert.deepEqual(observations.get(host), { attributes: true, attributeFilter: ['data-weather-panel-retained'] });
   assert.equal(host.__weatherStateObserver instanceof Observer, true, 'existing unmount cleanup owns this observer');
   callback([{ type: 'attributes', attributeName: 'class', target: { matches: selector => selector === '.weather-header-dropdown__forecast-pill' } }]);
   assert.deepEqual(calls, ['syncHeaderWeatherCachedOrbPhase'], 'every weather layer updates immediately on the same cached frame');
   calls.length = 0;
   callback([{ type: 'attributes', attributeName: 'class', target: { matches: () => false } }]);
   assert.deepEqual(calls, [], 'solar classes and arrow animations cannot trigger an observer loop');
+  const changed = [{ type: 'attributes', attributeName: 'data-weather-panel-retained', target: host }];
+  callback(changed);
+  assert.deepEqual(calls, [], 'do not wake the header during the closing transition');
+  retained = false;
+  host.dataset.weatherExpanded = 'true';
+  callback(changed);
+  assert.deepEqual(calls, [], 'a quick reopen must not restart the hidden header');
+  host.dataset.weatherExpanded = 'false';
+  callback(changed);
+  assert.deepEqual(calls, ['syncHeaderWeatherCachedOrbPhase'], 'restore the current sky on release without waiting for a clock tick');
 });
 
 async function removedOrbHarness() {
@@ -826,10 +873,17 @@ test('the visual recovery model uses condition codes across locales and leaves m
     assert.equal(model.kind, kind);
     assert.equal(model.night, null, 'a local time string alone cannot determine the day or night across Earth');
     assert.equal(model.overcast, code === 1009);
-    assert.equal(model.clouds, kind !== 'clear' && !model.overcast);
+    assert.equal(model.clouds, kind !== 'clear');
   }
   assert.equal(resolveWeatherSceneFallback(weather(1000, 'Clear', 1)).night, false, 'a valid provider flag remains usable without astronomy');
   assert.equal(resolveWeatherSceneFallback(weather(1000, 'Clear', '0')).night, true);
+  for (const [weatherCode, kind] of [[61, 'rainy'], [73, 'snowy'], [95, 'stormy'], [99, 'stormy']]) {
+    const cloudy = weather(1009, 'Overcast');
+    const model = resolveWeatherSceneFallback({ ...cloudy, weatherMeta: { weatherCode } });
+    assert.equal(model.kind, kind);
+    assert.ok(model.precipitation && !model.overcast);
+    assert.equal(resolveWeatherSceneFallback({ current: { weatherCode } }).kind, kind);
+  }
   assert.equal(resolveWeatherSceneFallback(weather(1003)).orb, true, 'partly cloudy keeps the celestial body');
   assert.equal(resolveWeatherSceneFallback(weather(undefined, 'Light rain', 1)).kind, 'rainy');
 });
@@ -854,15 +908,15 @@ test('recovery renders current weather without controls and retains only one hea
   const css = postcss.parse(HEADER_WEATHER_RECOVERY_STYLES);
   const keyframes = [];
   css.walkAtRules('keyframes', rule => keyframes.push(rule.params));
-  for (const effect of ['Rain', 'Snow', 'Lightning', 'OrbGlow']) assert.ok(keyframes.includes(`weatherRecovery${effect}`));
+  for (const effect of ['Rain', 'SnowTurn', 'Lightning', 'OrbGlow']) assert.ok(keyframes.includes(`weatherRecovery${effect}`));
   assert.equal(keyframes.includes('weatherRecoveryCloudDrift'), false, 'cloud drift uses the shared continuous field');
   assert.equal(typeof header.props.children[0].props.ref, 'function', 'fallback cloud movement follows the mounted element lifecycle');
-  assert.match(HEADER_WEATHER_RECOVERY_STYLES, /url\('\/assets\/images\/weather\/cloud-cumulus-hd\.webp'\)/);
+  assert.match(HEADER_WEATHER_RECOVERY_STYLES, /url\('\/assets\/images\/weather\/cloud-cumulus-natural\.webp'\) center \/ contain/);
 });
 
 for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs']) {
   for (const locale of ['de', 'en', 'ru', 'uk']) {
-    test(`${filename}/${locale}: initial GPS uses sonar and terminal failures recover through the existing dropdown`, async () => {
+    test(`${filename}/${locale}: GPS shows location progress and permits recovery through the existing dropdown`, async () => {
       const source = await readFile(new URL(filename, sourceDirectory), 'utf8');
       const start = source.indexOf('function WeatherApp(');
       const end = source.indexOf('\nvar ReactDOM', start);
@@ -897,14 +951,14 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
       const jsx = (type, props) => ({ type, props });
       const statisticsStart = source.indexOf('  weatherStatistics = ') + '  weatherStatistics = '.length;
       const statisticsEnd = source.indexOf(';\nfunction WeatherApp(', statisticsStart);
-      const statistics = new Function(`return (${source.slice(statisticsStart, statisticsEnd)});`)();
-      const App = new Function('React', 'jsxRuntime', 'localeCopy', 'resolveWeatherLocationNotice', 'Scene3D', 'LocationSearch', 'weatherForForecastDay', 'weatherStatistics', 'translateCondition', 'formatRegion', 'formatLocation', 'formatLocalTime', 'formatForecastDate', 'buildForecastSlots', 'formatWeatherObservationTime', 'localeTags', 'createForecastTileSceneRef', 'forecastSlotForPeriod', 'renderWeatherForecastTile', 'forecastPeriodLabel', 'useHeaderWeatherPanelPresence',
-        'buildForecastHourEntries', 'forecastSlotForHour', 'formatWeatherForecastHour', 'forecastHourAnchor', 'forecastHourUnavailableLabel', 'HourRuler', `return (${source.slice(start, end)});`)(
+      const statistics = new Function('describeWeatherWind', `return (${source.slice(statisticsStart, statisticsEnd)});`)(describeWeatherWind);
+      const App = new Function('React', 'jsxRuntime', 'localeCopy', 'resolveWeatherLocationNotice', 'Scene3D', 'LocationSearch', 'weatherForForecastDay', 'weatherStatistics', 'translateCondition', 'formatRegion', 'formatLocation', 'formatLocalTime', 'formatForecastDate', 'buildForecastSlots', 'formatWeatherObservationTime', 'localeTags', 'createForecastTileSceneRef', 'forecastSlotForPeriod', 'renderWeatherForecastTile', 'renderWeatherCardRim', 'forecastPeriodLabel', 'useHeaderWeatherPanelPresence',
+        'buildForecastHourEntries', 'forecastSlotForHour', 'formatWeatherForecastHour', 'forecastHourAnchor', 'forecastHourUnavailableLabel', 'HourRuler', 'renderWeatherWindReading', 'renderWeatherLocationProgress', 'renderHeaderWeatherDropdown', `return (${source.slice(start, end)});`)(
         React, { jsx, jsxs: jsx, Fragment: 'Fragment' }, copy, resolveWeatherLocationNotice, 'Scene', 'Search', value => value,
         statistics, () => 'Cloudy', () => '', location => location.name, () => '08:00', value => value, buildForecastSlots, formatWeatherObservationTime, { de: 'de-DE', en: 'en-GB', ru: 'ru-RU', uk: 'uk-UA' },
-        createForecastTileSceneRef, forecastSlotForPeriod, renderWeatherForecastTile, forecastPeriodLabel,
+        createForecastTileSceneRef, forecastSlotForPeriod, renderWeatherForecastTile, renderWeatherCardRim, forecastPeriodLabel,
         (_react, expanded) => ({ panelPresent: expanded, panelSceneReady: expanded }),
-        buildForecastHourEntries, forecastSlotForHour, formatWeatherForecastHour, forecastHourAnchor, forecastHourUnavailableLabel, 'HourRuler'
+        buildForecastHourEntries, forecastSlotForHour, formatWeatherForecastHour, forecastHourAnchor, forecastHourUnavailableLabel, 'HourRuler', renderWeatherWindReading, renderWeatherLocationProgress, renderHeaderWeatherDropdown
       );
       const render = () => {
         stateIndex = 0; refIndex = 0;
@@ -917,6 +971,9 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
         return null;
       };
       const isDeviceAction = node => node.type === 'button' && node.props?.className?.split(' ').includes('weather-header-state__geolocation');
+      const findTrigger = tree => find(tree, node => node.props?.className?.startsWith('weather-header-trigger'));
+      const findClose = tree => find(tree, node => node.props?.className === 'weather-header-dropdown__close');
+      const findSearch = tree => find(tree, node => node.type === 'Search');
       const previousWindow = globalThis.window;
       globalThis.window = { addEventListener() {}, removeEventListener() {} };
       try {
@@ -927,14 +984,17 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
         let tree = render();
         assert.equal(requests, 0, 'no default-city request may run while the shell is acquiring GPS');
         assert.equal(controller.getState().error, null);
-        assert.equal(find(tree, node => node.props?.className === 'weather-header-state__notice').props.children, copy[locale].locating);
-        assert.equal(find(tree, node => node.type === 'Search'), null, 'pending front header must contain no search or GPS form');
+        const preview = find(tree, node => node.props?.className === 'weather-header-preview');
+        assert.equal(preview.props['aria-busy'], true);
+        assert.equal(find(preview, node => node.props?.['data-weather-location-progress'] === ''), null);
+        assert.equal(findSearch(tree), null, 'pending front header must contain no search or GPS form');
         assert.equal(find(tree, isDeviceAction), null, 'pending acquisition must not offer another request');
-        assert.ok(find(tree, node => node.props?.className === 'weather-header-state__spinner'), 'the existing spinner marker must activate the existing sonar');
+        assert.equal(find(tree, node => node.props?.className === 'weather-header-state__spinner'), null);
         for (const [status, key] of [['denied', 'locationDeniedStatus'], ['timeout', 'locationTimeoutStatus'], ['unavailable', 'locationUnavailableStatus']]) {
           controller.setLocationStatus({ status });
           tree = render();
           const notice = find(tree, node => node.props?.className === 'weather-header-state__notice').props.children;
+          assert.equal(find(tree, node => node.props?.['data-weather-location-progress'] === ''), null);
           assert.equal(notice, copy[locale][key]);
           if (status === 'denied') {
             const menuGuidance = {
@@ -947,7 +1007,7 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
             assert.ok(notice.includes(copy[locale].currentLocation), 'denied guidance names the visible device action');
           }
           assert.ok(find(tree, node => node.props?.className?.includes('weather-header-state--recovery')));
-          assert.equal(find(tree, node => node.type === 'Search'), null, 'terminal status must not add a front header form');
+          assert.equal(findSearch(tree), null, 'terminal status must not add a front header form');
           const deviceAction = find(tree, isDeviceAction);
           assert.ok(deviceAction, 'terminal GPS status offers an immediate explicit request');
           assert.equal(deviceAction.props.type, 'button');
@@ -955,57 +1015,81 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
           assert.equal(deviceAction.props.title, copy[locale].locationPermissionDenied);
           assert.equal(typeof deviceAction.props.onClick, 'function');
           assert.ok(deviceAction.props.className.split(' ').includes('weather-location-selector__current'), 'the managed shell reuses its native device action');
-          const recoveryTrigger = find(tree, node => node.props?.className?.startsWith('weather-header-trigger'));
+          const recoveryTrigger = findTrigger(tree);
           assert.ok(recoveryTrigger, 'the existing weather menu must remain reachable before the first successful weather load');
           assert.equal(find(recoveryTrigger, isDeviceAction), null, 'the device action must not be nested in or blocked by the weather menu trigger');
           assert.equal(recoveryTrigger.props['aria-expanded'], false);
           assert.equal(recoveryTrigger.props['aria-label'], copy[locale].openDetails);
           recoveryTrigger.props.onClick();
           tree = render();
-          const selector = find(tree, node => node.type === 'Search');
+          const selector = findSearch(tree);
           assert.ok(selector, 'the same dropdown search and GPS selector must recover a terminal location failure');
           assert.equal(selector.props.isLoading, false, 'terminal status must not leave search or GPS disabled');
           assert.equal(selector.props.copy.currentLocation, copy[locale].currentLocation);
           for (const className of ['weather-header-dropdown__hero', 'weather-header-dropdown__forecast-list', 'weather-header-dropdown__details-head', 'weather-header-dropdown__details-grid']) {
             assert.equal(find(tree, node => node.props?.className === className), null, `${className} needs real weather data`);
           }
-          const close = find(tree, node => node.props?.className === 'weather-header-dropdown__close');
+          const close = findClose(tree);
           assert.ok(close, 'the existing close control remains available without a weather hero');
           assert.equal(close.props['aria-label'], copy[locale].closeDetails);
+          const dialog = find(tree, node => node.props?.role === 'dialog');
+          assert.equal(dialog.props.children[0], close, 'the button stays outside the scrolling panel');
+          assert.equal(dialog.props.children[1].props.className, 'weather-header-dropdown');
           controller.setLocationStatus({ status: 'pending' });
           tree = render();
-          assert.equal(find(tree, node => node.type === 'Search'), null, 'a new location attempt collapses the menu back to sonar');
-          assert.equal(find(tree, isDeviceAction), null, 'a native request in progress removes the retry action');
-          assert.equal(find(tree, node => node.props?.className?.startsWith('weather-header-trigger')), null);
-          assert.ok(find(tree, node => node.props?.className === 'weather-header-state__spinner'));
+          assert.equal(findTrigger(tree).props['aria-expanded'], true, 'retry leaves the open menu available');
+          assert.equal(findSearch(tree).props.isLoading, false, 'waiting for GPS leaves manual city search enabled');
+          assert.equal(find(tree, isDeviceAction), null, 'pending GPS offers no duplicate front-header request');
+          const controls = find(tree, node => node.props?.className === 'weather-header-dropdown__toolbar');
+          const pendingNotice = find(controls, node => node.props?.['data-weather-location-progress'] === '');
+          assert.equal(pendingNotice.props.role, 'status');
+          assert.equal(pendingNotice.props.children, copy[locale].locating);
+          assert.equal(find(tree, node => node.props?.className === 'weather-header-preview').props['aria-busy'], true);
+          findClose(tree).props.onClick();
+          tree = render();
+          assert.equal(findSearch(tree), null, 'the close action works while GPS is pending');
+          assert.equal(findTrigger(tree).props['aria-expanded'], false, 'the closed menu can reopen while GPS is pending');
         }
         assert.equal(requests, 0, 'terminal GPS statuses must not fabricate weather for a fallback city');
         controller.setLocationStatus({ status: 'denied' });
         tree = render();
-        find(tree, node => node.props?.className?.startsWith('weather-header-trigger')).props.onClick();
+        findTrigger(tree).props.onClick();
         tree = render();
-        find(tree, node => node.props?.className === 'weather-header-dropdown__close').props.onClick();
+        findClose(tree).props.onClick();
         tree = render();
-        assert.equal(find(tree, node => node.type === 'Search'), null, 'the close action works before any weather has loaded');
-        find(tree, node => node.props?.className?.startsWith('weather-header-trigger')).props.onClick();
+        assert.equal(findSearch(tree), null, 'the close action works before any weather has loaded');
+        findTrigger(tree).props.onClick();
         tree = render();
-        const manual = find(tree, node => node.type === 'Search').props.onLocationChange('Selected city');
+        const manual = findSearch(tree).props.onLocationChange('Selected city');
         tree = render();
-        assert.equal(find(tree, node => node.type === 'Search'), null, 'weather loading also collapses the initial recovery dropdown');
-        assert.ok(find(tree, node => node.props?.className === 'weather-header-state__spinner'));
+        assert.equal(findTrigger(tree).props['aria-expanded'], true, 'loading the selected city keeps the open menu');
+        assert.equal(findSearch(tree).props.isLoading, true, 'loading weather prevents competing manual submissions');
+        assert.ok(findClose(tree), 'the menu stays dismissible while weather loads');
+        assert.equal(find(tree, isDeviceAction), null, 'loading weather offers no duplicate front-header request');
+        const loadingPreview = find(tree, node => node.props?.className === 'weather-header-preview');
+        assert.equal(loadingPreview.props['aria-busy'], true);
+        assert.equal(find(loadingPreview, node => node.props?.children === copy[locale].loading), null);
         await manual;
         assert.equal(controller.getState().location, 'Selected city');
         tree = render();
-        const trigger = find(tree, node => node.props?.className?.startsWith('weather-header-trigger'));
-        assert.ok(trigger);
-        trigger.props.onClick();
-        tree = render();
-        assert.ok(find(tree, node => node.type === 'Search'), 'the loaded full dropdown keeps its existing location selector');
+        assert.equal(findTrigger(tree).props['aria-expanded'], true, 'the loaded forecast stays in the already open menu');
+        assert.equal(findSearch(tree).props.isLoading, false, 'the loaded full dropdown restores the location selector');
         for (const className of ['weather-header-dropdown__hero', 'weather-header-dropdown__forecast-list', 'weather-header-dropdown__details-head', 'weather-header-dropdown__details-grid']) {
           assert.ok(find(tree, node => node.props?.className === className), `${className} is retained after successful weather loading`);
         }
         assert.equal(find(tree, node => node.props?.className?.includes('weather-header-state--recovery')), null);
         assert.equal(find(tree, isDeviceAction), null, 'successful weather has no redundant recovery button');
+        const details = find(tree, node => node.props?.className === 'weather-header-dropdown__details-grid');
+        assert.equal(details.props.children.length, 6);
+        for (const metric of details.props.children) {
+          const [label, reading, rim] = metric.props.children;
+          assert.equal(label.type, 'span');
+          assert.equal(reading.type, 'strong');
+          assert.equal(rim.props.className, 'weather-forecast-card__rim');
+          assert.equal(rim.props['aria-hidden'], true);
+          assert.equal(rim.props.children.length, 2);
+          assert.ok(rim.props.children.every(segment => segment.props.className === 'weather-forecast-card__rim-segment'));
+        }
         for (const cleanup of cleanups) cleanup?.();
       } finally {
         if (previousWindow === undefined) delete globalThis.window;
@@ -1028,12 +1112,12 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
     const host = { dataset: {}, shadowRoot: {} };
     const root = { render: tree => { renders += 1; rendered = tree; }, unmount: () => { disposed += 1; } };
     const forecastProjection = (data, day) => ({ data, day });
-    const mount = new Function('createWeatherController', 'weatherService', 'resolveHost', 'prepareShadowRoot', 'mountedWidgets', 'ReactDOM', 'jsxRuntime', 'React', 'WeatherApp', 'resolveForecastCloudCover', 'buildForecastSlots', 'weatherForForecastDay', 'resolveForecastNoonMs', 'buildForecastSceneContext', 'formatWeatherObservationTime', 'forecastSlotForPeriod',
+    const mount = new Function('createWeatherController', 'weatherService', 'resolveHost', 'prepareShadowRoot', 'mountedWidgets', 'ReactDOM', 'jsxRuntime', 'React', 'WeatherApp', 'resolveForecastCloudCover', 'buildForecastSlots', 'weatherForForecastDay', 'resolveForecastNoonMs', 'buildForecastSceneContext', 'formatWeatherObservationTime', 'weatherTimeLabel', 'forecastSlotForPeriod',
       'buildForecastHourEntries', 'forecastSlotForHour', `return (${source.slice(start, end)});`)(
       createWeatherController,
       { getCurrentWeather: async (location, options) => { calls.push({ location, options }); return payload(String(calls.length)); } },
       () => host, () => ({}), new WeakMap(), { createRoot: () => root },
-      { jsx: (type, props) => ({ type, props }) }, { StrictMode: 'StrictMode' }, () => {}, resolveForecastCloudCover, buildForecastSlots, forecastProjection, resolveForecastNoonMs, buildForecastSceneContext, formatWeatherObservationTime, forecastSlotForPeriod,
+      { jsx: (type, props) => ({ type, props }) }, { StrictMode: 'StrictMode' }, () => {}, resolveForecastCloudCover, buildForecastSlots, forecastProjection, resolveForecastNoonMs, buildForecastSceneContext, formatWeatherObservationTime, weatherTimeLabel, forecastSlotForPeriod,
       buildForecastHourEntries, forecastSlotForHour
     );
     const initial = { latitude: 48.1, longitude: 11.6 };
@@ -1050,10 +1134,11 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
     assert.equal(api.getForecastNoonMs, resolveForecastNoonMs, 'the shell uses the same timezone-safe forecast sampling time');
     assert.equal(api.getForecastSceneContext, buildForecastSceneContext, 'the shell reuses the shared forecast presentation contract');
     assert.equal(api.observationTime, formatWeatherObservationTime, 'all entrypoints expose the same provider timestamp formatter');
+    assert.equal(api.observationLabel, weatherTimeLabel);
     assert.equal(rendered.props.children.props.managedRefresh, true);
     assert.equal(api.getState().lastUpdatedAt, 0, 'mount itself is not evidence of fresh weather');
     const full = await api.refresh();
-    assert.equal(full.forecast.forecastday.length, 4);
+    assert.equal(full.forecast.forecastday.length, 5);
     assert.equal(api.getState().weather, full);
     assert.equal(calls[0].location, initial);
     const manual = { latitude: 50.2, longitude: 8.7 };
@@ -1064,7 +1149,7 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
     assert.equal(renders, 1, 'location changes must preserve the mounted dropdown state');
     if (filename === 'header-preview.mjs' || filename === 'widget.mjs') {
       assert.equal(rendered.props.children.props.clockTimeMs, beforeMidnight);
-      assert.equal(api.getForecastSlots(clockWeather)[0].date, '2026-12-01', 'default to the shared clock, not the device date');
+      assert.equal(api.getForecastSlots(clockWeather)[0].date, '2026-12-02', 'default to the shared clock, not the device date');
       api.syncClock(clockTime + 1000);
       assert.equal(renders, 1, 'ticks in the same minute and phase do not rerender');
       phase = 'night';
@@ -1073,8 +1158,8 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
       clockTime += 20000;
       api.syncClock(clockTime);
       assert.equal(rendered.props.children.props.clockTimeMs, clockTime);
-      assert.equal(api.getForecastSlots(clockWeather)[0].date, '2026-12-02', 'the forecast advances at the location midnight');
-      assert.equal(api.getForecastSlots(clockWeather, beforeMidnight)[0].date, '2026-12-01', 'explicit frame timestamps remain authoritative');
+      assert.equal(api.getForecastSlots(clockWeather)[0].date, '2026-12-03', 'the forecast advances at the location midnight');
+      assert.equal(api.getForecastSlots(clockWeather, beforeMidnight)[0].date, '2026-12-02', 'explicit frame timestamps remain authoritative');
       assert.equal(renders, 3);
     }
     api.unmount();
@@ -1139,6 +1224,14 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
   });
 }
 
+function forecastHoursBinding(source, name, next) {
+  const marker = '  ' + name + ' = ';
+  const start = source.indexOf(marker);
+  const end = source.indexOf(',\n  ' + next + ' = ', start);
+  assert.ok(start >= 0 && end > start);
+  return 'const ' + source.slice(start, end) + ';';
+}
+
 test('service cache is fresh for five minutes and stale fallback never gains a new timestamp', async () => {
   const source = await readFile(new URL('weather-service.mjs', sourceDirectory), 'utf8');
   const marker = '    getCurrentWeather: ';
@@ -1150,11 +1243,11 @@ test('service cache is fresh for five minutes and stale fallback never gains a n
   let offline = false;
   const storage = new Map();
   const weather = payload('Actual location', clock);
-  const getWeather = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', `return (${source.slice(start, end)});`)(
+  const getWeather = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames', forecastHoursBinding(source, 'openMeteoHoursReady', 'Gn') + `return (${source.slice(start, end)});`)(
     query => ({ query }), value => value || 'en',
     { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) }, { now: () => clock }, true,
     async (location, options) => { calls += 1; requestOptions.push(options); if (offline) throw Error('Offline'); return weather; }, async value => value,
-    false, null, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS
+    false, null, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
   );
   await getWeather('48.1,11.6');
   const saved = [...storage.values()][0];
@@ -1186,11 +1279,11 @@ test('a recently saved cache cannot rejuvenate an expired observation and invali
   response.current.last_updated_epoch = (clock - 119 * 60000) / 1000;
   response.weatherMeta = { fetchedAt: clock };
   const storage = new Map();
-  const getWeather = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', `return (${source.slice(start, end)});`)(
+  const getWeather = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames', forecastHoursBinding(source, 'openMeteoHoursReady', 'Gn') + `return (${source.slice(start, end)});`)(
     query => ({ query }), value => value || 'en',
     { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) }, { now: () => clock }, true,
     async () => { calls += 1; return response; }, async value => value,
-    false, null, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS
+    false, null, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
   );
   assert.notEqual((await getWeather('48.1,11.6')).stale, true);
   const saved = [...storage.values()][0];
@@ -1215,15 +1308,18 @@ test('partial forecasts update current weather without poisoning the last comple
   let response = payload('Current place', clock);
   let offline = false;
   const storage = new Map();
-  const getWeather = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', `return (${source.slice(start, end)});`)(
+  const getWeather = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames', forecastHoursBinding(source, 'openMeteoHoursReady', 'Gn') + `return (${source.slice(start, end)});`)(
     query => ({ query }), value => value || 'en',
     { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) }, { now: () => clock }, true,
     async () => { if (offline) throw Error('Offline'); return response; }, async value => value,
-    false, null, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS
+    false, null, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
   );
-  await getWeather('48.1,11.6');
-  const [key, completeSnapshot] = [...storage.entries()][0];
-  assert.ok(key.startsWith('hn_weather_resilience_v4:'));
+  storage.set('hn_weather_resilience_v5:en:48.1,11.6', JSON.stringify({
+    savedAt: clock, expiresAt: clock + WEATHER_REFRESH_INTERVAL_MS, data: payload('Before wind profile', clock),
+  }));
+  const current = await getWeather('48.1,11.6');
+  assert.equal(current.location.name, 'Current place', 'an old cache must not mask a newly available wind profile');
+  const [key, completeSnapshot] = [...storage].find(([name]) => name.startsWith('hn_weather_resilience_v6:'));
   const partial = { ...response, current: { ...response.current, temp_c: 11 }, forecast: { forecastday: response.forecast.forecastday.slice(0, 1) }, forecastStatus: 'partial' };
   response = partial;
   const actual = await getWeather('48.1,11.6', { forceRefresh: true });
@@ -1249,11 +1345,11 @@ test('a complete cache saved before midnight retains real remaining days offline
   const weather = payload('Same place', clock);
   const storage = new Map();
   let offline = false;
-  const getWeather = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', `return (${source.slice(start, end)});`)(
+  const getWeather = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames', forecastHoursBinding(source, 'openMeteoHoursReady', 'Gn') + `return (${source.slice(start, end)});`)(
     query => ({ query }), value => value || 'en',
     { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) }, { now: () => clock }, true,
     async () => { if (offline) throw Error('Offline'); return weather; }, async value => value,
-    false, null, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS
+    false, null, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
   );
   await getWeather('48.1,11.6');
   const [key, saved] = [...storage.entries()][0];
@@ -1262,7 +1358,7 @@ test('a complete cache saved before midnight retains real remaining days offline
   const cached = await getWeather('48.1,11.6', { forceRefresh: true });
   assert.equal(cached.stale, true);
   const slots = buildForecastSlots(cached, clock);
-  assert.deepEqual(slots.map(day => day.date), ['2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08']);
+  assert.deepEqual(slots.map(day => day.date), ['2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09']);
   assert.deepEqual(slots.map(day => day.available), [true, true, true, false]);
   assert.equal(slots[3].day, undefined, 'the new fourth day has no fabricated temperatures');
   assert.equal(storage.get(key), saved);
@@ -1280,11 +1376,11 @@ for (const provider of ['same-origin', 'weatherapi']) {
     let offline = false;
     let requests = 0;
     const request = async () => { requests += 1; if (offline) throw Error('Offline'); return weather; };
-    const createService = () => new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', `return (${source.slice(start, end)});`)(
+    const createService = () => new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames', forecastHoursBinding(source, 'openMeteoHoursReady', 'Gn') + `return (${source.slice(start, end)});`)(
       query => ({ query }), value => value || 'en',
       { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) }, { now: () => clock },
       provider === 'same-origin', request, async value => { await Promise.resolve(); return { ...value, normalized: true }; },
-      provider === 'weatherapi', request, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS
+      provider === 'weatherapi', request, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
     );
     const initial = await createService()('48.1,11.6', { forceRefresh: true });
     assert.equal(initial.normalized, true);
@@ -1315,18 +1411,18 @@ test('normalization uses a supplied location label and exact coordinates without
   };
   const merge = new Function(`return (${binding('Un', 'Wn')});`)();
   let reverseCalls = 0;
-  const normalize = new Function('Un', '$', 'Hn', `return (${binding('Wn', 'Gn')});`)(
+  const normalize = new Function('Un', '$', 'Hn', `return (${binding('Wn', 'windBearing')});`)(
     merge, async () => { reverseCalls += 1; return { name: 'Reverse city' }; }, async () => null
   );
   const weather = { ...payload('Provider city'), location: { lat: 48, lon: 11 } };
   const exact = { latitude: 48.123456, longitude: 11.654321, name: 'Known district' };
   const { method } = await globalWeatherBindings();
   const request = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'Un',
-    'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS',
-    `return (${method('getCurrentWeather')});`)(
+    'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames',
+    forecastHoursBinding(source, 'openMeteoHoursReady', 'Gn') + `return (${method('getCurrentWeather')});`)(
     explicitMeta => ({ query: '48.123456,11.654321', explicitMeta }), locale => locale,
     undefined, Date, true, async () => weather, normalize, merge,
-    () => true, () => true, WEATHER_REFRESH_INTERVAL_MS
+    () => true, () => true, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
   );
   const normalized = await request(exact);
   assert.equal(reverseCalls, 0);
@@ -1346,8 +1442,8 @@ async function openMeteoNormalizer() {
   const end = source.indexOf(',\n  qn = ', start);
   const condition = { text: 'Cloudy', code: 1006 };
   const number = value => Number(value);
-  return new Function('Gn', 'J', 'Y', 'Cn', 'Tn', 'wn', 'Bn', 'zn', 'Rn', 'Dn', 'En', 'parseWeatherCurrentTime', `return (${source.slice(start, end)});`)(
-    () => null, number, number, number, number, number, () => condition, Date.parse, value => value, () => 'N', number, parseWeatherCurrentTime
+  return new Function('Gn', 'J', 'Y', 'Cn', 'Tn', 'wn', 'Bn', 'zn', 'Rn', 'Dn', 'En', 'parseWeatherCurrentTime', 'windBearing', forecastHoursBinding(source, 'attachOpenMeteoHours', 'openMeteoHoursReady') + `return (${source.slice(start, end)});`)(
+    () => null, number, number, number, number, number, () => condition, Date.parse, value => value, () => 'N', number, parseWeatherCurrentTime, normalizePrecipitationBearing
   );
 }
 
@@ -1454,6 +1550,55 @@ function recoveryVisuals(boundary) {
   return { tree, primary, cloudField, fallback, scene: primary?.props.children.props.children };
 }
 
+test('blizzard ground sits behind snow, survives recovery and disappears for ordinary snow', () => {
+  for (const variant of ['header', 'header-panel']) {
+    const { boundary } = recoveryHarness({ embedded: true, variant });
+    const layers = (current, weatherMeta) => {
+      boundary.props = { ...boundary.props, weatherData: { current, weatherMeta } };
+      return boundary.render().props.children.filter(Boolean);
+    };
+    const ground = child => child.props?.['data-weather-layer'] === 'snow-dunes';
+    const heavy = { condition: { code: 1225, text: 'Heavy snow' } };
+    const blowing = { ...heavy, precipitationForm: 'blizzard' };
+    const first = layers(blowing);
+    assert.ok(first.some(ground));
+    assert.ok(first.findIndex(ground) < first.findIndex(child => child.props?.['data-weather-renderer'] === 'primary'));
+    boundary.lost({ target: {} });
+    assert.equal(layers(blowing).find(ground).props.ref, first.find(ground).props.ref);
+    assert.ok(layers({ condition: { code: 1117 } }).some(ground));
+    assert.ok(layers({}, { precipitationKind: 'blizzard' }).some(ground));
+    assert.ok(layers({}, { weatherCode: 1117 }).some(ground));
+    assert.ok(!layers(heavy).some(ground));
+    assert.ok(!layers({ condition: { code: 1000 } }).some(ground));
+    boundary.componentWillUnmount();
+  }
+});
+
+test('screen cloud refs refresh when selected forecast wind or layer evidence changes', () => {
+  const { boundary, weather } = recoveryHarness({ embedded: true, variant: 'header-panel' });
+  const forecastCloudLayers = {
+    low: 25, mid: 60, high: 0, total: 70, source: 'met-norway-locationforecast',
+    aggregation: 'available-instants-mean', validFrom: '2026-12-11T08:00:00Z', validThrough: '2026-12-11T16:00:00Z',
+  };
+  const weatherMeta = {
+    appearanceTimeMs: Date.parse('2026-12-11T12:00:00Z'), forecastCloudLayers,
+    cloudWindLayers: [{ heightMetres: 850, speedKph: 10, directionDegrees: 270 }, null, null],
+  };
+  const screenRef = meta => boundary.screenCloudRef({ ...weather, weatherMeta: meta });
+  const first = screenRef(weatherMeta);
+  assert.equal(screenRef({ ...weatherMeta, forecastCloudLayers: { ...forecastCloudLayers } }), first);
+  assert.equal(screenRef({ ...weatherMeta, cloudSurfaceWind: { speedKph: 10, directionDegrees: 90 } }), first);
+  const differentWind = { ...weatherMeta, cloudWindLayers: [weatherMeta.cloudWindLayers[0], null,
+    { heightMetres: 7000, speedKph: 10, directionDegrees: 90 }] };
+  const withWind = screenRef(differentWind);
+  assert.notEqual(withWind, first);
+  assert.notEqual(screenRef({ ...differentWind, forecastCloudLayers: { ...forecastCloudLayers, mid: 20 } }), withWind);
+  const missing = { ...weatherMeta, cloudWindLayers: [null, null, null] };
+  const withoutWind = screenRef(missing);
+  assert.notEqual(screenRef({ ...missing, cloudSurfaceWind: { speedKph: 35, directionDegrees: 90 } }), withoutWind);
+  boundary.componentWillUnmount();
+});
+
 test('header startup retains one real cloud field and renders only a healthy Canvas across weather updates', () => {
   const h = recoveryHarness({ embedded: true, variant: 'header-panel' });
   const initial = recoveryVisuals(h.boundary);
@@ -1480,7 +1625,7 @@ test('header startup retains one real cloud field and renders only a healthy Can
   h.boundary.componentWillUnmount(); assert.equal(h.timers.size, 0); assert.equal(h.listeners.size, 0);
 });
 
-test('overcast uses one diffuse surface before and after the first healthy frame', () => {
+test('overcast retains one moving cloud field over its diffuse surface during WebGL recovery', () => {
   for (const [variant, condition] of [
     ['header', { code: 3 }],
     ['header-panel', { code: 1009, text: 'Overcast' }],
@@ -1495,8 +1640,9 @@ test('overcast uses one diffuse surface before and after the first healthy frame
     assert.equal(initial.scene.props.externalClouds, true);
     assert.equal(initial.cloudField.props['data-weather-overcast-deck'], '');
     assert.deepEqual(initial.cloudField.props.children.map(child => child.props.className),
-      ['weather-scene-recovery__overcast-surface']);
+      ['weather-scene-recovery__overcast-surface', 'weather-scene-recovery__clouds']);
     assert.equal(initial.cloudField.props.children[0].props.ref, undefined);
+    assert.equal(typeof initial.cloudField.props.children[1].props.ref, 'function');
     assert.deepEqual(initial.fallback.props.children, []);
     initial.scene.props.onSceneReady(h.weather);
     const ready = recoveryVisuals(h.boundary);
@@ -1504,6 +1650,7 @@ test('overcast uses one diffuse surface before and after the first healthy frame
     assert.equal(ready.primary.props.style.opacity, 1);
     assert.equal(ready.cloudField.props.children[0].props.className, initial.cloudField.props.children[0].props.className);
     assert.equal(ready.fallback, undefined);
+    assert.equal(ready.cloudField.props.children[1].props.ref, initial.cloudField.props.children[1].props.ref);
     h.boundary.lost({ target: {} });
     const lost = recoveryVisuals(h.boundary);
     assert.equal(lost.cloudField.props.children[0].props.className, 'weather-scene-recovery__overcast-surface');
@@ -1692,10 +1839,14 @@ test('scene readiness comes from a rendered frame inside asset Suspense and neve
   assert.ok(end > start);
   let frameCallback;
   const React = { useRef: value => ({ current: value }), useEffect: callback => callback() };
-  const Ready = new Function('React', 'P', `return (${source.slice(start, end)});`)(React, callback => { frameCallback = callback; });
+  let requests = 0;
+  const Ready = new Function('React', 'P', 'N', `return (${source.slice(start, end)});`)(
+    React, callback => { frameCallback = callback; }, select => select({ invalidate: () => { requests++; } })
+  );
   const weatherData = { current: { condition: { code: 1009 } } };
   const calls = [];
   Ready({ weatherData, onSceneReady: value => calls.push(value), recoveryVersion: 0 });
+  assert.equal(requests, 1, 'a static scene schedules its first frame when assets mount');
   let lost = true;
   let invalidations = 0;
   const state = { gl: { getContext: () => ({ isContextLost: () => lost }), info: { render: { frame: 0 } } }, invalidate: () => { invalidations += 1; } };
@@ -1709,6 +1860,12 @@ test('scene readiness comes from a rendered frame inside asset Suspense and neve
   frameCallback(state);
   frameCallback(state);
   assert.deepEqual(calls, [weatherData]);
+  Ready({ weatherData, onSceneReady: value => calls.push(value), recoveryVersion: 1 });
+  assert.equal(requests, 2, 'renderer recovery must not depend on a continuous loop');
+  frameCallback(state);
+  state.gl.info.render.frame++;
+  frameCallback(state);
+  assert.deepEqual(calls, [weatherData, weatherData]);
   const suspense = source.slice(source.indexOf('fallback: null,', source.indexOf('  Scene3D = ')));
   assert.match(suspense, /children: \[\s*\(0, jsxRuntime\.jsx\)\(SceneReady,/);
 });
@@ -1720,14 +1877,16 @@ test('embedded header Canvas skips scroll measurement while retaining native siz
     .flatMap(node => node.declarations).find(node => node.id.name === 'Scene3D');
   assert.ok(declaration);
   const jsx = (type, props) => ({ type, props });
+  let native = false, night = false;
   const dependencies = {
     React: {
       useRef: value => ({ current: value }), useState: value => [value, () => {}],
       useCallback: callback => callback, useEffect() {}, useMemo: callback => callback(), Suspense: 'Suspense',
     },
     jsxRuntime: { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    useHeaderNativeRain: () => false,
-    resolveWeatherScenePhase: () => ({ phase: 'day', starOpacity: 0 }),
+    useHeaderNativeRain: () => native,
+    cloudMotion, weatherConditionType: text => ({ Rain: 'rainy', Snow: 'snowy', Thunderstorm: 'stormy' })[text],
+    resolveWeatherScenePhase: () => ({ phase: night ? 'night' : 'day', starOpacity: night ? 1 : 0 }),
     resolveWeatherSceneLightPosition: () => [0, 30, 50],
     useVisibleSun: () => false,
     createDecorativeSceneEvents: new Function(`${source.match(/function createDecorativeSceneEvents\(\) \{[^]*?\n\}/)[0]} return createDecorativeSceneEvents;`)(),
@@ -1756,6 +1915,25 @@ test('embedded header Canvas skips scroll measurement while retaining native siz
     assert.equal(canvas.props.style.height, '100%', 'the Canvas still follows its container size');
     assert.deepEqual(canvas.props.dpr, [1, 2]);
   }
+  function continuous(text, code, externalClouds = true, variant = 'header') {
+    const weatherData = { current: { condition: { text, code } } };
+    const tree = Scene({ weatherData, embedded: true, variant, externalClouds });
+    return tree.props.children[0].props.children[0].props.continuous;
+  }
+  assert.equal(continuous('Clear', 1000, false), false);
+  assert.equal(continuous('Overcast', 1009), false);
+  assert.equal(continuous('Partly cloudy', 1003), false);
+  assert.equal(continuous('Partly cloudy', 1003, false), true, 'internal clouds need frames');
+  assert.equal(continuous('Rain', 1183), true);
+  native = 'rain';
+  assert.equal(continuous('Rain', 1183), false);
+  assert.equal(continuous('Thunderstorm', 1273), true, 'lightning remains animated during native rain');
+  assert.equal(continuous('Snow', 1210), true);
+  native = 'mixed';
+  assert.equal(continuous('Snow', 1210), false);
+  night = true;
+  assert.equal(continuous('Clear', 1000), true, 'preview stars remain animated');
+  assert.equal(continuous('Clear', 1000, true, 'header-panel'), false, 'the panel has no WebGL star layer');
 });
 
 test('weather frame limiter pauses hidden scenes and resumes one preserved timeline', async t => {
@@ -1764,7 +1942,7 @@ test('weather frame limiter pauses hidden scenes and resumes one preserved timel
   const declaration = ast.body.filter(node => node.type === 'VariableDeclaration')
     .flatMap(node => node.declarations).find(node => node.id.name === 'AnimationFrameLimiter');
   assert.ok(declaration);
-  const create = ({ intersection = true, mutation = true, hidden = false, hiddenHeader = false, hasTopRow = true, siteLoading = false } = {}) => {
+  const create = ({ intersection = true, mutation = true, hidden = false, hiddenHeader = false, hasTopRow = true, siteLoading = false, precipitation = false, reduced = false, continuous = true, weatherMotion = false } = {}) => {
     const frames = new Map(), documentListeners = new Map(), windowListeners = new Map(), refs = [];
     let frameId = 0, invalidations = 0, cleanup, intersectionCallback, observed, disconnected = false;
     let headerStateCallback, headerStateTarget, headerStateOptions, headerStateDisconnected = false;
@@ -1772,7 +1950,7 @@ test('weather frame limiter pauses hidden scenes and resumes one preserved timel
     const headerTopRow = {};
     const header = { querySelector: () => hasTopRow ? headerTopRow : null };
     const host = { closest: () => header, dataset: {}, hasAttribute: () => false };
-    const canvas = { isConnected: true, closest: () => null, getRootNode: () => ({ host }) };
+    const canvas = { isConnected: true, dataset: { weatherPrecipitationMotion: precipitation ? 'active' : undefined }, closest: () => null, getRootNode: () => ({ host }) };
     const bodyClasses = new Set(hiddenHeader ? ['hide-header'] : []);
     const entranceClasses = new Set(siteLoading ? ['site-loading'] : []);
     const document = {
@@ -1783,7 +1961,7 @@ test('weather frame limiter pauses hidden scenes and resumes one preserved timel
       removeEventListener: type => documentListeners.delete(type),
     };
     const window = {
-      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      matchMedia: query => ({ matches: reduced && query.includes('prefers-reduced-motion'), addEventListener() {}, removeEventListener() {} }),
       requestAnimationFrame: callback => { frames.set(++frameId, callback); return frameId; },
       cancelAnimationFrame: id => frames.delete(id),
       addEventListener: (type, callback) => windowListeners.set(type, callback),
@@ -1807,7 +1985,7 @@ test('weather frame limiter pauses hidden scenes and resumes one preserved timel
       `return (${source.slice(...declaration.init.range)});`)(
       React, () => ({ invalidate: () => { invalidations += 1; }, gl: { domElement: canvas } }), window, document, Observer, HeaderStateObserver
     );
-    Limiter({ targetFps: 30 });
+    Limiter({ targetFps: 30, continuous, weatherMotion });
     return {
       frames, document, canvas, host, header, headerTopRow, documentListeners, windowListeners, headerStateTargets,
       get invalidations() { return invalidations; }, get last() { return refs[0].current.last; },
@@ -1829,6 +2007,66 @@ test('weather frame limiter pauses hidden scenes and resumes one preserved timel
       },
     };
   };
+
+  await t.test('an empty header repaints once on reveal without a standing RAF', () => {
+    const h = create({ continuous: false, siteLoading: true });
+    assert.equal(h.invalidations, 0);
+    h.entranceLoading(false);
+    h.headerMutation();
+    h.intersect(true);
+    assert.equal(h.invalidations, 1);
+    h.visibility(true);
+    h.visibility(false);
+    assert.equal(h.invalidations, 2);
+    h.intersect(false);
+    h.intersect(true);
+    assert.equal(h.invalidations, 3);
+    h.pageshow();
+    assert.equal(h.invalidations, 4);
+    assert.equal(h.frames.size, 0);
+    h.dispose();
+    h.headerMutation();
+    assert.equal(h.invalidations, 4);
+  });
+
+  await t.test('moving internal clouds follow changing refresh rates without an extra timer', () => {
+    const h = create({ weatherMotion: true });
+    let count = 0, time = 0;
+    for (const hz of [60, 120, 48, 144, 30, 240]) {
+      for (let i = 0; i < 10; i++) {
+        time += 1000 / hz;
+        h.fire(time);
+        assert.equal(h.invalidations, ++count);
+        assert.equal(h.frames.size, 1);
+      }
+    }
+    h.dispose();
+  });
+
+  await t.test('active precipitation follows the display, reduced motion stays at most 30 Hz, and both pause in the background', () => {
+    for (const hz of [24, 30, 48, 60, 75, 90, 120, 144, 165, 240]) {
+      for (const reduced of [false, true]) {
+        const h = create({ precipitation: true, reduced });
+        const expected = reduced ? Math.min(hz, 30) : hz;
+        for (let tick = 0; tick < hz; tick++) {
+          const previous = h.invalidations;
+          h.fire(Math.round(tick * 1000 / hz));
+          if (hz % expected === 0) assert.equal(h.invalidations - previous, Number(tick % (hz / expected) === 0));
+        }
+        assert.equal(h.invalidations, expected, `${hz} Hz, reduced=${reduced}`);
+        h.intersect(false);
+        assert.equal(h.frames.size, 0);
+        h.intersect(true);
+        assert.equal(h.frames.size, 1);
+        h.visibility(true);
+        assert.equal(h.frames.size, 0);
+        h.visibility(false);
+        h.fire(5000);
+        assert.equal(h.invalidations, expected + 1);
+        h.dispose();
+      }
+    }
+  });
 
   await t.test('offscreen headers stop frames, preserve their clock and resume without duplicates', () => {
     const h = create();
@@ -2159,10 +2397,10 @@ test('the weather request uses only the selected IANA hint and preserves the ser
   assert.equal(actual.location.lat, 0); assert.equal(actual.location.lon, 0);
   assert.equal(actual.location.tz_id, 'Australia/Sydney'); assert.equal(actual.weatherMeta.timezone, 'Australia/Sydney');
   const calls = [];
-  const request = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', `return (${method('getCurrentWeather')});`)(
+  const request = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames', `const openMeteoHoursReady = ${code('openMeteoHoursReady')}; return (${method('getCurrentWeather')});`)(
     Pn, value => value, undefined, Date, true,
     async (query, options) => { calls.push({ query, options }); return payload('Selected place'); }, async value => value,
-    false, null, null, () => false, () => false, () => Error('location'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS
+    false, null, null, () => false, () => false, () => Error('location'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
   );
   await request({ latitude: 35.6762, longitude: 139.6503, timezone: 'Asia/Tokyo' }, { locale: 'en', forceRefresh: true, timezone: 'Europe/Berlin' });
   assert.equal(calls[0].options.timezone, 'Asia/Tokyo');
@@ -2200,4 +2438,27 @@ test('all geocoder rows reject absent or invalid coordinates and retain real zer
   );
   const rows = await fetch('Place', 'en');
   assert.equal(rows.length, 1); assert.equal(rows[0].name, 'Zero'); assert.equal(rows[0].latitude, 0); assert.equal(rows[0].longitude, 0);
+});
+
+test('the header and its frame loop use the reported snowfall even with a localized label', async () => {
+  const source = await readFile(new URL('scene.mjs', sourceDirectory), 'utf8');
+  const start = source.indexOf('function sceneHasHail(');
+  const end = source.indexOf('function useScenePrecipitation(', start);
+  assert.ok(start >= 0 && end > start);
+  const classify = new Function('classifyCondition', 'snowPrecipitationProfile',
+    source.slice(start, end) + '\nreturn weatherConditionType;')(
+    text => text === 'Thunderstorm' ? 'stormy' : 'cloudy', snowPrecipitationProfile);
+  const effect = (code, text, precipitationForm) => {
+    const weather = { current: { condition: { code, text }, precipitationForm } };
+    return classify(text, weather, cloudMotion.resolveCloudAppearance(weather));
+  };
+  for (const text of ['Сильный снег', 'Сильний сніг', 'Starker Schneefall', 'Heavy snow']) {
+    assert.equal(effect(1225, text), 'snowy');
+  }
+  assert.equal(effect(1213, 'Снег'), 'snowy');
+  assert.equal(effect(73, 'Снег'), 'snowy');
+  assert.equal(effect(1009, 'Пасмурно', 'wet-snow'), 'snowy');
+  assert.equal(effect(1009, 'Пасмурно'), 'cloudy');
+  assert.equal(effect(1183, 'Дождь'), 'rainy');
+  assert.equal(effect(1276, 'Thunderstorm', 'hail'), 'stormy');
 });

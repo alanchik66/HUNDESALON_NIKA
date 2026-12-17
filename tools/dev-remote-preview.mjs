@@ -2,7 +2,6 @@ import { spawn, execFileSync } from 'node:child_process';
 import { timingSafeEqual } from 'node:crypto';
 import { readFile, writeFile, appendFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -242,6 +241,13 @@ export async function createRemoteGateway({
       response.writeHead(403).end('Forbidden');
       return;
     }
+    if (response.destroyed) return;
+    const transfer = new AbortController();
+    const disconnect = () => {
+      if (!response.writableFinished) transfer.abort();
+    };
+    response.once('close', disconnect);
+    let deadline;
     try {
       const requestHeaders = { 'Accept-Encoding': 'identity' };
       for (const name of ['range', 'if-range']) {
@@ -280,20 +286,21 @@ export async function createRemoteGateway({
       }
       const upstreamOrigin = bridgeWeather || bridgeVisitorRead ? publicSiteOrigin : useMediaOrigin ? media.baseUrl : website.baseUrl;
       const mediaResponse = [siteMediaPath, siteComparisonsPath].includes(url.pathname) && upstreamUrl.searchParams.has('id');
-      // Large media can take longer than the Pages API deadline once the body starts streaming.
-      const mediaController = mediaResponse ? new AbortController() : null;
-      let headerDeadline;
-      if (mediaController) {
-        headerDeadline = setTimeout(() => mediaController.abort(), 30000);
-        response.once('close', () => mediaController.abort());
-      }
+      // One controller for the entire transfer. A phone may close its connection
+      // before fetch returns headers, or while the body is under backpressure.
+      deadline = setTimeout(() => transfer.abort(), isPagesApi ? 30000 : 120000);
       const upstream = await fetch(`${upstreamOrigin}${upstreamUrl.pathname}${upstreamUrl.search}`, {
         method: request.method,
         headers: requestHeaders,
         redirect: 'manual',
-        // Static streams need room for phone backpressure after headers have been sent.
-        signal: mediaController?.signal ?? AbortSignal.timeout(isPagesApi ? 30000 : 120000),
-      }).finally(() => clearTimeout(headerDeadline));
+        signal: transfer.signal,
+      });
+      // Media only has a header deadline. Keep API and static deadlines until EOF.
+      if (mediaResponse) clearTimeout(deadline);
+      if (response.destroyed) {
+        await upstream.body?.cancel();
+        return;
+      }
       const responseHeaders = {
         'Content-Type': upstream.headers.get('content-type') ||
           (upstream.status >= 400 ? 'text/plain; charset=utf-8' : 'application/octet-stream'),
@@ -336,10 +343,14 @@ export async function createRemoteGateway({
       }
       response.writeHead(upstream.status, responseHeaders);
       if (request.method === 'HEAD' || !upstream.body) response.end();
-      else await pipeline(Readable.fromWeb(upstream.body), response);
+      else await pipeline(upstream.body, response, { signal: transfer.signal });
     } catch {
-      if (!response.headersSent) response.writeHead(502);
-      response.end();
+      if (response.destroyed || response.writableEnded) return;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(502).end();
+    } finally {
+      clearTimeout(deadline);
+      response.off('close', disconnect);
     }
   };
   const server = createServer((request, response) => {

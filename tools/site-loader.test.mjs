@@ -185,7 +185,7 @@ test('restricted session storage cannot prevent the first entrance or fail-open'
   assert.equal(page.root.dataset.siteReady, 'true');
 });
 
-test('the paw atlas and shared critical weather graph are awaited; the complete entrance is removed immediately', async () => {
+test('the paw atlas is awaited while the weather graph warms in parallel; the complete entrance is removed immediately', async () => {
   let releaseAtlas, releaseWeather;
   const steps = [];
   const pawScene = { mount(stage) {
@@ -211,6 +211,67 @@ test('the paw atlas and shared critical weather graph are awaited; the complete 
   assert.equal(page.document.querySelectorAll('#preloader').length, 0);
   page.window.dispatchEvent(new Event('pagehide'));
   assert.deepEqual(steps, ['mount', 'stop', 'dispose'], 'a completed entrance does not restart or dispose twice');
+});
+
+test('a pending weather graph never blocks a fully prepared page', async () => {
+  let rejectWeather;
+  const page = harness({ criticalAssets: () => new Promise((_, reject) => { rejectWeather = reject; }) });
+  page.domReady();
+  await flush();
+  assert.equal(page.root.dataset.siteReadyReason, 'ready');
+  assert.equal(page.window.NikaSiteLoader.active, false);
+  assert.equal(page.document.querySelectorAll('#preloader').length, 0);
+  assert.equal(page.timers.size, 0);
+  rejectWeather(new Error('Weather offline'));
+  await flush();
+  assert.equal((await page.window.NikaSiteLoader.ready).failedResources.length, 0);
+});
+
+test('a parsed home hero is unmasked while footer scripts are pending and never covered again', async () => {
+  let stops = 0;
+  let stopAtlas;
+  const page = harness({ pawScene: { mount: () => ({
+    ready: new Promise(resolve => { stopAtlas = resolve; }),
+    stop() { stops++; stopAtlas(false); },
+  }) } });
+  page.document.querySelector = selector => selector === 'main > .hero .hero-photo-img' ? {} : null;
+  page.advance(1000);
+  assert.equal(page.window.NikaSiteLoader.active, false);
+  assert.equal(page.root.classList.contains('site-loading'), false);
+  assert.equal(page.document.querySelectorAll('#preloader').length, 0);
+  assert.equal(page.root.dataset.siteReady, undefined);
+  page.domReady();
+  const result = await page.window.NikaSiteLoader.ready;
+  assert.equal(result.reason, 'ready');
+  assert.equal(stops, 1);
+});
+
+test('a late font cannot hide readable content or falsely settle the readiness promise', async () => {
+  let resolveFonts;
+  const page = harness({ fonts: { ready: new Promise(resolve => { resolveFonts = resolve; }) } });
+  page.domReady();
+  await flush();
+  page.advance(1000);
+  assert.equal(page.root.classList.contains('site-loading'), false);
+  assert.equal(page.window.NikaSiteLoader.active, false);
+  assert.equal(page.root.dataset.siteReady, undefined);
+  resolveFonts();
+  assert.equal((await page.window.NikaSiteLoader.ready).reason, 'ready');
+  assert.equal(page.timers.size, 0);
+});
+
+test('the visual deadline still waits for price content, including a delayed render', async () => {
+  const page = harness({ price: true, fonts: { ready: new Promise(() => {}) } });
+  page.domReady();
+  page.advance(3000);
+  await flush();
+  assert.equal(page.window.NikaSiteLoader.active, true);
+  page.root.dataset.priceReady = 'true';
+  page.window.dispatchEvent(new Event('site:page-ready'));
+  await flush();
+  assert.equal(page.window.NikaSiteLoader.active, false);
+  assert.equal(page.root.dataset.siteReady, undefined);
+  page.window.NikaSiteLoader.finish();
 });
 
 test('a stuck atlas or weather import cannot extend the entrance deadline', async () => {
@@ -614,7 +675,7 @@ test('source previews insert version-matched classic dependencies in execution o
   assert.equal(head.children.length, 3);
 });
 
-function criticalWeatherHarness(api, meteorModules = () => Promise.resolve()) {
+function criticalWeatherHarness(api, meteorModules = () => Promise.resolve(), placement = () => Promise.resolve()) {
   const shell = readFileSync(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
   const start = shell.indexOf('  function loadHeaderWeatherWidgetLoader(');
   const end = shell.indexOf('  function enhanceHeaderWeatherCloudRenderer(', start);
@@ -627,10 +688,22 @@ function criticalWeatherHarness(api, meteorModules = () => Promise.resolve()) {
     querySelector: () => head.children.find(element => !element.removed),
   };
   const window = { Weather3DWidget: api };
-  const context = { window, document, getHeaderWeatherHost: () => host, loadHeaderWeatherMeteorModules: meteorModules, Promise };
+  const context = { window, document, getHeaderWeatherHost: () => host, loadHeaderWeatherMeteorModules: meteorModules, loadHeaderWeatherPlacement: placement, Promise };
   vm.runInNewContext(`let headerWeatherLoaderPromise = null;\n${shell.slice(start, end)}\nwindow.prepare = prepareCriticalAssets;`, context);
   return { window, document };
 }
+
+test('weather warmup waits for placement and lets the next attempt recover after a load failure', async () => {
+  let attempts = 0;
+  const page = criticalWeatherHarness({
+    load: async () => ({ preloadScene: async () => {} }),
+  }, undefined, async () => {
+    if (++attempts === 1) throw new Error('placement unavailable');
+  });
+  await assert.rejects(page.window.prepare(), /placement unavailable/);
+  await page.window.prepare();
+  assert.equal(attempts, 2);
+});
 
 test('critical weather warmup reuses one common scene import without mounting or fetching weather', async () => {
   let imports = 0, sceneImports = 0, releaseScene, releaseMeteors, meteorImports = 0, settled = false;

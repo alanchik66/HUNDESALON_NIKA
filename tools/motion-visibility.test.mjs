@@ -5,6 +5,45 @@ import postcss from 'postcss';
 import { parse } from 'acorn';
 import { installMotionVisibility, installScrollAnimationBudget, installScrollFrameBudget } from '../assets/js/motion-visibility.js';
 
+test('the mobile weather curtain suspends navigation highlights and the SVG filter until visible', async () => {
+  const source = await readFile(new URL('../assets/js/nav-plasma.js', import.meta.url), 'utf8');
+  const listeners = new Map(), frames = new Map();
+  let next = 0, expanded = false, paused = false;
+  const addEventListener = (name, handler) => listeners.set(name, handler);
+  const compact = { matches: true, addEventListener };
+  const filter = { pauseAnimations() { paused = true; }, unpauseAnimations() { paused = false; } };
+  const doc = { hidden: false, addEventListener, getElementById: () => filter,
+    body: { classList: { contains: name => expanded && name === 'header-weather-expanded' } } };
+  const window = { matchMedia: () => compact, addEventListener };
+  const begin = source.indexOf('  const allTouchPoints =');
+  const end = source.indexOf('  const removeTouchPoints =', begin);
+  assert.ok(begin > 0 && end > begin);
+  const start = new Function('document', 'window', 'requestAnimationFrame', 'cancelAnimationFrame',
+    source.slice(begin, end) + '\nallTouchPoints.push({ _active: true, _isCursor: true }); return startTouchLoop;')(
+    doc, window, fn => { frames.set(++next, fn); return next; }, id => frames.delete(id));
+  start();
+  assert.equal(frames.size, 1);
+  expanded = true;
+  listeners.get('site-shell:weather-toggle')();
+  start();
+  assert.equal(frames.size, 0);
+  assert.equal(paused, true);
+  compact.matches = false;
+  listeners.get('change')();
+  assert.equal(frames.size, 1, 'a visible desktop header resumes even with an open forecast');
+  assert.equal(paused, false);
+  doc.hidden = true;
+  listeners.get('visibilitychange')();
+  expanded = false;
+  listeners.get('site-shell:weather-toggle')();
+  assert.equal(frames.size, 0);
+  doc.hidden = false;
+  listeners.get('visibilitychange')();
+  listeners.get('site-shell:weather-ready')();
+  assert.equal(frames.size, 1, 'resume only once');
+  assert.equal(paused, false);
+});
+
 const mainSource = await readFile(new URL('../assets/js/main.js', import.meta.url), 'utf8');
 const mainAst = parse(mainSource, { ecmaVersion: 'latest', sourceType: 'script' });
 const mainRegistration = mainAst.body.find(node => node.type === 'ExpressionStatement'
@@ -303,6 +342,20 @@ function scrollAnimationFixture(options) {
     touchEnd() { h.emit('document', 'touchend', { isTrusted: true, touches: [] }); },
   });
 }
+
+test('an open weather menu coalesces page animation scans until close', () => {
+  const h = scrollAnimationFixture();
+  const controller = installScrollAnimationBudget(h.document, h.window);
+  h.modal('header-weather-expanded', true);
+  const before = h.queries();
+  h.emit('window', 'site-shell:weather-ready');
+  h.elapse(0);
+  assert.equal(h.queries(), before);
+  h.modal('header-weather-expanded', false);
+  h.elapse(0);
+  assert.ok(h.queries() > before);
+  controller.disconnect();
+});
 
 test('native price scroll holds cached decorative loops after load and restores authored rates', () => {
   const h = scrollAnimationFixture({ pendingLoader: true });

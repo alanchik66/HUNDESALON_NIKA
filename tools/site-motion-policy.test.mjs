@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import postcss from 'postcss';
+import { MENU_CONTOUR_COLORS, MENU_CONTOUR_STYLES, MENU_CONTOUR_TIMING } from '../assets/js/menu-contour.js';
 
 const filenames = ['style.css', 'page-modules.css', 'ai-chat.css', 'shop.css', 'social-page.css', 'telegram-menu.css', 'price-booking-flow.css', 'reviews-page.css'];
 const stylesheet = async filename => postcss.parse(await readFile(new URL(`../assets/css/${filename}`, import.meta.url), 'utf8'));
@@ -45,6 +46,51 @@ test('scroll arrows retain their directional bounce, mobile rhythm and interacti
   assert.equal(declaration(rulesFor(root, '.price-scroll-controls [data-price-scroll=\'top\'] .site-icon-arrow')[0], '--arrow-rotate'), 'rotate(180deg)');
   assert.equal(declaration(rulesFor(root, '.site-scroll-root.site-scroll-active ~ .price-scroll-controls').at(-1), '--scroll-control-opacity'), '0.7');
   assert.equal(declaration(rulesFor(root, '.price-scroll-controls button:is(:active, :focus-visible)').at(-1), '--scroll-control-opacity'), '1');
+});
+
+test('social controls keep a shorter, finer top edge and the original bottom edge on one RGB canvas', async () => {
+  const root = await stylesheet('style.css');
+  const [shared, line] = root.nodes.filter(rule => rule.type === 'rule' &&
+    rule.selectors.includes('.social-bar::before') && rule.selectors.includes('.social-bar::after'));
+  const [upper] = rulesFor(root, '.social-bar::before');
+  const [lower] = rulesFor(root, '.social-bar::after');
+  assert.equal(declaration(upper, 'top'), 'var(--social-divider-inset, 0px)');
+  assert.equal(declaration(lower, 'bottom'), declaration(upper, 'top'));
+  assert.ok(shared.selectors.includes('.social-bar > canvas.social-divider-edges'));
+  assert.equal(declaration(shared, 'position'), 'absolute');
+  assert.equal(declaration(shared, 'inset-inline'), '0');
+  assert.equal(declaration(shared, 'pointer-events'), 'none');
+  const retina = root.nodes.find(rule => rule.name === 'media' && rule.params === '(resolution >= 2dppx)' &&
+    rule.nodes.some(child => child.selectors?.includes('.social-bar::before')))
+    .nodes.find(rule => rule.selectors?.includes('.social-bar::after') && rule.selectors.includes('.social-bar::before'));
+  assert.equal(declaration(retina, 'transform'), 'scaleY(0.3)');
+  const [canvas] = rulesFor(root, '.social-bar > canvas.social-divider-edges');
+  assert.match(declaration(shared, '--divider-top'), /transparent 3%, rgb\(0 0 0 \/ 55%\) 12% 88%, transparent 97%/);
+  assert.equal(declaration(shared, '--divider-bottom'), 'linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent)');
+  assert.equal(declaration(canvas, '--divider-mask').replace(/\s+/g, ' '),
+    'var(--divider-top) top / 100% 50% no-repeat, var(--divider-bottom) bottom / 100% 50% no-repeat');
+  for (const prefix of ['', '-webkit-']) {
+    assert.equal(declaration(canvas, prefix + 'mask'), 'var(--divider-mask)');
+    assert.equal(declaration(upper, prefix + 'mask-image'), 'var(--divider-top)');
+    assert.equal(declaration(lower, prefix + 'mask-image'), 'var(--divider-bottom)');
+  }
+  for (const edge of [upper, lower]) {
+    assert.ok(edge.nodes.every(node => ['top', 'bottom', 'transform-origin', 'mask-image', '-webkit-mask-image'].includes(node.prop)));
+  }
+  assert.equal(declaration(line, 'content'), "''");
+  assert.equal(declaration(line, 'height'), '1px');
+  assert.equal(declaration(line, 'box-shadow'), undefined);
+  assert.match(declaration(line, 'background'), /var\(--social-rgb-stops,/);
+  const animation = declaration(line, 'animation');
+  assert.match(animation, /social-divider-flow var\(--social-rgb-cycle,/);
+  assert.match(animation, /social-divider-hue var\(--social-rgb-hue,/);
+  const palette = postcss.parse(MENU_CONTOUR_STYLES).nodes.find(rule =>
+    rule.type === 'rule' && rule.selectors.includes('.header .social-bar'));
+  assert.ok(palette?.selectors.includes('.weather-forecast-card__rim'), 'forecast and social edges use the same palette and clock');
+  assert.equal(declaration(palette, '--social-rgb-stops'), MENU_CONTOUR_COLORS.join(', '));
+  assert.equal(declaration(palette, '--social-rgb-cycle'), `${MENU_CONTOUR_TIMING.cycleMs}ms`);
+  assert.equal(declaration(palette, '--social-rgb-hue'), `${MENU_CONTOUR_TIMING.hueMs}ms`);
+  assert.equal(declaration(rulesFor(root, '.header .social-bar-inner').at(-1), 'min-height'), '44px');
 });
 
 test('mobile social rollout and continuous wave preserve their original time and rotation', async () => {

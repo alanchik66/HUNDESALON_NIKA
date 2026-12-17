@@ -31,25 +31,51 @@ async function assertOpeningLayout(dialog, width, height) {
     assert.ok(rect.x >= -1 && rect.y >= -1 && rect.x + rect.width <= width + 1 && rect.y + rect.height <= height + 1,
       `The layout stays inside the ${width}×${height} viewport: ${JSON.stringify(rect)}`);
   }
-  assert.ok(width <= 640 ? frame.y + frame.height <= card.y + 1 : frame.x + frame.width <= card.x + 1,
+  assert.ok(frame.y + frame.height <= card.y + 1 || frame.x + frame.width <= card.x + 1,
     'The card does not overlap the portrait');
+  await assertSocialButtons(dialog, width, height);
+}
+
+async function assertSocialButtons(dialog, width, height) {
+  const links = dialog.locator('.booking-opening-notice__social a');
+  assert.equal(await links.count(), 7);
+  const boxes = await links.evaluateAll(items => Promise.all(items.map(async link => {
+    const icon = link.querySelector('i');
+    const source = getComputedStyle(icon).backgroundImage.match(/url\(["']?([^"')]+)["']?\)/)?.[1];
+    if (!source) throw new Error('Social icon missing on ' + link.getAttribute('href'));
+    const image = new Image();
+    image.src = source;
+    await image.decode();
+    const rect = link.getBoundingClientRect();
+    return {
+      left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+      width: rect.width, height: rect.height,
+      hit: link.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)),
+    };
+  })));
+  for (const [index, box] of boxes.entries()) {
+    assert.ok(box.hit && box.width >= 43.9 && box.height >= 43.9 &&
+      box.left >= 0 && box.right <= width && box.top >= 0 && box.bottom <= height,
+    `Social control ${index} at ${width}×${height}: ${JSON.stringify(box)}`);
+  }
 }
 
 async function assertOpeningRims(dialog) {
-  const rims = dialog.locator('[data-opening-contour] > .opening-rim');
-  assert.equal(await rims.count(), 2);
-  assert.equal(await dialog.locator('canvas.site-menu-contour').count(), 0);
-  for (const rim of await rims.all()) {
+  assert.equal(await dialog.locator('.opening-rim').count(), 0);
+  for (const selector of ['.opening-card', '.opening-button-contour']) {
+    const rim = dialog.locator(selector + '[data-menu-contour="ready"] > canvas.site-menu-contour');
+    await rim.waitFor({ state: 'visible' });
     assert.equal(await rim.getAttribute('aria-hidden'), 'true');
-    const stroke = rim.locator('rect');
-    assert.match(await stroke.evaluate(el => getComputedStyle(el).animationName), /opening-rim-travel/);
-    await stroke.evaluate(async el => {
-      const before = getComputedStyle(el).strokeDashoffset;
-      for (let i = 0; i < 30 && getComputedStyle(el).strokeDashoffset === before; i++) {
+    assert.equal(await rim.evaluate(canvas => getComputedStyle(canvas).pointerEvents), 'none');
+    const moved = await rim.evaluate(async canvas => {
+      const before = canvas.toDataURL();
+      for (let frame = 0; frame < 60; frame++) {
         await new Promise(requestAnimationFrame);
+        if (frame % 3 === 2 && before !== canvas.toDataURL()) return true;
       }
-      if (getComputedStyle(el).strokeDashoffset === before) throw new Error('Opening rim did not move');
-    });
+      return false;
+    }, undefined, { timeout: 15000 });
+    assert.ok(moved, selector + ' should paint different frames');
   }
 }
 
@@ -99,7 +125,7 @@ try {
     }
     if (!url.pathname.startsWith('/assets/')) return route.abort();
     if (url.searchParams.get('v') === assetVersion) versionedAssets.add(url.pathname);
-    const mime = { js: 'text/javascript', css: 'text/css', webp: 'image/webp' }[url.pathname.split('.').at(-1)];
+    const mime = { js: 'text/javascript', css: 'text/css', webp: 'image/webp', png: 'image/png' }[url.pathname.split('.').at(-1)];
     if (!mime) return route.abort();
     try {
       return await route.fulfill({ contentType: mime, body: await readFile('.' + url.pathname) });
@@ -110,14 +136,15 @@ try {
   });
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
-  for (const [width, height] of [[320, 568], [390, 844], [1440, 900]]) {
+  const viewports = [[320, 480], [320, 568], [390, 844], [480, 320], [568, 320], [768, 540], [844, 390], [1440, 900]];
+  for (const [width, height] of viewports) {
     await page.setViewportSize({ width, height });
     for (const locale of ['de', 'ru', 'en', 'uk']) {
       for (level of [0, 100]) {
         await page.goto(origin + '/' + locale + '/onlayn-bronirovanie');
         const dialog = page.locator('dialog:modal');
         await dialog.waitFor();
-        assert.equal(await page.locator('dialog a:focus').count(), 1);
+        assert.equal(await dialog.locator('.opening-button-contour a:focus').count(), 1);
         await assertOpeningLayout(dialog, width, height);
         assert.deepEqual(await page.evaluate(() => document.getAnimations().map(a => [a.animationName, a.effect.target?.nodeName, a.effect.pseudoElement])), []);
         if (width === 390 && locale === 'ru') await page.screenshot({ path: out + '/ru-' + level + '.png' });
@@ -136,10 +163,10 @@ try {
   await page.goto(origin + '/ru/onlayn-bronirovanie');
   const notice = page.locator('dialog');
   await assertOpeningRims(notice);
-  for (const file of ['css/style.css', 'css/opening-material.css', 'js/opening-notice.js', 'js/nav-plasma.js']) {
+  for (const file of ['css/style.css', 'css/opening-material.css', 'js/opening-notice.js', 'js/nav-plasma.js', 'js/menu-contour.js']) {
     assert.ok(versionedAssets.has('/assets/' + file), 'The notice requested a versioned ' + file);
   }
-  const home = notice.locator('a');
+  const home = notice.locator('.opening-button-contour a');
   await notice.locator('h1').tap();
   await page.screenshot({ path: out + '/mobile-whole-photo.png' });
   await assertFirstOpeningTouch(home, cdp);
@@ -168,20 +195,20 @@ try {
     }
   }
   await page.keyboard.press('Tab');
-  await notice.locator('a').focus();
+  await home.focus();
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await notice.locator('.opening-card > .opening-rim').waitFor({ state: 'hidden' });
+  await notice.locator('canvas.site-menu-contour').first().waitFor({ state: 'detached' });
   await home.locator('.nav-plasma--active').waitFor({ state: 'detached' });
   for (const background of ['white', 'black']) {
     await page.evaluate(color => document.body.style.setProperty('background', color, 'important'), background);
-    assert.equal(await notice.locator('a').isVisible(), true);
+    assert.equal(await home.isVisible(), true);
     if (process.env.OPENING_RECORD) {
       const copy = notice.locator('p');
       await copy.evaluate(el => { el.style.color = 'transparent'; });
       await copy.screenshot({ path: out + '/background-' + background + '.png' });
       await copy.evaluate(el => el.style.removeProperty('color'));
     }
-    assert.equal(await notice.locator('a').evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
+    assert.equal(await home.evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
     assert.equal(await notice.locator('.opening-card').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(8, 15, 13, 0.576)');
   }
   const tile = page.locator('.service-card[data-opening-material]');
@@ -199,7 +226,7 @@ try {
   assert.equal(page.url(), origin + '/ru/prays-list');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await cdp.send('Emulation.setEmulatedMedia', { features: [] });
-  for (const [width, height] of [[320, 568], [390, 844], [1440, 900]]) {
+  for (const [width, height] of viewports) {
     await page.setViewportSize({ width, height });
     const dialog = page.locator('dialog:modal');
     await assertOpeningLayout(dialog, width, height);
@@ -257,7 +284,7 @@ try {
   await page.locator('#material-save').click();
   await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Сохранено'));
   assert.deepEqual(writes, [100, 0]);
-  console.log('48 closed layouts, 8 open booking flows, price entry, reduced transparency, keyboard dismissal and owner preview/save/reset passed.');
+  console.log('Closed layouts at ' + viewports.length + ' sizes, social controls, 8 open booking flows, price entry, reduced transparency, keyboard dismissal and owner preview/save/reset passed.');
 } finally {
   await browser.close();
 }

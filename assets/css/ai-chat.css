@@ -1452,6 +1452,15 @@ body.light .hn-ai-launcher-label {
   }
 }
 
+@media (any-pointer: coarse), (max-width: 1000px) {
+  .hn-ai-input-wrap textarea,
+  .hn-ai-registration-form input:not([type='checkbox']),
+  .hn-ai-emoji-search,
+  .hn-ai-gif-search {
+    font-size: max(16px, 1rem, calc(0.94rem + var(--hn-ai-font-adjust)));
+  }
+}
+
 @media (max-width: 560px) {
   .hn-ai-chat {
     right: max(0.75rem, env(safe-area-inset-right));
@@ -1555,13 +1564,6 @@ body.light .hn-ai-launcher-label {
     padding-right: 0.58rem;
     padding-bottom: max(0.48rem, env(safe-area-inset-bottom));
     padding-left: 0.58rem;
-  }
-
-  .hn-ai-input-wrap textarea,
-  .hn-ai-registration-form input:not([type='checkbox']),
-  .hn-ai-emoji-search,
-  .hn-ai-gif-search {
-    font-size: max(1rem, calc(0.94rem + var(--hn-ai-font-adjust)));
   }
 
   .hn-ai-emoji-picker,

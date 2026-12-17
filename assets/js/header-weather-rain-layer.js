@@ -1,69 +1,107 @@
-const glassUrl = new URL('./weather-rain-glass.js', import.meta.url);
-glassUrl.search = new URL(import.meta.url).search;
-const { paintRainGlass } = await import(glassUrl.href);
+const motionUrl = new URL('./weather-precipitation-motion.js', import.meta.url);
+const assetVersion = new URL(import.meta.url).search;
+motionUrl.search = assetVersion;
+const waterUrl = new URL('./weather-water-optics.js', import.meta.url);
+waterUrl.search = new URL(import.meta.url).search;
+const [{ CELL, paintRainAfterimage, paintAirborneDrop, waterHighlights }, { drawHailstone, hailParticleDiameter, hailScreenDiameter, hailSizeMm, normalizePrecipitationWind,
+  rainDensityTier, rainExposureSeconds, reducedRainSpeedRatio, samplePrecipitationVelocity, snowSize, snowTumble }] =
+  await Promise.all([import(waterUrl.href), import(motionUrl.href)]);
 
 const MAX_DPR = 3;
 const AIR_PIXEL_BUDGET = 1300000;
-const GLASS_PIXEL_BUDGET = 1750000;
-const FRAME_MS = 1000 / 30;
-const GENTLE_FRAME_MS = 1000 / 15;
+const MAX_AIR_CATCH_UP_MS = 400;
+const MAX_PARTICLES = 220;
+const MIN_VISIBLE_OPACITY = .005;
+const FULL_RAIN_BLEED_PX = 12;
+const MAX_EXPOSURE_PX = 11;
+const RAIN_PARTICLE_LIMIT = [100, 154, 190, MAX_PARTICLES];
+const RAIN_DENSITY_GAIN = [1, 1, 1.34, 1.63];
+const RAIN_LIGHT_GAIN = [1, 1, 1.13, 1.24];
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const number = (value, fallback) => (typeof value === 'number' || typeof value === 'string' && value.trim() !== '') && Number.isFinite(Number(value)) ? Number(value) : fallback;
 const wrap = (value, size) => ((value % size) + size) % size;
+const wetTextures = new WeakMap();
+
+function wetFlakeTextures(document) {
+  if (!wetTextures.has(document)) {
+    wetTextures.set(document, Array.from({ length: 5 }, (_, index) => {
+      const image = document.createElement('img');
+      image.decoding = 'async';
+      image.src = new URL(`../images/weather/wet-flake-natural-${index}.svg${assetVersion}`, import.meta.url).href;
+      return image;
+    }));
+  }
+  return wetTextures.get(document);
+}
 
 function appearance(options) {
   const input = options && typeof options === 'object' ? options : {};
   const kind = ['rain', 'drizzle', 'hail', 'mixed'].includes(input.kind) ? input.kind : 'none';
   const categoryRate = { light: .5, moderate: 4, heavy: 12, violent: 35 }[input.intensity];
-  const precipitation = clamp(number(input.precipitationMm, categoryRate ?? (kind === 'drizzle' ? .2 : .5)), 0, 100);
-  const wind = clamp(number(input.windKph, 0), 0, 180);
-  const direction = wrap(number(input.windDegree, 0), 360) * Math.PI / 180;
+  const reportedRate = number(input.precipitationMm, null);
+  const rate = reportedRate !== null && reportedRate >= 0 ? reportedRate : null;
+  const precipitation = clamp(rate ?? categoryRate ?? (kind === 'drizzle' ? .2 : .5), 0, 100);
+  const liquid = kind === 'rain' || kind === 'drizzle' || kind === 'mixed';
+  const wetOnly = kind === 'mixed' && input.rainEvidence?.form === 'wet-snow';
+  const fallbackForm = kind === 'drizzle' ? 'drizzle'
+    : !input.rainEvidence && rate === null && (input.intensity === 'heavy' || input.intensity === 'violent')
+      ? 'heavy-rain' : undefined;
+  const densityTier = liquid ? rainDensityTier({
+    ...input.rainEvidence,
+    form: input.rainEvidence?.form ?? fallbackForm,
+    rateMmPerHour: rate,
+  }) : 1;
+  const peak = input.rainEvidence?.peakTier;
+  const tier = liquid && Number.isInteger(peak) && peak >= 0 && peak <= 3 ? Math.max(densityTier, peak) : densityTier;
   return {
     kind, active: kind !== 'none', showers: input.showers === true && (kind === 'rain' || kind === 'mixed'),
     intensity: clamp(.08 + Math.log1p(precipitation) * .25, .08, 1),
-    // Screen-space art calibration; the widget is not a geographic camera.
-    slant: -Math.sin(direction) * Math.min(.72, wind / 95),
+    densityGain: RAIN_DENSITY_GAIN[tier], lightGain: RAIN_LIGHT_GAIN[tier],
+    wetOnly, particleLimit: wetOnly ? 82 : liquid ? RAIN_PARTICLE_LIMIT[tier] : MAX_PARTICLES,
+    hailMm: kind === 'hail' ? hailSizeMm(input) : null,
+    dropKind: kind === 'rain' && input.rainEvidence?.form === 'freezing-rain' ? 'freezing-rain'
+      : kind === 'rain' || kind === 'mixed'
+      ? tier === 3 ? 'heavy-rain' : tier === 2 ? 'rain-shower' : 'rain' : kind,
+    wind: normalizePrecipitationWind({
+      speedKph: input.windKph, directionDegrees: input.windDegree,
+      gustKph: input.windGustKph, verticalMps: input.verticalWindMps,
+      surfacePressure: input.surfacePressure, temperatureC: input.temperatureC,
+    }),
   };
 }
 
-function droplets() {
-  let seed = 0x4e494b41;
-  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-  return Array.from({ length: 220 }, () => ({ x: random() * 1.2 - .1, y: random() * 1.12 - .06, depth: random() ** 1.85, drift: random(), size: .8 + random() * .4, sway: random() * Math.PI * 2, opacity: 0 }));
+function droplets(random) {
+  return Array.from({ length: MAX_PARTICLES }, (_, index) => {
+    const x = random(), y = random();
+    // Distribute the opening frame evenly even on narrow screens.
+    return {
+      x: wrap(index * .618033988749895 + x * .045, 1),
+      y: wrap(index * .75487766624669 + y * .045, 1),
+      depth: random() ** 1.85, drift: random(),
+      size: .8 + random() * .4, phase: random() * Math.PI * 2, mass: random(), opacity: 0,
+      velocityX: 0, velocityY: 0, hailMm: null,
+    };
+  });
 }
 
-/** A transparent foreground. Weather classification stays with the caller. */
-export function createHeaderWeatherRainLayer(container, options = {}) {
-  const document = container?.ownerDocument;
-  if (!document?.createElement || typeof container.appendChild !== 'function') throw new TypeError('Rain layer requires a DOM container.');
-  const view = document.defaultView || globalThis;
-  const surface = options.surface;
-  const glassOnly = surface === 'header' || surface === 'drawer' || surface === 'menu';
-  const pinned = surface === 'menu';
-  const glassProfile = surface === 'header' ? 'header' : 'menu';
-  const canvas = document.createElement('canvas');
-  canvas.className = 'header-weather-rain-layer';
-  canvas.dataset.weatherLayer = glassOnly ? 'rain-glass' : 'rain';
-  if (glassOnly) canvas.dataset.weatherGlassSurface = surface;
-  canvas.setAttribute('aria-hidden', 'true');
-  const layer = surface === 'header' ? 1100 : surface === 'drawer' ? 8 : pinned ? 45 : 200;
-  canvas.style.cssText = `position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;pointer-events:none!important;z-index:${layer}!important;transform:none!important;filter:none!important;mix-blend-mode:normal!important;background:transparent!important;`;
-  let context, resizeObserver, intersectionObserver, drawerObserver, media;
-  let disposed = false, raf = 0, width = 0, height = 0, dpr = 1;
-  let elapsed = 0, lastTick = null, lastPaint = null, intersecting = true;
-  let state = appearance(options), visibilityAttached = false, viewportAttached = false, mediaAttached = false;
-  let glassRegion = options.glassRegion;
-  const visual = { intensity: state.intensity, slant: state.slant };
-  const drops = glassOnly ? [] : droplets();
-  let initialized = false;
-  const request = callback => view.requestAnimationFrame(callback);
-  const cancel = id => view.cancelAnimationFrame(id);
-  const hidden = () => document.hidden || document.visibilityState === 'hidden';
+const RAIN_WORKER = 'nika-liquid-precipitation';
 
-  function stop() {
-    if (raf) cancel(raf);
-    raf = 0; lastTick = null; lastPaint = null;
-  }
+// The worker and the DOM fallback use the same positions, optics and time step.
+// Only the transport and ownership of the drawing surface differ.
+function createRainField(document, canvas, panelScene, state) {
+  const context = canvas.getContext('2d', { alpha: true, desynchronized: true });
+  if (!context) throw new Error('Native rain canvas unavailable.');
+  let width = 0, height = 0, scaleX = 1, scaleY = 1;
+  let elapsed = 0, lastSlot = 0, lastPaint = null;
+  let gentle = false;
+  const visual = { intensity: state.intensity, densityGain: state.densityGain, lightGain: state.lightGain, wind: { ...state.wind } };
+  // Independent streams keep the menu and the header out of sync.
+  let seed = panelScene ? 0x4d454e55 : 0x4e494b41;
+  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  const drops = droplets(random);
+  const velocity = {};
+  const particle = {};
+  let initialized = false, activeDrops = 0;
 
   function count() {
     const density = state.kind === 'drizzle' ? .72 : state.kind === 'hail' ? .65 : 1;
@@ -71,100 +109,362 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
     const area = width * height / 850;
     const amount = state.kind === 'drizzle' ? .19 + visual.intensity * 1.18
       : state.kind === 'hail' ? .15 + visual.intensity : .38 + visual.intensity * 1.2;
-    return clamp(area * amount * density * showerPulse * (media?.matches ? .58 : 1), 5, drops.length);
+    const motionDensity = gentle ? .58 : 1;
+    return clamp(area * amount * density * showerPulse * motionDensity * visual.densityGain,
+      5, Math.min(drops.length, state.particleLimit * motionDensity));
   }
 
-  const isWetFlake = drop => state.kind === 'mixed' && drop.drift < .42;
-
-  function speed(drop) {
-    const scale = clamp(height / 160, .72, 1.4);
-    if (isWetFlake(drop)) return (26 + drop.depth * 56) * scale * drop.size;
-    return (state.kind === 'drizzle' ? 65 + drop.depth * 110 : state.kind === 'hail' ? 180 + drop.depth * 330 : 125 + drop.depth * 310) * scale * drop.size;
-  }
+  const isWetFlake = drop => state.kind === 'mixed' && (state.wetOnly || drop.drift < .42);
 
   function advance(dt) {
     const blend = 1 - Math.exp(-dt * 3);
     visual.intensity += (state.intensity - visual.intensity) * blend;
-    visual.slant += (state.slant - visual.slant) * blend;
-    if (glassOnly) return;
-    const targetCount = count();
-    for (let index = 0; index < drops.length; index++) {
-      const drop = drops[index], vy = speed(drop);
+    visual.densityGain += (state.densityGain - visual.densityGain) * blend;
+    visual.lightGain += (state.lightGain - visual.lightGain) * blend;
+    for (const field of ['speedMps', 'gustExcessMps', 'cross', 'toward', 'terminalScale']) {
+      visual.wind[field] += (state.wind[field] - visual.wind[field]) * blend;
+    }
+    visual.wind.verticalMps = state.wind.verticalMps;
+    // Keep retiring drops in motion through their last visible frame.
+    const targetCount = Math.ceil(count());
+    const limit = Math.max(activeDrops, targetCount);
+    activeDrops = targetCount;
+    const sampleTime = elapsed - dt * .5;
+    const surfaceScale = clamp(height / 160, .72, 1.4);
+    // Project the same air column at every screen height. A fixed pixel cap
+    // previously stretched one flight over several seconds on tall phones.
+    // These are view scales, not multipliers on the measured wind or gravity.
+    const farScale = panelScene ? .22 : .30;
+    const parallax = panelScene ? .14 : .18;
+    // The entire optical trail has to leave the canvas before a drop recycles.
+    const xBleed = FULL_RAIN_BLEED_PX / width;
+    const yBleed = FULL_RAIN_BLEED_PX / height;
+    for (let index = 0; index < limit; index++) {
+      const drop = drops[index];
       drop.opacity += ((index < targetCount ? 1 : 0) - drop.opacity) * blend;
-      drop.y += vy / height * dt;
-      const flake = isWetFlake(drop);
-      const sway = Math.sin(elapsed * .8 + drop.sway) * (flake ? .18 : .014);
-      drop.x += vy * (visual.slant * (flake ? 1.75 : 1) + sway) / width * dt;
-      // Recycling happens outside the visible sky, never in its interior.
-      if (drop.y > 1.12) { drop.y -= 1.24; drop.x = wrap(drop.x + .37 + drop.drift * .43, 1.2) - .1; }
-      if (drop.x < -.12) drop.x += 1.24;
-      else if (drop.x > 1.12) drop.x -= 1.24;
+      if (index >= targetCount) {
+        if (drop.opacity < MIN_VISIBLE_OPACITY) { drop.opacity = 0; continue; }
+        activeDrops = index + 1;
+      }
+      particle.kind = isWetFlake(drop) ? 'wet-snow' : state.dropKind;
+      particle.phase = drop.phase;
+      particle.mass = drop.mass;
+      particle.hailMm = drop.hailMm;
+      samplePrecipitationVelocity(visual.wind, sampleTime, particle, velocity);
+      const liquid = particle.kind !== 'hail' && particle.kind !== 'wet-snow';
+      const pxPerMetre = liquid && !gentle
+        ? height * (farScale + drop.depth * parallax)
+        : (21 + drop.depth * 37) * surfaceScale;
+      const depth = clamp(drop.depth + velocity.depthMps * dt * .026, 0, 1);
+      const moveX = velocity.crossMps * pxPerMetre / width * dt + (drop.x - .5) * (depth - drop.depth) * .38;
+      drop.velocityX = dt > 0 ? moveX * width / dt : velocity.crossMps * pxPerMetre;
+      drop.velocityY = velocity.fallMps * pxPerMetre *
+        (gentle && liquid && velocity.fallMps > 0 ? reducedRainSpeedRatio : 1);
+      drop.x += moveX;
+      drop.y += drop.velocityY / height * dt;
+      drop.depth = depth;
+      drop.bend = clamp(velocity.crossMps / 12, -.42, .42);
+      // Only reseed once the whole body and wake are outside. Wind may carry
+      // a particle through a side before it gets to the bottom.
+      const verticalExit = drop.y < -yBleed || drop.y > 1 + yBleed;
+      if (!verticalExit && drop.x >= -xBleed && drop.x <= 1 + xBleed) continue;
+      if (verticalExit) {
+        drop.y = wrap(drop.y + yBleed, 1 + 2 * yBleed) - yBleed;
+        drop.x = random();
+      } else {
+        drop.x = wrap(drop.x + xBleed, 1 + 2 * xBleed) - xBleed;
+        drop.y = random();
+      }
+      drop.depth = random() ** 1.85;
+      drop.mass = random();
+      drop.phase = random() * Math.PI * 2;
+      drop.size = .8 + random() * .4;
+      if (state.kind === 'hail') drop.hailMm = hailParticleDiameter(state.hailMm, drop.mass);
     }
   }
 
   function paint() {
     context.clearRect(0, 0, width, height);
     if (!state.active || !width || !height) return;
-    if (glassOnly) {
-      paintRainGlass(context, width, height, elapsed, {
-        surface: glassProfile,
-        seed: surface === 'header' ? 71 : surface === 'drawer' ? 137 : 29,
-        strength: (state.kind === 'drizzle' || state.kind === 'mixed' ? .35 : .49) + visual.intensity * .56,
-        opacity: (surface === 'header' ? 1 : .93) * (media?.matches ? .74 : 1),
-      });
-      return;
+    if (!initialized) {
+      activeDrops = Math.ceil(count());
+      drops.forEach((drop, index) => { drop.opacity = index < activeDrops ? 1 : 0; });
+      advance(0);
+      initialized = true;
     }
-    if (!initialized) { const initialCount = count(); drops.forEach((drop, index) => { drop.opacity = index < initialCount ? 1 : 0; }); initialized = true; }
     const hail = state.kind === 'hail', drizzle = state.kind === 'drizzle';
-    const motionOpacity = media?.matches ? .68 : 1;
-    for (const drop of drops) {
-      if (drop.opacity < .005) continue;
+    const motionOpacity = gentle ? .68 : 1;
+    const wakeEnabled = !gentle && !drizzle && !hail;
+    const panelRain = panelScene && state.kind === 'rain';
+    const nearRain = panelRain ? clamp(.53 + (visual.lightGain - 1) * 2, 0, 1) : 0;
+    const flakes = state.kind === 'mixed' ? wetFlakeTextures(document) : null;
+    const sheet = hail ? null : waterHighlights(document, canvas);
+    for (let index = 0; index < activeDrops; index++) {
+      const drop = drops[index];
       const depth = drop.depth, x = drop.x * width, y = drop.y * height;
+      // Fade just outside the image so drops stay visible at the actual edges.
+      const distanceOutside = Math.max(0, -x, x - width, -y, y - height);
+      const hasWake = wakeEnabled && depth > (panelRain ? .015 : .095) && drop.velocityY > 0 && !isWetFlake(drop);
+      const alphaAtEdge = drop.opacity * Math.max(0, 1 - distanceOutside / (hasWake ? MAX_EXPOSURE_PX : 6));
+      if (alphaAtEdge < MIN_VISIBLE_OPACITY) continue;
       if (isWetFlake(drop)) {
-        const radius = (.6 + depth * 1.65) * drop.size;
-        const alpha = (.17 + depth * .25) * drop.opacity;
+        const radius = (1.1 + depth * 2.15) * drop.size * snowSize('wet-snow', drop.mass, drop.phase);
+        const alpha = (.24 + depth * .29) * alphaAtEdge * motionOpacity;
+        const texture = flakes[Math.floor(drop.phase / (2 * Math.PI) * flakes.length)];
+        if (texture?.complete && texture.naturalWidth) {
+          context.save();
+          context.translate(x, y);
+          const tilt = gentle ? 0 : snowTumble('wet-snow', drop.mass, drop.phase, elapsed);
+          const height = radius * (1 - .16 * Math.abs(tilt));
+          context.rotate(drop.phase + elapsed * (drop.drift - .5) * .8 + tilt * .3);
+          context.globalAlpha = Math.min(1, alpha * 1.8);
+          context.drawImage(texture, -radius, -height, radius * 2, height * 2);
+          context.restore();
+          continue;
+        }
         const flake = context.createRadialGradient(x - radius * .12, y, 0, x, y, radius);
         flake.addColorStop(0, `rgba(234,244,251,${alpha})`);
         flake.addColorStop(.56, `rgba(215,232,246,${alpha * .62})`);
         flake.addColorStop(1, 'rgba(213,232,246,0)');
         context.fillStyle = flake;
         context.beginPath();
-        context.ellipse(x, y, radius, radius * (.72 + .2 * depth), drop.sway, 0, Math.PI * 2);
+        context.ellipse(x, y, radius, radius * (.72 + .2 * depth), drop.phase, 0, Math.PI * 2);
         context.fill();
         continue;
       }
-      const slant = visual.slant + Math.sin(elapsed * .8 + drop.sway) * .014;
-      // In an exposure the soft trace and the clear-water leading bead are separate.
-      const exposure = hail ? .006 : (drizzle ? .012 : .014) + drop.drift * .006;
-      const length = Math.min(9.2, speed(drop) * exposure);
-      const alpha = (.11 + depth * .24) * (.63 + drop.drift * .37) * drop.opacity * motionOpacity;
-      const gradient = context.createLinearGradient(x - slant * length, y - length, x, y);
-      gradient.addColorStop(0, 'rgba(177,199,210,0)');
-      gradient.addColorStop(.37, `rgba(157,184,199,${alpha * .21})`);
-      gradient.addColorStop(.78, `rgba(184,206,214,${alpha * .63})`);
-      gradient.addColorStop(1, `rgba(199,217,221,${alpha * .37})`);
-      context.strokeStyle = gradient;
-      context.lineWidth = hail ? .5 + depth * .7 : (.24 + depth * .44) * drop.size;
-      context.lineCap = 'round';
-      context.beginPath(); context.moveTo(x - slant * length, y - length); context.lineTo(x, y); context.stroke();
-      const radius = (hail ? .65 + depth * 1.35 : .19 + depth * .29) * drop.size;
-      context.fillStyle = hail ? `rgba(185,204,217,${(.2 + depth * .32) * drop.opacity})` : `rgba(211,226,228,${alpha * (.75 + depth * .25)})`;
-      context.beginPath(); context.ellipse(x, y, radius, radius * (hail ? .85 : 1 - depth * .15), -Math.atan(slant), 0, Math.PI * 2); context.fill();
       if (hail) {
-        context.fillStyle = `rgba(245,249,251,${(.28 + depth * .28) * drop.opacity})`;
-        context.beginPath(); context.ellipse(x - radius * .25, y - radius * .3, radius * .42, radius * .33, 0, 0, Math.PI * 2); context.fill();
+        context.globalAlpha = (.55 + depth * .4) * alphaAtEdge * motionOpacity;
+        drawHailstone(context, x, y, hailScreenDiameter(drop.hailMm, depth), drop.phase);
+        context.globalAlpha = 1;
+        continue;
       }
+      // Preserve a visible highlight and a tapered exposure against the grey sky in the menu.
+      const foreground = nearRain ? nearRain * clamp(1 - y / 212, 0, 1) : 0;
+      const rawRadius = (drizzle ? .29 + depth * .37 : .39 + depth * .55) * drop.size *
+        (.77 + drop.mass * .29) * (1 + .1 * foreground);
+      const radius = panelRain ? Math.min(1.2, .43 + .83 * rawRadius) : rawRadius;
+      const bend = (drop.bend ?? 0) + Math.sin(elapsed + drop.phase) * .09;
+      const baseAlpha = panelRain ? .56 + depth * .36 : .42 + depth * .50;
+      const opacity = Math.min(1, baseAlpha * alphaAtEdge * motionOpacity * visual.lightGain * (1 + .52 * foreground));
+      const flatten = drop.mass * (drizzle ? .045 : .35);
+      let headOpacity = opacity;
+      if (hasWake) {
+        const speed = Math.hypot(drop.velocityX, drop.velocityY);
+        const exposure = Math.min(MAX_EXPOSURE_PX, speed * rainExposureSeconds(drop.mass));
+        if (exposure > Math.max(1.05, radius * 1.22)) {
+          const wakeAlpha = panelRain ? Math.min(1, opacity * 1.26) : opacity;
+          if (sheet) {
+            // The unit velocity already gives the rotation of the trail.
+            // Map it directly to device pixels, including fractional CSS sizes.
+            const sin = -drop.velocityX / speed, cos = drop.velocityY / speed;
+            context.setTransform(scaleX * cos, scaleY * sin, -scaleX * sin, scaleY * cos, scaleX * x, scaleY * y);
+            context.globalAlpha = wakeAlpha;
+            context.drawImage(sheet, 0, 8.125 * CELL, CELL, 1.75 * CELL, -radius, -exposure, radius * 2, exposure);
+            context.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+          } else paintRainAfterimage(context, x, y, radius, drop.velocityX, drop.velocityY, speed, exposure, wakeAlpha);
+          headOpacity *= 1 - .12 * exposure / (exposure + radius * 2);
+        }
+      }
+      if (sheet) {
+        const col = Math.round(drop.drift * 2) * 5 + Math.round(bend * 4) + 2;
+        const row = Math.round(flatten * 20);
+        const half = radius / .75;
+        context.globalAlpha = headOpacity;
+        context.drawImage(sheet, col * CELL, row * CELL, CELL, CELL, x - half, y - half, half * 2, half * 2);
+        context.globalAlpha = 1;
+      } else paintAirborneDrop(context, x, y, radius, flatten, bend, drop.drift, headOpacity);
     }
-    if (!hail && glassRegion?.getAttribute('data-weather-native-glass') !== 'ready') paintRainGlass(context, width, height, elapsed, {
-      seed: width > 0 && height > 105 ? 29 : 71,
-      strength: (state.kind === 'mixed' ? .18 : .28) + visual.intensity * .6,
-      compact: height < 105,
-    });
+  }
+
+  function advanceFrame(timestamp) {
+    if (lastPaint === null) {
+      lastSlot = lastPaint = timestamp;
+      return false;
+    }
+    if (timestamp <= lastPaint) return false;
+    // Use each browser callback, including refresh changes mid-flight. Only
+    // reduced motion has a deadline, independent of the integration clock.
+    if (gentle) {
+      const interval = 1000 / 30;
+      const due = lastSlot + interval;
+      if (timestamp + .75 < due) return false;
+      lastSlot = timestamp >= due + interval ? timestamp : due;
+    } else lastSlot = timestamp;
+    const elapsedMs = Math.max(0, timestamp - lastPaint);
+    // A dropped display frame does not slow the falling water. Bound only
+    // the recovery after a longer stall, and reset the clock on pause.
+    const elapsedAir = Math.min(MAX_AIR_CATCH_UP_MS, elapsedMs) / 1000 * (gentle ? .38 : 1);
+    // Subdivide long callbacks for gusts and recycling, but paint once.
+    const steps = Math.max(1, Math.ceil(elapsedAir * 10));
+    const dt = elapsedAir / steps;
+    for (let step = 0; step < steps; step++) {
+      elapsed += dt;
+      advance(dt);
+    }
+    paint();
+    lastPaint = timestamp;
+    return true;
+  }
+
+  return {
+    advanceFrame,
+    pause() { lastPaint = null; },
+    configure(next, redraw) {
+      state = next.state;
+      gentle = next.gentle;
+      if (state.kind === 'hail') {
+        for (const drop of drops) drop.hailMm = hailParticleDiameter(state.hailMm, drop.mass);
+      }
+      const resized = canvas.width !== next.pixelWidth || canvas.height !== next.pixelHeight;
+      if (resized || width !== next.width || height !== next.height) {
+        width = next.width;
+        height = next.height;
+        // Assigning even the same dimensions clears and reallocates the backing store.
+        if (canvas.width !== next.pixelWidth) canvas.width = next.pixelWidth;
+        if (canvas.height !== next.pixelHeight) canvas.height = next.pixelHeight;
+        scaleX = width ? canvas.width / width : 1;
+        scaleY = height ? canvas.height / height : 1;
+        context.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+      }
+      if (!state.active) {
+        if (initialized && !resized) context.clearRect(0, 0, width, height);
+        initialized = false;
+        return;
+      }
+      if (redraw && gentle) {
+        visual.intensity = state.intensity;
+        Object.assign(visual.wind, state.wind);
+        initialized = false;
+      }
+      if (redraw && next.playing) paint();
+    },
+  };
+}
+
+if (typeof globalThis.document === 'undefined' && globalThis.name === RAIN_WORKER) {
+  let field, raf = 0, first = true, report = false;
+  function tick(timestamp) {
+    if (field.advanceFrame(timestamp) && (first || report)) {
+      globalThis.postMessage('paint');
+      first = false;
+    }
+    raf = globalThis.requestAnimationFrame(tick);
+  }
+  globalThis.onmessage = ({ data }) => {
+    if (!field) {
+      if (!globalThis.requestAnimationFrame || !globalThis.cancelAnimationFrame) {
+        globalThis.postMessage('unsupported');
+        return;
+      }
+      field = createRainField(globalThis, data.surface, data.panelScene, data.state);
+      data.surface.addEventListener('contextlost', () => globalThis.postMessage('unsupported'));
+    }
+    report = data.report;
+    field.configure(data, data.redraw);
+    if (!data.playing) {
+      globalThis.cancelAnimationFrame(raf);
+      field.pause();
+      raf = 0;
+    } else if (!raf) raf = globalThis.requestAnimationFrame(tick);
+  };
+  // The physics module is an asynchronous import. Transferring a canvas
+  // before the listener exists would permanently lose the only surface.
+  globalThis.postMessage('ready');
+}
+
+/** A transparent foreground. Weather classification stays with the caller. */
+export function createHeaderWeatherRainLayer(container, options = {}) {
+  const document = container?.ownerDocument;
+  if (!document?.createElement || typeof container.appendChild !== 'function') throw new TypeError('Rain layer requires a DOM container.');
+  const view = document.defaultView || globalThis;
+  const panelScene = container.classList?.contains('weather-header-dropdown__scene');
+  const previewHost = view.MutationObserver && container.classList?.contains('weather-header-preview')
+    ? container.getRootNode?.().host : null;
+  const canvas = document.createElement('canvas');
+  canvas.className = 'header-weather-rain-layer';
+  canvas.dataset.weatherLayer = 'rain';
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.style.cssText = 'position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;pointer-events:none!important;z-index:200!important;transform:none!important;filter:none!important;mix-blend-mode:normal!important;background:transparent!important;';
+  let resizeObserver, intersectionObserver, curtainObserver, media, field;
+  let disposed = false, raf = 0, width = 0, height = 0, dpr = 1, intersecting = true;
+  let worker, plane, deadline, pending, presented = false, failed = false;
+  let state = appearance(options), visibilityAttached = false, viewportAttached = false, mediaAttached = false;
+  const request = callback => view.requestAnimationFrame(callback);
+  const cancel = id => view.cancelAnimationFrame(id);
+  const hidden = () => document.hidden || document.visibilityState === 'hidden' ||
+    previewHost?.hasAttribute('data-weather-curtain-open');
+
+  function stop() {
+    if (raf) cancel(raf);
+    raf = 0;
+    field?.pause();
+  }
+
+  function retireWorker() {
+    if (deadline) view.clearTimeout(deadline);
+    worker?.terminate();
+    if (presented && plane.parentNode) plane.replaceWith(canvas);
+    worker = plane = deadline = pending = null;
+    presented = false;
+  }
+
+  function useLocal() {
+    if (disposed) return;
+    retireWorker();
+    failed = true;
+    sync(true);
+  }
+
+  // Keep the first DOM frame moving until the dedicated worker has actually
+  // painted. Never transfer the fallback canvas or send a bitmap per frame.
+  function syncWorker(config) {
+    if (failed || !view.Worker || !view.OffscreenCanvas || !canvas.transferControlToOffscreen) return;
+    if (config.gentle || (!config.playing && !presented) || !['rain', 'drizzle'].includes(state.kind)) {
+      if (worker) retireWorker();
+      return;
+    }
+    try {
+      if (worker) {
+        if (pending) pending = config;
+        else worker.postMessage(config);
+        return;
+      }
+      if (!config.playing || !canvas.isConnected) return;
+      plane = canvas.cloneNode(false);
+      plane.dataset.weatherRainEngine = 'worker';
+      pending = config;
+      worker = new view.Worker(import.meta.url, { type: 'module', name: RAIN_WORKER });
+      const channel = worker;
+      channel.onerror = channel.onmessageerror = () => { if (channel === worker) useLocal(); };
+      channel.onmessage = ({ data }) => {
+        if (channel !== worker || disposed) return;
+        if (data === 'ready' && pending) {
+          try {
+            const surface = plane.transferControlToOffscreen();
+            channel.postMessage({ ...pending, surface, redraw: true }, [surface]);
+            pending = null;
+          } catch { useLocal(); }
+          return;
+        }
+        if (data !== 'paint') { useLocal(); return; }
+        if (!presented) {
+          view.clearTimeout(deadline);
+          deadline = null;
+          canvas.replaceWith(plane);
+          presented = true;
+          stop();
+        }
+        view.__nikaWeatherFrame?.(plane);
+      };
+      deadline = view.setTimeout(useLocal, 5000);
+    } catch {
+      retireWorker();
+      failed = true;
+    }
   }
 
   function isVisible() {
-    return container.isConnected !== false && state.active && width > 0 && height > 0 &&
-      (!glassOnly || state.kind !== 'hail') && (surface !== 'drawer' || container.classList.contains('active'));
+    return container.isConnected !== false && state.active && width > 0 && height > 0;
   }
 
   function shouldAnimate() {
@@ -174,26 +474,32 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
   function frame(timestamp) {
     raf = 0;
     if (!shouldAnimate()) { stop(); return; }
-    if (lastTick === null) { lastTick = timestamp; lastPaint = timestamp; }
-    else {
-      const gentle = Boolean(media?.matches);
-      const dt = clamp((timestamp - lastTick) / 1000, 0, .1) * (gentle ? .38 : 1);
-      elapsed += dt; advance(dt); lastTick = timestamp;
-      if (timestamp - lastPaint >= (gentle ? GENTLE_FRAME_MS : FRAME_MS) - .01) { paint(); lastPaint = timestamp; }
-    }
+    if (field.advanceFrame(timestamp)) view.__nikaWeatherFrame?.(canvas);
     raf = request(frame);
   }
 
   function sync(redraw = false) {
     if (disposed) return;
     const visible = isVisible();
+    if (state.active) canvas.dataset.weatherRainCoverage = 'full';
+    else delete canvas.dataset.weatherRainCoverage;
     canvas.hidden = !visible;
     canvas.style.setProperty('display', visible ? 'block' : 'none', 'important');
-    if (!glassOnly) canvas.style.setProperty('visibility', visible ? 'visible' : 'hidden', 'important');
-    if (!visible) { stop(); context.clearRect(0, 0, width, height); return; }
-    if (redraw && media?.matches) { visual.intensity = state.intensity; visual.slant = state.slant; initialized = false; }
-    if (redraw && intersecting && !hidden()) paint();
-    if (!shouldAnimate()) { stop(); return; }
+    canvas.style.setProperty('visibility', visible ? 'visible' : 'hidden', 'important');
+    const config = {
+      state, width, height, panelScene, redraw, playing: shouldAnimate(),
+      gentle: Boolean(media?.matches), report: typeof view.__nikaWeatherFrame === 'function',
+      pixelWidth: Math.max(1, Math.floor(width * dpr)), pixelHeight: Math.max(1, Math.floor(height * dpr)),
+    };
+    const wasPresented = presented;
+    syncWorker(config);
+    if (presented) {
+      plane.hidden = !visible;
+      plane.style.setProperty('display', visible ? 'block' : 'none', 'important');
+      return;
+    }
+    field.configure(config, redraw || wasPresented);
+    if (!config.playing) { stop(); return; }
     if (!raf) raf = request(frame);
   }
 
@@ -203,26 +509,15 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
     const rect = container.getBoundingClientRect();
     const nextWidth = Math.max(0, number(container.clientWidth, rect.width)), nextHeight = Math.max(0, number(container.clientHeight, rect.height));
     // Use native 3x on small panes and bound the buffers on wider or taller scenes.
-    const budget = glassOnly ? GLASS_PIXEL_BUDGET : AIR_PIXEL_BUDGET;
-    const pixelCap = Math.sqrt(budget / Math.max(1, nextWidth * nextHeight));
+    const pixelCap = Math.sqrt(AIR_PIXEL_BUDGET / Math.max(1, nextWidth * nextHeight));
     const nextDpr = Math.min(clamp(number(view.devicePixelRatio, 1), 1, MAX_DPR), pixelCap);
     const changed = nextWidth !== width || nextHeight !== height || nextDpr !== dpr;
     if (changed) {
       width = nextWidth; height = nextHeight; dpr = nextDpr;
-      canvas.width = Math.max(1, Math.floor(width * dpr));
-      canvas.height = Math.max(1, Math.floor(height * dpr));
-      context.setTransform(width ? canvas.width / width : 1, 0, 0, height ? canvas.height / height : 1, 0, 0);
     }
-    if (pinned) pinGlass();
     sync(changed || redraw === true);
   }
 
-  const pinGlass = () => {
-    // The full panel scrolls, while the water sits on the stationary front glass.
-    const max = Math.max(0, number(container.scrollHeight, height) - height);
-    const top = clamp(number(container.scrollTop, 0), 0, max);
-    canvas.style.setProperty('translate', `0 ${top}px`, 'important');
-  };
   const onVisibility = () => sync(true);
   const onMotion = () => sync(true);
   const onViewport = () => {
@@ -233,33 +528,28 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
 
   function dispose() {
     if (disposed) return;
-    disposed = true; stop();
-    resizeObserver?.disconnect(); intersectionObserver?.disconnect(); drawerObserver?.disconnect();
-    if (pinned) container.removeEventListener('scroll', pinGlass);
+    disposed = true; stop(); retireWorker();
+    resizeObserver?.disconnect(); intersectionObserver?.disconnect(); curtainObserver?.disconnect();
     if (visibilityAttached) document.removeEventListener('visibilitychange', onVisibility);
     if (viewportAttached) { view.removeEventListener('resize', onViewport); view.removeEventListener('scroll', onViewport, true); }
     if (mediaAttached) { if (media.removeEventListener) media.removeEventListener('change', onMotion); else media.removeListener?.(onMotion); }
-    canvas.remove(); context = null;
+    canvas.remove(); field = null;
   }
 
   try {
-    context = canvas.getContext('2d', { alpha: true, desynchronized: true });
-    if (!context) throw new Error('Native rain canvas unavailable.');
+    field = createRainField(document, canvas, panelScene, state);
     container.appendChild(canvas);
-    if (pinned) {
-      container.addEventListener('scroll', pinGlass, { passive: true });
-    }
-    if (surface === 'drawer' && view.MutationObserver) {
-      drawerObserver = new view.MutationObserver(onViewport);
-      drawerObserver.observe(container, { attributes: true, attributeFilter: ['class'] });
-    }
     media = view.matchMedia?.('(prefers-reduced-motion: reduce)');
     if (media?.addEventListener) { media.addEventListener('change', onMotion); mediaAttached = true; }
     else if (media?.addListener) { media.addListener(onMotion); mediaAttached = true; }
     document.addEventListener('visibilitychange', onVisibility); visibilityAttached = true;
+    if (previewHost) {
+      curtainObserver = new view.MutationObserver(onVisibility);
+      curtainObserver.observe(previewHost, { attributes: true, attributeFilter: ['data-weather-curtain-open'] });
+    }
     if (view.ResizeObserver) { resizeObserver = new view.ResizeObserver(resize); resizeObserver.observe(container); }
     if (view.IntersectionObserver) {
-      const target = surface === 'header' ? canvas : container;
+      const target = container;
       intersectionObserver = new view.IntersectionObserver(entries => { const entry = entries.find(item => item.target === target); if (entry) { intersecting = entry.isIntersecting; sync(true); } });
       intersectionObserver.observe(target);
     }
@@ -268,14 +558,18 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
   } catch (error) { dispose(); throw error; }
 
   return {
+    get canvas() { return presented ? plane : canvas; },
     update(next = {}) {
       if (disposed) return;
-      const incoming = appearance(next), changed = Object.keys(incoming).some(key => incoming[key] !== state[key]);
-      const firstRain = surface === 'header' && incoming.active && !state.active;
-      glassRegion = next?.glassRegion;
+      const incoming = appearance(next);
+      const changed = Object.keys(incoming.wind).some(key => incoming.wind[key] !== state.wind[key]) ||
+        Object.keys(incoming).some(key => key !== 'wind' && incoming[key] !== state[key]);
+      // ResizeObserver owns geometry. Repeated clock ticks carry the same
+      // weather and must not flush layout or reconfigure the worker.
+      if (!changed && resizeObserver && canvas.hidden === !isVisible() &&
+          (presented || Boolean(raf) === shouldAnimate())) return;
       state = incoming;
-      if (firstRain) onViewport();
-      else resize(changed);
+      resize(changed);
     },
     dispose,
   };
