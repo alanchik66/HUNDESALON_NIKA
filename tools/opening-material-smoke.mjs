@@ -8,6 +8,7 @@ import { defaultSiteSettings, settingsSnapshot } from '../functions/_lib/site-se
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 const out = 'test-results/opening-material';
 const origin = 'http://nika.test';
+const locales = ['de', 'ru', 'en', 'uk'];
 const assetVersion = '20261205-prod-e9a672fc0273-c5bd840f';
 const snapshot = settingsSnapshot(defaultSiteSettings());
 const writes = [];
@@ -116,8 +117,8 @@ try {
       return route.fulfill({ status: response.status, contentType: 'text/html', body: await response.text() });
     }
     if (url.pathname === '/config/booking-status.json') return route.fulfill({ json: { open: bookingOpen } });
-    if (url.pathname === '/ru/prays-list') {
-      return route.fulfill({ contentType: 'text/html', body: await readFile('./ru/prays-list.html') });
+    if (locales.includes(locale) && url.pathname === `/${locale}/prays-list`) {
+      return route.fulfill({ contentType: 'text/html', body: await readFile(`./${locale}/prays-list.html`) });
     }
     if (url.pathname === '/ru/') {
       const html = (await readFile('./ru/index.html', 'utf8')).replace('data-opening-material>', 'data-opening-material style="--opening-matte:' + level + '">');
@@ -136,10 +137,10 @@ try {
   });
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
-  const viewports = [[320, 480], [320, 568], [390, 844], [480, 320], [568, 320], [768, 540], [844, 390], [1440, 900]];
+  const viewports = [[320, 480], [320, 568], [390, 844], [480, 320], [568, 320], [768, 540], [768, 1024], [844, 390], [1024, 768], [1440, 900]];
   for (const [width, height] of viewports) {
     await page.setViewportSize({ width, height });
-    for (const locale of ['de', 'ru', 'en', 'uk']) {
+    for (const locale of locales) {
       for (level of [0, 100]) {
         await page.goto(origin + '/' + locale + '/onlayn-bronirovanie');
         const dialog = page.locator('dialog:modal');
@@ -220,15 +221,24 @@ try {
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
   await page.goto(origin + '/ru/onlayn-bronirovanie');
   assert.equal(await page.locator('.opening-card').evaluate(el => getComputedStyle(el).backdropFilter), 'none');
-  await page.goto(origin + '/ru/prays-list');
-  await page.locator('[data-price-modal-booking]').dispatchEvent('click');
-  await page.locator('dialog.booking-opening-notice:modal').waitFor();
-  assert.equal(page.url(), origin + '/ru/prays-list');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await cdp.send('Emulation.setEmulatedMedia', { features: [] });
-  for (const [width, height] of viewports) {
+  for (const locale of locales) {
+    const url = `${origin}/${locale}/prays-list`;
+    await page.goto(url);
+    await page.locator('[data-price-modal-booking]').dispatchEvent('click');
+    const dialog = page.locator('dialog.booking-opening-notice:modal');
+    await dialog.waitFor();
+    assert.equal(page.url(), url);
+    assert.equal(await dialog.locator('.opening-button-contour a').getAttribute('href'), `/${locale}/`);
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width, height] of viewports) {
+      await checkPriceDialog(dialog, locale, width, height);
+    }
+  }
+
+  async function checkPriceDialog(dialog, locale, width, height) {
     await page.setViewportSize({ width, height });
-    const dialog = page.locator('dialog:modal');
     await assertOpeningLayout(dialog, width, height);
     assert.equal(await dialog.locator('summary').count(), 0);
     const links = dialog.locator('.booking-opening-notice__actions > *, .booking-opening-notice__social a');
@@ -245,6 +255,22 @@ try {
       label.selectNodeContents(element);
       return [...label.getClientRects()].every(rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1);
     }), true, 'The all-socials label fits in its own link');
+    if (height >= 720) {
+      const gaps = await dialog.evaluate(element => {
+        const bounds = selector => element.querySelector(selector).getBoundingClientRect();
+        const actions = bounds('.booking-opening-notice__actions');
+        const icons = [...element.querySelectorAll('.booking-opening-notice__social a')];
+        const more = icons.pop().getBoundingClientRect();
+        const row = icons.map(icon => icon.getBoundingClientRect());
+        return [
+          actions.top - bounds('.opening-button-contour').bottom,
+          Math.min(...row.map(rect => rect.top)) - actions.bottom,
+          more.top - Math.max(...row.map(rect => rect.bottom)),
+          bounds('.opening-card').bottom - more.bottom,
+        ];
+      });
+      assert.ok(gaps.every(gap => gap >= 10), `Separate controls for ${locale} at ${width}×${height}: ${gaps}`);
+    }
     await assertOpeningRims(dialog);
     if (width === 390) {
       const embeddedHome = dialog.locator('.opening-button-contour a');
@@ -256,12 +282,12 @@ try {
         element.scrollWidth === element.clientWidth && element.scrollHeight === element.clientHeight);
       assert.equal(fitsViewport, true, 'The mobile dialog fits without overflow from the animated contour');
     }
-    await page.screenshot({ path: out + '/entry-' + width + '.png' });
+    await page.screenshot({ path: `${out}/entry-${locale}-${width}x${height}.png` });
   }
   bookingOpen = true;
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 844 });
-    for (const locale of ['ru', 'de', 'en', 'uk']) {
+    for (const locale of locales) {
       await page.goto(origin + '/' + locale + '/onlayn-bronirovanie');
       const consent = page.locator('.cookie-consent button:visible').last();
       if (await consent.count()) await consent.click();
