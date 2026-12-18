@@ -241,6 +241,18 @@ try {
     await page.setViewportSize({ width, height });
     await assertOpeningLayout(dialog, width, height);
     assert.equal(await dialog.locator('summary').count(), 0);
+    if (locale === 'de') {
+      const wrapped = await dialog.locator('.booking-opening-notice__actions > *').evaluateAll(controls =>
+        controls.filter(control => {
+          const label = document.createRange();
+          label.selectNodeContents(control);
+          const bounds = control.getBoundingClientRect();
+          const rects = [...label.getClientRects()];
+          return new Set(rects.map(rect => Math.round(rect.top))).size > 1 ||
+            rects.some(rect => rect.left < bounds.left - 1 || rect.right > bounds.right + 1);
+        }).map(control => control.textContent.trim()));
+      assert.deepEqual(wrapped, [], `German action labels fit at ${width}×${height}`);
+    }
     const links = dialog.locator('.booking-opening-notice__actions > *, .booking-opening-notice__social a');
     assert.ok(await links.count() > 3, 'Price, terms, Continue and social links are present');
     for (const link of await links.all()) {

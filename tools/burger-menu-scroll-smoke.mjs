@@ -207,6 +207,10 @@ async function priceNative(page, context, errors, scenario) {
     await page.waitForFunction(() => Boolean(document.querySelector('link[data-motion-visibility]')?.sheet) && document.querySelectorAll('.price-card[data-motion-offscreen]').length > 0, undefined, { timeout: 10000 });
     await page.evaluate(() => {
       const audit = window.__priceNativeSmoke = { cards: [...document.querySelectorAll('.price-card')], events: [], frames: [], measuring: false, phase: 'ready' };
+      const scroller = document.querySelector('.site-scroll-root');
+      scroller.addEventListener('scrollend', () => {
+        if (audit.phase === 'firstTouch') audit.touchEndOffset = scroller.scrollTop;
+      });
       for (const type of ['wheel', 'touchstart', 'touchmove', 'touchend', 'touchcancel']) window.addEventListener(type, event => window.queueMicrotask(() => {
         const target = event.target, card = target.closest?.('.price-card');
         audit.events.push({ phase: audit.phase, type, trusted: event.isTrusted, prevented: event.defaultPrevented, tag: target.tagName, className: String(target.className || ''),
@@ -219,9 +223,15 @@ async function priceNative(page, context, errors, scenario) {
     });
     result.initial = await state(); assert.ok(Math.abs(result.initial.root) <= 1, 'First touch must precede wheel or test positioning');
     await gesture('firstTouch', 'entry');
+    // An idle DOM sample can precede the compositor finishing the touch gesture.
+    await page.waitForFunction(() => {
+      const root = document.querySelector('.site-scroll-root');
+      return root.scrollTop === window.__priceNativeSmoke.touchEndOffset;
+    }, undefined, { timeout: 5000 });
     const wheelTarget = await point('wheel');
     assert.ok(wheelTarget, 'Wheel requires a visible noninteractive target in the center of the page');
     await page.mouse.move(wheelTarget.point.x, wheelTarget.point.y);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await begin('wheel');
     const wheelPhase = result.phases.wheel = { chosen: wheelTarget, before: await state(), samples: [] };
     let wheelOffset = wheelPhase.before.root;

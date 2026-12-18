@@ -368,7 +368,7 @@ dialog.booking-opening-notice.opening-portrait { font: 1rem/1.5 system-ui, sans-
 }
 
 .opening-portrait:where(:lang(de)) .booking-opening-notice__actions {
-  grid-template-columns: 1fr 1.5fr 1fr;
+  grid-template-columns: 1fr 1.65fr 1fr;
 }
 
 .opening-portrait .booking-opening-notice__actions > :is(a, button) {
@@ -452,6 +452,12 @@ dialog.booking-opening-notice.opening-portrait { font: 1rem/1.5 system-ui, sans-
     font-size: 0.9375rem;
     line-height: 1.3;
   }
+}
+
+/* German compound words need mixed case when the display face uses small caps. */
+.opening-portrait:lang(de) .booking-opening-notice__actions > :is(a, button) {
+  font-family: var(--font-body, serif);
+  padding-inline: 3px;
 }
 
 /* Keep the portrait beside the controls on short landscape screens. */

@@ -592,7 +592,10 @@ for (const name of selectedEngines) {
           await checkpoint('direct-link-opens-first-step');
 
           const modal = page.locator('#booking-modal');
-          const waitForStep = (step, timeout) => modal.locator(`#step-${step}.active`).waitFor({ state: 'visible', timeout });
+          // A restored panel becomes active before its slide transition ends.
+          const waitForStep = (step, timeout) => page.locator(
+            `#booking-modal:not(.is-step-forward, .is-step-back, .is-transitioning) #step-${step}.active`
+          ).waitFor({ state: 'visible', timeout });
           await nativePointer(modal.locator('[data-booking-service-buttons] button').first());
           await modal.locator('[data-booking-client-type]').selectOption('returning', { force: true });
           await modal.locator('[data-booking-coat-condition]').selectOption('good', { force: true });
