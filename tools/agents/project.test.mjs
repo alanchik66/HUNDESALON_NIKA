@@ -156,3 +156,21 @@ test('Git не отслеживает приватные настройки ил
   const unsafe = files.filter(path => confidential.test(path) && !/(^|\/)\.(?:env|dev\.vars)\.example$/.test(path));
   assert.equal(unsafe.length, 0, 'Уберите приватные настройки из индекса до выпуска.');
 });
+
+test('Потерянный таймер перезапускается без переноса срока. Сигнал не продлевает жизнь чата', t => {
+  const p = fixture(t);
+  const started = 1_000_000;
+  const a = claim(p, 'chat', 'touch', started);
+  const first = monitor(p, a.id, a.timer);
+  assert.ok(first(started + 10));
+  assert.equal(claim(p, 'chat', 'touch', started + 30_000).fresh, false);
+  const b = claim(p, 'chat', 'touch', started + 180_000);
+  assert.ok(b.fresh);
+  assert.notEqual(a.timer, b.timer);
+  assert.equal(first(started + 180_001), false);
+  let calls = 0;
+  const next = monitor(p, b.id, b.timer, () => ({ count: ++calls }));
+  assert.ok(next(started + interval));
+  assert.equal(calls, 1);
+  assert.equal(next(b.seen + 3 * interval), false);
+});

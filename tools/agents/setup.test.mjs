@@ -175,3 +175,15 @@ test('Повторная установка отклоняет подмену с
   assert.throws(() => setup(root), /Изменена установленная копия/);
   assert.deepEqual(fs.readFileSync(hooks), before);
 });
+
+test('Перенос проекта не приводит к дублированию команд при установке', t => {
+  const { root, hooks } = fixture(t);
+  setup(root);
+  const config = JSON.parse(fs.readFileSync(hooks));
+  const handler = config.hooks.Stop[0].hooks[0];
+  handler.command = handler.command.replace(/([\\/])nika([\\/])runtime/, '$1old$1nika$2runtime');
+  const moved = JSON.stringify(config);
+  fs.writeFileSync(hooks, moved);
+  assert.throws(() => setup(root), /Путь Node/);
+  assert.equal(fs.readFileSync(hooks, 'utf8'), moved);
+});

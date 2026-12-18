@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { project, context, log, workspace, owner } from './project.mjs';
+import { project, context, log, workspace, owner, heartbeatLimit } from './project.mjs';
 import { allowSnapshot } from './policy.mjs';
 import { restore, snapshot } from './snapshots.mjs';
 import { setup } from './setup.mjs';
@@ -36,7 +36,13 @@ switch (command) {
     break;
   case 'status': {
     const file = p.lease + '.status';
-    print({ active: !!owner(p), lastTimerCheck: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null });
+    const lease = owner(p);
+    print({
+      active: !!lease,
+      timerAlive: !!lease?.beat && Date.now() - lease.beat <= heartbeatLimit,
+      lastHeartbeat: lease?.beat ? new Date(lease.beat) : null,
+      lastTimerCheck: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null,
+    });
     break;
   }
   case 'restore':

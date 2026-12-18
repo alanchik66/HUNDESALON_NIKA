@@ -101,6 +101,27 @@ export function owner(p, now = Date.now()) {
   return entry.seen + lifetime > now ? entry : null;
 }
 
+export const heartbeatLimit = 120_000;
+
+function saveLease(p, entry) {
+  const tmp = p.lease + '.' + randomUUID();
+  writeFileSync(tmp, JSON.stringify(entry), { flag: 'wx', mode: 0o600 });
+  renameSync(tmp, p.lease);
+}
+
+// The timer must never renew the chat's own activity deadline.
+export function pulse(p, id, timer, now) {
+  return locked(p.local, () => {
+    const entry = owner(p, now);
+    if (!entry || entry.id !== id || entry.timer !== timer) return null;
+    entry.beat = now;
+    const due = now >= entry.next;
+    if (due) entry.next = now + interval;
+    saveLease(p, entry);
+    return { due };
+  });
+}
+
 // Serialize claim and expiry so two simultaneous starts cannot both win.
 export function claim(p, session, action = 'touch', now = Date.now()) {
   if (typeof session !== 'string' || !session) throw Error('Отсутствует идентификатор сеанса.');
@@ -112,13 +133,15 @@ export function claim(p, session, action = 'touch', now = Date.now()) {
       if (old) unlinkSync(p.lease);
       return old;
     }
-    const entry = { id, seen: now, since: old?.since ?? now, edited: old?.edited || false };
+    const restart = !old || now - (old.beat ?? old.timer ?? 0) > heartbeatLimit;
+    const entry = {
+      id, seen: now, since: old?.since ?? now, edited: old?.edited || false,
+      timer: restart ? now : old.timer, beat: restart ? null : old.beat, next: old?.next ?? now + interval,
+    };
     if (action === 'edit') entry.edited = true;
     if (action === 'stop') entry.edited = false;
-    const tmp = p.lease + '.' + randomUUID();
-    writeFileSync(tmp, JSON.stringify(entry), { flag: 'wx', mode: 0o600 });
-    renameSync(tmp, p.lease);
-    return { ...entry, fresh: !old, wasEdited: old?.edited || false };
+    saveLease(p, entry);
+    return { ...entry, fresh: restart, wasEdited: old?.edited || false };
   });
 }
 

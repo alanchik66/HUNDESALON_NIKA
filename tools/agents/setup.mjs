@@ -53,6 +53,9 @@ function prepareRuntime(agents, local) {
   function owns(value) {
     if (value === legacyCommand) return true;
     const id = /[\\/]([a-f0-9]{64})[\\/]hook\.mjs/.exec(value)?.[1];
+    if (id && value !== launch(id) && /[\\/]nika[\\/]runtime[\\/]/.test(value)) {
+      throw new Error('Путь Node или проекта изменился. Проверьте прежнюю команду Nika в /hooks.');
+    }
     return !!id && value === launch(id);
   }
   function install() {

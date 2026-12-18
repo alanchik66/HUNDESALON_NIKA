@@ -2,12 +2,12 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { renameSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { interval, owner, project } from './project.mjs';
+import { project, pulse } from './project.mjs';
 import { snapshot } from './snapshots.mjs';
 import { allowSnapshot } from './policy.mjs';
 
 export function schedule(p, lease) {
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), lease.id, String(lease.since)], {
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), lease.id, String(lease.timer)], {
     cwd: p.root, detached: true, stdio: 'ignore', windowsHide: true,
   });
   child.unref();
@@ -15,13 +15,11 @@ export function schedule(p, lease) {
 
 // A session that ends, expires or is replaced cannot keep its timer running.
 // Re-read the lease on every tick, including after laptop sleep.
-export function monitor(p, id, since, save = snapshot) {
-  let next = since + interval;
+export function monitor(p, id, timer, save = snapshot) {
   return function tick(now) {
-    const current = owner(p, now);
-    if (!current || current.id !== id || current.since !== since) return false;
-    if (now >= next) {
-      next = now + interval;
+    const current = pulse(p, id, timer, now);
+    if (!current) return false;
+    if (current.due) {
       let status;
       try {
         status = save(p.root, allowSnapshot);
@@ -38,6 +36,7 @@ export function monitor(p, id, since, save = snapshot) {
 
 if (import.meta.main) {
   const tick = monitor(project(), process.argv[2], Number(process.argv[3]));
+  if (!tick(Date.now())) process.exit(0);
   const timer = setInterval(() => {
     if (!tick(Date.now())) clearInterval(timer);
   }, 30_000);
