@@ -1,4 +1,4 @@
-// Local preview only. Never write into source config or a live build.
+// Never write into source config or a live build.
 import { mkdir, readFile, realpath, rename, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -95,12 +95,7 @@ export async function readWindCache(filename = cache) {
   }
 }
 
-async function stage(workspace) {
-  if (!/^\.build-[a-zA-Z0-9]{6}$/.test(workspace)) throw new Error('Expected a local preview candidate');
-  const config = path.join(output, workspace, 'dist/config');
-  if (path.relative(config, await realpath(config))) throw new Error('Unexpected preview config path');
-  const data = await readWindCache();
-  if (!data) return;
+async function writeTiles(config, data) {
   const manifest = path.join(config, 'noaa-cloud-wind.json');
   const current = await readFile(manifest, 'utf8').then(JSON.parse).catch(() => null);
   if (current?.runEpochMs >= data.index.runEpochMs) return;
@@ -112,9 +107,39 @@ async function stage(workspace) {
   await writeFile(manifest, JSON.stringify(data.index));
 }
 
+async function stage(workspace) {
+  if (!/^\.build-[a-zA-Z0-9]{6}$/.test(workspace)) throw new Error('Expected a local preview candidate');
+  const config = path.join(output, workspace, 'dist/config');
+  if (path.relative(config, await realpath(config))) throw new Error('Unexpected preview config path');
+  const data = await readWindCache();
+  if (data) await writeTiles(config, data);
+}
+
+// CI publishes only a freshly created directory, never the preview or its cache.
+export async function exportWindSite(directory, data, now = Date.now()) {
+  if (!data) throw new Error('No current GFS cache');
+  validateSeries(data, now);
+  for (let y = 23; y <= 27; y++) {
+    for (let x = 2; x <= 7; x++) {
+      if (!data.tiles[y + '_' + x]) throw new Error('Missing regional GFS tile');
+    }
+  }
+  await mkdir(directory);
+  await writeTiles(path.join(directory, 'config'), data);
+  await writeFile(path.join(directory, '_headers'), [
+    '/*', '  Cache-Control: public, max-age=300', '  X-Robots-Tag: noindex',
+    '  X-Content-Type-Options: nosniff', '',
+  ].join('\n'));
+  await writeFile(path.join(directory, 'source.txt'),
+    'NOAA/NCEP GFS 0.25 degree model. Regional subset and processing by HUNDESALON NIKA.\n' +
+    'https://www.ncei.noaa.gov/products/weather-climate-models/global-forecast\n');
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === '--stage') {
     await stage(process.argv[3]);
+  } else if (process.argv[2] === '--export') {
+    await exportWindSite(path.join(output, 'wind-static'), await readWindCache());
   } else {
     const run = latestCycle(Date.now());
     const saved = await readWindCache();

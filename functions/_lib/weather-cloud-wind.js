@@ -1,5 +1,7 @@
 export const CLOUD_WIND_TILE_DEGREES = 2;
 export const CLOUD_WIND_TILE_PATH = '/config/noaa-cloud-wind/';
+// The regional dataset has its own static Pages project, independent of site releases.
+const WIND_ORIGIN = 'https://nika-gfs-wind.pages.dev';
 const SOURCE = 'noaa-ncep-gfs-0p25';
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_MODEL_AGE = 18 * HOUR_MS;
@@ -184,7 +186,10 @@ export function cloudWindTimeline(snapshot, location, nowMs) {
 
 async function readSnapshot(response) {
   if (!response.ok || !(response.headers.get('content-type') || '').includes('application/json') ||
-      Number(response.headers.get('content-length')) > SNAPSHOT_BYTES || !response.body) return null;
+      Number(response.headers.get('content-length')) > SNAPSHOT_BYTES || !response.body) {
+    await response.body?.cancel();
+    return null;
+  }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let length = 0, json = '';
@@ -204,12 +209,32 @@ async function readSnapshot(response) {
   }
 }
 
-export async function loadCloudWindTimeline(context, location, nowMs = Date.now()) {
-  if (!context.env?.ASSETS || context.request.method === 'HEAD') return null;
+export async function loadCloudWindTimeline(context, location, nowMs = Date.now(), requestTile = fetch) {
+  if (!context?.request || context.request.method === 'HEAD') return null;
+  const { latitude, longitude } = location;
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+      latitude < 47 || latitude > 55.5 || longitude < 5.5 || longitude > 15.5) return null;
+  const path = CLOUD_WIND_TILE_PATH + cloudWindTileKey(latitude, longitude) + '.json';
+  if (context.env?.ASSETS) {
+    try {
+      const asset = await context.env.ASSETS.fetch(new URL(path, context.request.url));
+      const local = cloudWindTimeline(await readSnapshot(asset), location, nowMs);
+      if (local) return local;
+    } catch { /* Missing preview data can fall back to the verified regional feed. */ }
+  }
+  const site = new URL(context.request.url).origin;
+  const source = context.env?.CLOUD_WIND_ORIGIN ??
+    (site === 'https://hundesalon-nika.com' || site === 'https://www.hundesalon-nika.com' ? WIND_ORIGIN : null);
+  if (source !== WIND_ORIGIN) return null;
   try {
-    const key = cloudWindTileKey(location.latitude, location.longitude);
-    const asset = await context.env.ASSETS.fetch(new URL(CLOUD_WIND_TILE_PATH + key + '.json', context.request.url));
-    return cloudWindTimeline(await readSnapshot(asset), location, nowMs);
+    // Never forward the browser's URL, cookies, headers or precise coordinates.
+    const response = await requestTile(WIND_ORIGIN + path, {
+      redirect: 'manual', signal: globalThis.AbortSignal.timeout(2500),
+    });
+    const snapshot = await readSnapshot(response);
+    if (snapshot?.slices?.length !== 41 ||
+        !snapshot.slices.every((slice, i) => slice?.validEpochMs === snapshot.runEpochMs + 3 * i * HOUR_MS)) return null;
+    return cloudWindTimeline(snapshot, location, nowMs);
   } catch {
     return null;
   }

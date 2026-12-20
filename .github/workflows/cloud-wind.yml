@@ -1,0 +1,55 @@
+name: Regional cloud wind
+
+on:
+  schedule:
+    # NOAA GFS cycles at 00, 06, 12 and 18 UTC. Wait for all 120 forecast hours.
+    - cron: '17 5,11,17,23 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nika-cloud-wind
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'alanchik66/HUNDESALON_NIKA' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Validate the regional decoder and prepare the pinned CLI
+        run: |
+          node --test tools/cloud-wind-grib.test.mjs tools/refresh-cloud-wind.test.mjs
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Assemble a complete NOAA regional forecast
+        run: |
+          node tools/refresh-cloud-wind.mjs
+          node tools/refresh-cloud-wind.mjs --export
+          cp -R output/local-preview/wind-static "$RUNNER_TEMP/wind-static"
+      - name: Publish only static tiles from outside the site project
+        working-directory: ${{ runner.temp }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_PAGES_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 25e872aeab8cb246c69142ab07cd0fee
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN"
+          node "$GITHUB_WORKSPACE/node_modules/wrangler/bin/wrangler.js" pages deploy wind-static --project-name=nika-gfs-wind --branch=main --commit-hash="$GITHUB_SHA"
+      - name: Verify the served model cycle
+        run: |
+          for delay in 5 15 30 60; do
+            sleep "$delay"
+            if curl -fsS --max-time 20 https://nika-gfs-wind.pages.dev/config/noaa-cloud-wind.json -o "$RUNNER_TEMP/served.json" &&
+              cmp -s output/local-preview/wind-static/config/noaa-cloud-wind.json "$RUNNER_TEMP/served.json"; then
+              exit 0
+            fi
+          done
+          exit 1

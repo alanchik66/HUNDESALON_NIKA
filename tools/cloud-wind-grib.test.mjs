@@ -1,11 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import { cloudWindTimeline } from '../functions/_lib/weather-cloud-wind.js';
+import { cloudWindTimeline, loadCloudWindTimeline } from '../functions/_lib/weather-cloud-wind.js';
 import { buildCloudWindTiles, decodeCloudWindSlice } from './lib/cloud-wind-grib.mjs';
 
 const RUN = Date.UTC(2026, 11, 16, 12);
 const POINTS = 41 * 35;
+
+test('regional cloud winds use only the opted-in, fixed host and a coarse numeric tile', async () => {
+  const { surfaceHeight, slice } = decodeCloudWindSlice(Buffer.concat(profile()), RUN, 0);
+  const tile = buildCloudWindTiles(RUN, surfaceHeight, [slice]).tiles['25_6'];
+  tile.slices = Array.from({length:41}, (_, i) => ({...tile.slices[0], validEpochMs:RUN+i*10800000}));
+  const location = { latitude:51.34, longitude:12.37 };
+  const origin = 'https://nika-gfs-wind.pages.dev';
+  const ctx = { request:new Request('https://example.test/api/weather?name=Leipzig'), env:{
+    ASSETS:{ fetch:async () => new Response(null,{status:404}) }
+  }};
+  let calls = 0;
+  const fetchTile = async (url, init) => {
+    calls++;
+    assert.equal(url, origin+'/config/noaa-cloud-wind/25_6.json');
+    assert.deepEqual(Object.keys(init).sort(), ['redirect','signal']);
+    assert.equal(init.redirect,'manual');
+    return Response.json(tile);
+  };
+  const load = () => loadCloudWindTimeline(ctx,location,RUN,fetchTile);
+  assert.equal(await load(), null);
+  ctx.env.CLOUD_WIND_ORIGIN = origin+'.other.example';
+  assert.equal(await load(), null);
+  ctx.env.CLOUD_WIND_ORIGIN = origin;
+  assert.equal(await loadCloudWindTimeline(ctx,{latitude:57,longitude:10},RUN,fetchTile), null);
+  assert.equal(calls,0);
+  assert.equal((await load()).at(RUN).filter(Boolean).length,3);
+  delete ctx.env.CLOUD_WIND_ORIGIN;
+  ctx.request = new Request('https://hundesalon-nika.com/api/weather?latitude=51.34&longitude=12.37');
+  assert.ok(await load());
+  ctx.env.ASSETS.fetch = async () => Response.json(tile);
+  assert.ok(await load());
+  assert.equal(calls,2);
+  ctx.env.ASSETS.fetch = async () => { throw Error('unavailable'); };
+  assert.equal(await loadCloudWindTimeline(ctx,location,RUN+19*3600000,fetchTile),null);
+  assert.equal(await loadCloudWindTimeline(ctx,location,RUN,async () => Response.redirect('https://example.test')),null);
+  tile.slices.pop();
+  assert.equal(await load(), null);
+  assert.equal(await loadCloudWindTimeline(ctx,location,RUN,async () => { throw Error('timeout'); }),null);
+});
 const PRESSURES = [150, 200, 250, 300, 350, 400, 450, 500, 700, 850, 925];
 
 // Fixed NOAA identification and grid headers. All meteorological values below are synthetic.

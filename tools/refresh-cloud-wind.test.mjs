@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { latestCycle, readWindCache, subsetUrl, validateSeries } from './refresh-cloud-wind.mjs';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { exportWindSite, latestCycle, readWindCache, subsetUrl, validateSeries } from './refresh-cloud-wind.mjs';
 
 test('a damaged optional cache falls back to the original preview assets', async () => {
   assert.equal(await readWindCache(new URL(import.meta.url)), null);
@@ -8,6 +11,24 @@ test('a damaged optional cache falls back to the original preview assets', async
 
 const hour = 3600000;
 const run = Date.UTC(2026, 11, 16, 18);
+
+test('wind publication stages only a complete validated region in a fresh directory', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'nika-regional-wind-'));
+  t.after(() => rm(root,{recursive:true,force:true}));
+  const dir = join(root,'site');
+  const validEpochs = Array.from({length:41},(_,i) => run + i*3*hour);
+  const index = {source:'noaa-ncep-gfs-0p25', runEpochMs:run, validEpochs};
+  const tile = {...index,slices:validEpochs.map(validEpochMs => ({validEpochMs}))};
+  const tiles = Object.fromEntries(Array.from({length:30},(_,i) => [
+    (23+Math.floor(i/6))+'_'+(2+i%6),tile,
+  ]));
+  const data = {index, tiles};
+  await assert.rejects(exportWindSite(dir,data,run+19*hour),/expired/);
+  await exportWindSite(dir,data,run);
+  assert.deepEqual((await readdir(dir)).sort(),['_headers','config','source.txt']);
+  assert.equal((await readdir(join(dir,'config','noaa-cloud-wind'))).length,30);
+  await assert.rejects(exportWindSite(dir,data,run),{code:'EEXIST'});
+});
 
 test('the preview waits for publication and requests surface height only at analysis time', () => {
   assert.equal(latestCycle(run + 5 * hour - 1), run - 6 * hour);

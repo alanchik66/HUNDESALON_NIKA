@@ -59,10 +59,15 @@ function weatherHarness(t, {
   const originalNow = Date.now;
   const calls = [];
   const requests = [];
+  const wind = [];
   Date.now = () => now;
   globalThis.caches = cache ? { default: cache } : undefined;
   globalThis.fetch = async (input, options) => {
     const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin === 'https://nika-gfs-wind.pages.dev') {
+      wind.push({ url: url.href, options });
+      return new Response(null, { status: 503 });
+    }
     calls.push(url.hostname);
     requests.push(url);
     const payload = url.pathname === '/weather' ? brightForecast : bright;
@@ -76,10 +81,15 @@ function weatherHarness(t, {
     globalThis.caches = originalCaches;
     Date.now = originalNow;
     assert.ok(calls.every(host => host === 'api.brightsky.dev'), 'unexpected network provider: ' + calls.join(', '));
+    for (const { url, options } of wind) {
+      assert.match(url, /^https:\/\/nika-gfs-wind\.pages\.dev\/config\/noaa-cloud-wind\/2[3-7]_[2-7]\.json$/);
+      assert.deepEqual(Object.keys(options).sort(), ['redirect', 'signal']);
+      assert.equal(options.redirect, 'manual');
+    }
   });
   const pending = [];
   return {
-    calls, requests, pending,
+    calls, requests, pending, wind,
     request: () => {
       const url = new URL('https://hundesalon-nika.com/api/weather');
       url.searchParams.set('latitude', String(coordinates.latitude));
@@ -279,6 +289,8 @@ test('GeoNames resolves the local zone before sending only coarse coordinates to
       assert.equal(payload.location.tz_id, 'Europe/Berlin');
       assert.deepEqual([payload.location.lat, payload.location.lon], [51.34, 12.37]);
       assert.ok(keys.some(key => key.includes('/v16/51.34/12.37/Europe%2FBerlin/de')));
+      assert.deepEqual(harness.wind.map(w => w.url), ['https://nika-gfs-wind.pages.dev/config/noaa-cloud-wind/25_6.json']);
+      assert.equal(payload.weatherMeta.cloudWind, undefined, '503 must not invent an altitude profile');
       assert.equal(harness.requests.length, 2);
       for (const url of harness.requests) {
         assert.equal(url.searchParams.get('lat'), '51.34');
