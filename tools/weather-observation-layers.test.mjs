@@ -323,3 +323,69 @@ test('KNMI quota pauses all cells, respects Retry-After and never switches ident
   await query(20);
   assert.deepEqual(hosts, ['api.dataplatform.knmi.nl', 'api.dataplatform.knmi.nl']);
 });
+
+test('KNMI keeps the final valid pixel but waits for quota renewal across cells', async t => {
+  const values = new Map();
+  const reports = { read: key => values.get(key.url), write: (key, value) => values.set(key.url, value) };
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async href => {
+    if (new URL(href).hostname !== 'api.dataplatform.knmi.nl') return new Response(null, { status: 503 });
+    requests++;
+    return Response.json(cppSample(), { headers: {
+      'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': String(now / 1000 + 3000),
+    } });
+  });
+  const point = (minutes, lon = coords.longitude) => loadCloudSatellite({ ...coords, longitude: lon }, true,
+    now + minutes * 60_000, 'Weather', reports, 'fixture-only');
+  assert.equal((await point(0)).pixel.opticalThickness, .42);
+  assert.equal((await point(11)).pixel.opticalThickness, .42);
+  assert.equal((await point(31))?.pixel, undefined);
+  await point(49, 8);
+  assert.equal(requests, 1);
+  await point(50, 8);
+  assert.equal(requests, 2);
+});
+
+test('KNMI respects the longer delay and bounds malformed reset times', async t => {
+  const values = new Map();
+  const reports = { read: key => values.get(key.url), write: (key, value) => values.set(key.url, value) };
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async href => {
+    if (!new URL(href).hostname.endsWith('knmi.nl')) return new Response(null, { status: 503 });
+    requests++;
+    return new Response(null, { status: 429, headers: {
+      'Retry-After': requests === 1 ? '900' : '60', 'X-RateLimit-Remaining': '0',
+      'X-RateLimit-Reset': requests === 1 ? String(now / 1000 + 120) : '9999999999',
+    } });
+  });
+  const point = minutes => loadCloudSatellite({ ...coords, longitude: 8 + minutes * .01 }, true,
+    now + minutes * 60_000, 'Weather', reports);
+  await point(0);
+  await point(14);
+  assert.equal(requests, 1);
+  await point(15);
+  await point(24);
+  assert.equal(requests, 2);
+  await point(25);
+  assert.equal(requests, 3);
+});
+
+test('KNMI backs off across new locations during successive server outages', async t => {
+  const values = new Map();
+  let requests = 0;
+  const reports = { read: key => values.get(key.url), write: (key, value) => values.set(key.url, value) };
+  t.mock.method(globalThis, 'fetch', async href => {
+    if (new URL(href).hostname.endsWith('knmi.nl')) requests++;
+    return new Response(null, { status: 502 });
+  });
+  const point = (index, seconds) => loadCloudSatellite({ ...coords, longitude: 7.8 + index * .02 }, true,
+    now + seconds * 1000, 'Weather', reports);
+  await point(0, 0);
+  await point(1, 59);
+  assert.equal(requests, 1);
+  await point(2, 61);
+  await point(3, 125);
+  assert.equal(requests, 2);
+  await point(4, 182);
+  assert.equal(requests, 3);
+});

@@ -50,7 +50,7 @@
       "source": "src/weather-service.mjs",
       "output": "weatherService-iG8lrujy.mjs",
       "baselineSha256": "4e1172083c348cf56f9bdd659495b1b81dec38872815cfe549763192504a1310",
-      "canonicalSha256": "a323dfd38c9ef2e58279549292045759bb956d2fbe64fe47c17a4be42b7fc360",
+      "canonicalSha256": "0d94fc6ed6cd018ff6af27b10fc1def4a1d92ce3ed982adb2fc238d2661df5ff",
       "recoveredNames": {
         "Xn": "weatherService",
         "Qn": "isPartlyCloudy",
@@ -66,7 +66,7 @@
       "source": "src/widget.mjs",
       "output": "weather-widget.es.js",
       "baselineSha256": "11a30d167a9b9a21724da59e07a94ddfcc2dff2186c7946af7294c1bb3609cf7",
-      "canonicalSha256": "1bb782815cb73cd3193879b68d843dd516fba80f61e09d90a8931744fd1de03e",
+      "canonicalSha256": "ae216b32ef5889ca3c77e22ac122b3ce9263f2e8130db30ad8b4157652151ac9",
       "recoveredNames": {
         "e": "toInteropDefault",
         "t": "getJsxRuntime",
@@ -110,7 +110,7 @@
       "source": "src/header-preview.mjs",
       "output": "weather-widget.header-panel-preview.es.js",
       "baselineSha256": "b850b368a2d72b4110c329fed9440dd4c70bea7f6287da6e872986271bb360c2",
-      "canonicalSha256": "a2dad0c9b05b4af8086db0bf5c5274fb81f5b875f66aaa68c6afb165765c52cb",
+      "canonicalSha256": "653042ffb5f0e2b6117dcf4dae6b2dde84f25f8df6fcf697d189a13b4f6c6e8e",
       "recoveredNames": {
         "e": "toInteropDefault",
         "t": "getJsxRuntime",
@@ -154,7 +154,7 @@
       "source": "src/header-dropdown.mjs",
       "output": "weather-widget.header-panel-dropdown-scene.es.js",
       "baselineSha256": "6336c75ab083aafd574ec0ae1344ac7ac515782231d1658dfe950e2a032175f7",
-      "canonicalSha256": "00ac0306e8b0da8bbd11bfa16890f1113e9f9e5cb09d9e97666a5d4c1a639b4c",
+      "canonicalSha256": "ee619cff032fb28ab2fd9fc48fa72f47764d46a0422273fe2a4a4a0b867563d6",
       "recoveredNames": {
         "e": "toInteropDefault",
         "t": "getJsxRuntime",
@@ -206,7 +206,7 @@
       "source": "src/weather-lifecycle.mjs",
       "output": "weather-lifecycle.mjs",
       "baselineSha256": null,
-      "canonicalSha256": "10457cad16a476e0b39fceb4afc28fc19245ab8a25a71aa36e0d0460f4d227d5",
+      "canonicalSha256": "0f1ec9d979fea4056bd8badf3ca73ce01481156472c1f1893683c663edf61d3e",
       "recoveredNames": {},
       "initialEquivalent": false
     }

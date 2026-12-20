@@ -25,6 +25,20 @@ test('public HTML, runtime assets and business configuration still reject the ou
   }
 });
 
+test('only GeoNames lookup tables can list Berlin as a city', () => {
+  const row = ['Berlin', 52.52, 13.41, 'DE', 'Berlin', 'Europe/Berlin', 3677472, 'Берлин', 'Берлін'];
+  const index = JSON.stringify([row, [...row, '10115'], [...row, null, ['Berlin Mitte']]]);
+  for (const file of ['assets/data/weather-places/s103.json', '.\\assets\\data\\weather-places\\r8_2.json']) {
+    assert.equal(hasOutdatedBusinessCity(file, index), false);
+    assert.equal(hasOutdatedBusinessCity(file, '{"addressLocality":"Berlin"}'), true);
+    assert.equal(hasOutdatedBusinessCity(file, JSON.stringify([row, { city: 'Berlin' }])), true);
+    assert.equal(hasOutdatedBusinessCity(file, '["Berlin"'), true);
+  }
+  for (const file of ['assets/data/weather-places/contact.json', 'data/s103.json', 'de/index.html']) {
+    assert.equal(hasOutdatedBusinessCity(file, index), true);
+  }
+});
+
 test('the exact Europe/Berlin timezone exception never hides a separate outdated business address', () => {
   assert.equal(hasOutdatedBusinessCity('config/env.js', 'const timezone="Europe/Berlin";'), false);
   assert.equal(hasOutdatedBusinessCity('assets/js/solar.js', '"Europe/Berlin"; "Europe/Berlin";'), false);

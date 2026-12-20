@@ -1613,7 +1613,7 @@ export function formatWeatherObservationTime(data, locale = 'en') {
 export function weatherTimeLabel(data, lang, fallback, now = Date.now()) {
   const meta = data?.weatherMeta;
   const time = weatherCurrentTimestamp(data);
-  const model = meta?.source === 'met-norway-locationforecast' || meta?.source === 'open-meteo';
+  const model = meta?.source === 'dwd-mosmix' || meta?.source === 'met-norway-locationforecast' || meta?.source === 'open-meteo';
   const delayed = meta?.freshness === 'delayed' || (time !== null && now - time > 30 * 60_000);
   const index = data?.stale || delayed ? 0 : data?.reserve ? 1 : model ? 2 : -1;
   if (index < 0) return fallback;

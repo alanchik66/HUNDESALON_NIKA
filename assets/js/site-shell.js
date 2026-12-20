@@ -1758,21 +1758,58 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   background-image: none !important;
 }
 
+.weather-location-consent {
+  box-sizing: border-box; margin: auto; width: min(390px, 92vw); max-height: 86dvh; overflow-y: auto;
+  padding: clamp(18px, 5vw, 26px); color: #fff5dd; background: linear-gradient(145deg,#193c35,#061411);
+  border: 1px solid #b5975980; border-radius: 22px; box-shadow: 0 16px 70px #0007;
+  font: 400 16px/1.48 system-ui, sans-serif; text-align: left;
+}
+.weather-location-consent::backdrop { background: #020d0bc4; }
+.weather-location-consent strong { font-size: 1.18em; color: #ffe2a1; }
+.weather-location-consent p { margin: 12px 0; }
+.weather-location-consent a { display: block; color: #f9d690; font-size: 14px; text-decoration: underline; }
+.weather-location-consent button, .weather-location-reset, .weather-city-save {
+  cursor: pointer; border: 1px solid #eac57c70; border-radius: 30px; color: #ffe6b2;
+  background: #0c201edb; font: 500 14px/1.3 system-ui, sans-serif; padding: 8px 14px; min-height: 40px;
+}
+.weather-location-consent button { display: block; margin-top: 12px; width: 100%; min-height: 44px; }
+.weather-location-consent button:first-of-type { background: #f5d992; color: #12241d; }
+.weather-location-reset[hidden] { display: none !important; }
+.weather-location-reset:not([hidden]) { display: block; margin: 6px auto; max-width: 100%; }
+.weather-city-controls {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 6px 10px; max-width: 100%;
+}
+.weather-city-controls[hidden], .weather-city-save[hidden] { display: none !important; }
+.weather-city-controls :is(.weather-location-reset,.weather-city-save):not([hidden]) {
+  min-height: 44px; margin: 0; white-space: normal; overflow-wrap: anywhere;
+}
+.weather-city-save { border-color: #99ffcf66; color: #e6fff1; }
+.weather-city-controls button:focus-visible { outline: 2px solid #ffe39d; outline-offset: 2px; }
 .weather-header-attribution {
   display: flex !important;
   flex-wrap: wrap !important;
   justify-content: flex-end !important;
   gap: 4px 10px !important;
-  margin-top: 2px !important;
-  color: rgb(255 231 184 / 56%) !important;
-  font-size: 8px !important;
+  margin: 8px 4px 16px !important;
+  padding: 9px 12px !important;
+  background: rgb(3 17 20 / 72%) !important;
+  border-radius: 15px !important;
+  color: #fff0cd !important;
+  font-size: clamp(11px, 1.2vw, 13px) !important;
   line-height: 1.35 !important;
   letter-spacing: 0.04em !important;
 }
 
 .weather-header-attribution a {
   color: inherit !important;
-  text-decoration: none !important;
+  text-decoration: underline !important;
+  text-decoration-color: #ffe8ad80 !important;
+  text-underline-offset: 3px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  overflow-wrap: anywhere;
 }
 
 .weather-header-attribution a:hover,
@@ -4232,16 +4269,12 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   ]);
 
   let headerWeatherLoaderPromise = null;
-  const HEADER_WEATHER_PUBLIC_API_ORIGIN = 'https://hundesalon-nika.com';
-  const HEADER_WEATHER_LOCAL_API_PATHS = new Set(['/api/weather', '/reverse-geocode']);
-  const HEADER_WEATHER_GEOCODE_ENDPOINT = 'https://geocoding-api.open-meteo.com/v1/search';
-  const HEADER_WEATHER_CURRENT_ENDPOINT = resolveHeaderWeatherPublicEndpoint('/api/weather');
-  const HEADER_WEATHER_ASTRO_ENDPOINT = 'https://api.sunrise-sunset.org/json';
-  const HEADER_WEATHER_REVERSE_GEOCODE_PROXY_ENDPOINT = resolveHeaderWeatherPublicEndpoint('/reverse-geocode');
+  const HEADER_WEATHER_CURRENT_ENDPOINT = '/api/weather';
+  const HEADER_WEATHER_GEOCODE_ENDPOINT = '/api/weather?forecast_contract=four-day-v3&lookup=places';
+  const HEADER_WEATHER_REVERSE_GEOCODE_PROXY_ENDPOINT = '/api/weather?forecast_contract=four-day-v3&lookup=reverse';
   const HEADER_WEATHER_ASTRO_REFRESH_INTERVAL = 60000;
   const HEADER_WEATHER_SOLAR_PHASE_REFRESH_INTERVAL = 1000;
   const HEADER_WEATHER_WIDGET_REFRESH_INTERVAL = 5 * 60 * 1000;
-  const HEADER_WEATHER_GEO_REFRESH_INTERVAL = 5 * 60 * 1000;
   const HEADER_WEATHER_TIME_SYNC_INTERVAL = 30 * 60 * 1000;
   const HEADER_WEATHER_TIME_SYNC_TIMEOUT = 4500;
   const HEADER_WEATHER_MAX_CLOCK_DRIFT_MS = 7 * 24 * 60 * 60 * 1000;
@@ -4250,16 +4283,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   const HEADER_WEATHER_CURRENT_CACHE_TTL = 4 * 60 * 1000;
   const HEADER_WEATHER_CURRENT_META_MAX_AGE = 30 * 60 * 1000;
   const HEADER_WEATHER_ASTRO_CACHE_TTL = 12 * 60 * 60 * 1000;
-  const HEADER_WEATHER_GEO_CACHE_TTL = HEADER_WEATHER_GEO_REFRESH_INTERVAL;
-  const HEADER_WEATHER_GEO_STALE_MAX_AGE = 30 * 60 * 1000;
   const HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS = 10;
-  let headerWeatherGeoCache = null;
-  let headerWeatherGeoPermissionDenied = false;
-  const HEADER_WEATHER_READINGS_STORAGE_KEY = 'header_weather_readings_v2';
   const HEADER_WEATHER_READINGS_CACHE_TTL = HEADER_WEATHER_WIDGET_REFRESH_INTERVAL;
   let headerWeatherReverseGeoProxyUnavailable = false;
   const HEADER_WEATHER_GEO_TIMEOUT = 12000;
-  const HEADER_WEATHER_GEO_MOUNT_WAIT = 1500;
   const HEADER_WEATHER_STRICT_STYLE_LOCK = true;
   const HEADER_WEATHER_BERLIN_LABEL = 'Ber' + 'lin';
   const HEADER_WEATHER_BERLIN_ALIAS_KEY = ('ber' + 'lin').toLowerCase();
@@ -4293,55 +4320,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   let headerWeatherServerClock = null;
   let headerWeatherServerTimeSyncedAt = -Infinity;
   let headerWeatherServerTimeSyncPromise = null;
-
-  function isHeaderWeatherStaticLocalPreview() {
-    return (
-      typeof window !== 'undefined' &&
-      window.location.protocol === 'http:' &&
-      /^(127\.0\.0\.1|localhost|\[::1\])$/i.test(window.location.hostname) &&
-      window.location.port !== '5514' && // The local gateway already provides the current weather API.
-      /^55\d{2}$/.test(window.location.port)
-    );
-  }
-
-  function resolveHeaderWeatherPublicEndpoint(pathname) {
-    return isHeaderWeatherStaticLocalPreview()
-      ? new URL(pathname, HEADER_WEATHER_PUBLIC_API_ORIGIN).toString()
-      : pathname;
-  }
-
-  function installHeaderWeatherLocalApiBridge() {
-    if (
-      typeof window === 'undefined' ||
-      window.__headerWeatherLocalApiBridgeInstalled ||
-      !isHeaderWeatherStaticLocalPreview() ||
-      typeof window.XMLHttpRequest === 'undefined'
-    ) {
-      return;
-    }
-
-    const nativeOpen = window.XMLHttpRequest.prototype.open;
-
-    window.XMLHttpRequest.prototype.open = function patchedOpen(method, url, ...rest) {
-      let targetUrl = url;
-      try {
-        const resolvedUrl = new URL(String(url), window.location.origin);
-        if (resolvedUrl.origin === window.location.origin && HEADER_WEATHER_LOCAL_API_PATHS.has(resolvedUrl.pathname)) {
-          targetUrl = new URL(
-            `${resolvedUrl.pathname}${resolvedUrl.search}`,
-            HEADER_WEATHER_PUBLIC_API_ORIGIN
-          ).toString();
-        }
-      } catch {}
-
-      return nativeOpen.call(this, method, targetUrl, ...rest);
-    };
-
-    window.__headerWeatherLocalApiBridgeInstalled = true;
-  }
-
-  installHeaderWeatherLocalApiBridge();
-
 
   function emitHeaderWeatherEvent(type, expanded = false) {
     window.dispatchEvent(new CustomEvent(type, { detail: { expanded } }));
@@ -4951,452 +4929,47 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     });
   }
 
-  function observeHeaderWeatherGeoPermission(host, onGranted) {
-    if (!host?.dataset || typeof navigator.permissions?.query !== 'function') return () => {};
-    let disposed = false;
-    let permission = null;
-    let previousState = null;
-    let refreshPromise = null;
-    let recoveryPending = false;
-    const sync = () => {
-      if (disposed || !host.isConnected) return;
-      const state = permission?.state;
-      if (!['granted', 'denied', 'prompt'].includes(state)) return;
-      host.dataset.weatherGeoPermission = state;
-      if (state === 'granted' && previousState !== 'granted' && headerWeatherGeoPermissionDenied) {
-        headerWeatherGeoPermissionDenied = false;
-        recoveryPending = true;
-      }
-      previousState = state;
-      if (state !== 'granted' || host.dataset.weatherManualLocation === 'true' || host.__weatherManualSelectionPending) recoveryPending = false;
-      if (!recoveryPending || document.hidden || host.dataset.weatherMounted !== 'true') return;
-      recoveryPending = false;
-      void Promise.resolve().then(() => {
-        if (disposed || !host.isConnected || host.dataset.weatherMounted !== 'true' || host.dataset.weatherManualLocation === 'true' || host.__weatherManualSelectionPending) return;
-        if (document.hidden) {
-          recoveryPending = true;
-          return;
-        }
-        return onGranted?.();
-      }).catch(() => {});
-    };
-    const detach = () => {
-      if (typeof permission?.removeEventListener === 'function') permission.removeEventListener('change', sync);
-      else if (permission?.onchange === sync) permission.onchange = null;
-    };
-    const refresh = () => {
-      if (disposed || !host.isConnected || document.hidden || refreshPromise) return;
-      try {
-        refreshPromise = Promise.resolve(navigator.permissions.query({ name: 'geolocation' }))
-          .then(status => {
-            if (disposed || !host.isConnected) return;
-            if (permission !== status) {
-              detach();
-              permission = status;
-              if (typeof permission?.addEventListener === 'function') permission.addEventListener('change', sync);
-              else if (permission) permission.onchange = sync;
-            }
-            sync();
-          })
-          .catch(() => {})
-          .finally(() => { refreshPromise = null; });
-      } catch {
-        refreshPromise = null;
-      }
-    };
-    window.addEventListener('focus', refresh);
-    window.addEventListener('pageshow', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    refresh();
-    return () => {
-      disposed = true;
-      detach();
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('pageshow', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }
-
-  function readHeaderWeatherStoredGeo(allowExpired = false) {
-    if (!headerWeatherGeoCache) {
-      return null;
+  // One explicit request per confirmation. Navigation, refresh and permission
+  // changes never initiate another position lookup.
+  function resolveHeaderWeatherBrowserGeoCoords({ signal, onStatus }) {
+    if (!window.isSecureContext || !navigator.geolocation?.getCurrentPosition) {
+      onStatus('unsupported');
+      return Promise.resolve(null);
     }
-
-    const latitude = Number(headerWeatherGeoCache.latitude);
-    const longitude = Number(headerWeatherGeoCache.longitude);
-    const accuracy = getHeaderWeatherGeoAccuracy(headerWeatherGeoCache.accuracy);
-    const updatedAt = Number(headerWeatherGeoCache.updatedAt);
-    const expiresAt = Number(headerWeatherGeoCache.expiresAt);
-    if (
-      !hasValidHeaderWeatherCoordinates(latitude, longitude) ||
-      !Number.isFinite(updatedAt) ||
-      !Number.isFinite(expiresAt) ||
-      updatedAt > Date.now() + 60000 ||
-      Date.now() - updatedAt > HEADER_WEATHER_GEO_STALE_MAX_AGE
-    ) {
-      headerWeatherGeoCache = null;
-      return null;
-    }
-
-    if (!allowExpired && expiresAt <= Date.now()) {
-      return null;
-    }
-
-    return {
-      latitude,
-      longitude,
-      accuracy,
-      updatedAt,
-      expiresAt,
-    };
-  }
-
-  function storeHeaderWeatherGeo(coords) {
-    const updatedAt = Number.isFinite(coords.updatedAt) ? coords.updatedAt : Date.now();
-    headerWeatherGeoCache = {
-      latitude: coords.latitude,
-      longitude: coords.longitude,
-      accuracy: getHeaderWeatherGeoAccuracy(coords.accuracy),
-      updatedAt,
-      expiresAt: updatedAt + HEADER_WEATHER_GEO_CACHE_TTL,
-    };
-  }
-
-  function getHeaderWeatherDistanceMeters(first, second) {
-    if (!first || !second) {
-      return Number.POSITIVE_INFINITY;
-    }
-
-    const latitude1 = (Number(first.latitude) * Math.PI) / 180;
-    const latitude2 = (Number(second.latitude) * Math.PI) / 180;
-    const latitudeDelta = ((Number(second.latitude) - Number(first.latitude)) * Math.PI) / 180;
-    const longitudeDelta = ((Number(second.longitude) - Number(first.longitude)) * Math.PI) / 180;
-    const haversine =
-      Math.sin(latitudeDelta / 2) ** 2 + Math.cos(latitude1) * Math.cos(latitude2) * Math.sin(longitudeDelta / 2) ** 2;
-    return 6371000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
-  }
-
-  function requestHeaderWeatherHighAccuracyPosition(signal, retryTimeout = false) {
-    return new Promise((resolve, reject) => {
-      let bestCandidate = null;
-      let watchId = null;
+    onStatus('pending');
+    return new Promise(resolve => {
       let settled = false;
-      let timeoutId = 0;
-      let watchStarted = false;
-      let receivedCallback = false;
-      let permission = null;
-      let permissionGranted = false;
-      let acquisitionTimeoutId = 0;
-      const failAcquisition = () => {
-        finish(Object.assign(new Error('Browser geolocation timed out.'), { code: 3 }));
-      };
-
-      const onPermissionChange = () => {
-        if (permission?.state === 'denied') {
-          finish(Object.assign(new Error('Browser geolocation permission was denied.'), { code: 1 }));
-        } else if (permission?.state === 'granted' && !permissionGranted) {
-          permissionGranted = true;
-          window.clearTimeout(acquisitionTimeoutId);
-          acquisitionTimeoutId = window.setTimeout(failAcquisition, HEADER_WEATHER_GEO_TIMEOUT);
-        }
-      };
-
-      const stopAcquisitionTimer = () => {
-        permission?.removeEventListener?.('change', onPermissionChange);
-        permission = null;
-        window.clearTimeout(acquisitionTimeoutId);
-        acquisitionTimeoutId = 0;
-      };
-
-      const recordCallback = () => {
-        if (receivedCallback) return;
-        receivedCallback = true;
-        stopAcquisitionTimer();
-      };
-
-      const finish = error => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        window.clearTimeout(timeoutId);
-        stopAcquisitionTimer();
-        signal?.removeEventListener('abort', onAbort);
-        if (watchId !== null && typeof navigator.geolocation.clearWatch === 'function') {
-          navigator.geolocation.clearWatch(watchId);
-        }
-        if (bestCandidate && error?.name !== 'AbortError') {
-          resolve(bestCandidate);
-        } else {
-          reject(error || new Error('Browser geolocation did not return a valid position.'));
-        }
-      };
-
-      const onPosition = position => {
+      const finish = (status, point = null) => {
         if (settled) return;
-        recordCallback();
-        const latitude = position?.coords?.latitude;
-        const longitude = position?.coords?.longitude;
-        const accuracy = getHeaderWeatherGeoAccuracy(position?.coords?.accuracy);
-        const now = Date.now();
-        const timestamp = Number(position?.timestamp);
-        // Some WebKit ports report microseconds. Apply the same freshness checks in either unit.
-        const updatedAt = timestamp > now * 100 ? timestamp / 1000 : timestamp;
-        if (
-          !Number.isFinite(latitude) || !Number.isFinite(longitude) ||
-          !hasValidHeaderWeatherCoordinates(latitude, longitude) ||
-          !Number.isFinite(updatedAt) ||
-          updatedAt > now + 60000 ||
-          now - updatedAt > HEADER_WEATHER_GEO_CACHE_TTL
-        ) {
-          if (!timeoutId) timeoutId = window.setTimeout(finish, HEADER_WEATHER_GEO_TIMEOUT);
-          return;
-        }
-
-        const candidate = {
-          latitude,
-          longitude,
-          accuracy,
-          updatedAt,
-        };
-        if (
-          !bestCandidate ||
-          (Number.isFinite(candidate.accuracy) &&
-            (!Number.isFinite(bestCandidate.accuracy) || candidate.accuracy < bestCandidate.accuracy))
-        ) {
-          bestCandidate = candidate;
-        }
-
-        if (Number.isFinite(candidate.accuracy) && candidate.accuracy <= HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS) {
-          finish();
-        } else if (!timeoutId) {
-          if (typeof navigator.geolocation.watchPosition !== 'function') {
-            finish();
-            return;
-          }
-          // Give a coarse first fix its own window for accuracy refinement.
-          timeoutId = window.setTimeout(() => finish(), HEADER_WEATHER_GEO_TIMEOUT);
-          if (!watchStarted) startWatch();
-        }
+        settled = true;
+        signal.removeEventListener('abort', abort);
+        if (!signal.aborted) onStatus(status);
+        resolve(point);
       };
-
-      const onAbort = () => {
-        const error = new Error('Geolocation request cancelled.');
-        error.name = 'AbortError';
-        finish(error);
-      };
-      if (signal?.aborted) {
-        onAbort();
-        return;
-      }
-      signal?.addEventListener('abort', onAbort, { once: true });
-      const options = {
-        enableHighAccuracy: true,
-        timeout: HEADER_WEATHER_GEO_TIMEOUT,
-        maximumAge: 0,
-      };
-      const startWatch = () => {
-        watchStarted = true;
-        try {
-          watchId = navigator.geolocation.watchPosition(onPosition, finish, options);
-          // Some browser wrappers can invoke a cached callback synchronously.
-          if (settled) navigator.geolocation.clearWatch?.(watchId);
-        } catch (error) {
-          finish(error);
-        }
-      };
-
+      const abort = () => finish('aborted');
+      if (signal.aborted) return abort();
+      signal.addEventListener('abort', abort, { once: true });
       try {
-        // An explicit retry cannot wait indefinitely when permission reporting is silent.
-        // Leave time for the prompt, then give a reported grant its own acquisition window.
-        if (retryTimeout) {
-          acquisitionTimeoutId = window.setTimeout(failAcquisition, HEADER_WEATHER_GEO_TIMEOUT * 2);
-        }
-        // Ask for the current fix immediately, including inside a trusted tap.
-        // Continuous tracking is needed only to refine a coarse first result.
-        if (typeof navigator.geolocation.getCurrentPosition === 'function') {
-          navigator.geolocation.getCurrentPosition(onPosition, error => {
-            if (settled) return;
-            recordCallback();
-            // An explicit retry can wait for a new high-accuracy fix if the
-            // first acquisition times out. Never retry a permission denial.
-            if (retryTimeout && error?.code === 3 && !watchStarted &&
-              typeof navigator.geolocation.watchPosition === 'function') {
-              timeoutId = window.setTimeout(() => finish(error), HEADER_WEATHER_GEO_TIMEOUT);
-              startWatch();
-            } else {
-              finish(error);
-            }
-          }, options);
-        } else {
-          startWatch();
-        }
-        if (!settled && !receivedCallback && typeof navigator.permissions?.query === 'function') {
-          // Start the native request first to preserve the trusted tap.
-          void Promise.resolve().then(() => navigator.permissions.query({ name: 'geolocation' })).then(status => {
-            if (settled || receivedCallback) return;
-            permission = status;
-            permission?.addEventListener?.('change', onPermissionChange);
-            onPermissionChange();
-          }).catch(() => {});
-        }
-      } catch (error) {
-        finish(error);
+        navigator.geolocation.getCurrentPosition(position => {
+          if (settled) return;
+          const timestamp = Number(position?.timestamp);
+          const now = Date.now();
+          const measuredAt = timestamp > now * 100 ? timestamp / 1000 : timestamp;
+          if (!Number.isFinite(measuredAt) || measuredAt > now + 60000 ||
+            now - measuredAt > 300000) return finish('unavailable');
+          const { latitude, longitude } = position.coords || {};
+          if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+            !hasValidHeaderWeatherCoordinates(latitude, longitude)) return finish('unavailable');
+          finish('none', {
+            latitude: Number(latitude.toFixed(2)), longitude: Number(longitude.toFixed(2)),
+            source: 'gps', updatedAt: measuredAt,
+          });
+        }, error => finish(error.code === 1 ? 'denied' : error.code === 3 ? 'timeout' : 'unavailable'),
+        { enableHighAccuracy: false, maximumAge: 0, timeout: HEADER_WEATHER_GEO_TIMEOUT });
+      } catch {
+        finish('unavailable');
       }
     });
-  }
-
-  async function resolveHeaderWeatherBrowserGeoCoords({ force = false, retryDenied = false, signal, onStatus } = {}) {
-    const cachedGeo = readHeaderWeatherStoredGeo();
-    if (!force && cachedGeo) {
-      onStatus?.('none');
-      return { ...cachedGeo, source: 'cache' };
-    }
-
-    if (retryDenied) headerWeatherGeoPermissionDenied = false;
-    if (window.isSecureContext && navigator.geolocation && !headerWeatherGeoPermissionDenied) {
-      onStatus?.('pending');
-      try {
-        const coords = await requestHeaderWeatherHighAccuracyPosition(signal, retryDenied);
-        storeHeaderWeatherGeo(coords);
-        onStatus?.('none');
-        return {
-          ...coords,
-          source: 'gps',
-          expiresAt: coords.updatedAt + HEADER_WEATHER_GEO_CACHE_TTL,
-        };
-      } catch (error) {
-        if (error?.name === 'AbortError') {
-          onStatus?.('aborted');
-          return null;
-        }
-        if (error?.code === 1) headerWeatherGeoPermissionDenied = true;
-        onStatus?.(error?.code === 1 ? 'denied' : error?.code === 3 ? 'timeout' : error?.code === 2 ? 'unavailable' : 'unknown');
-      }
-    } else {
-      onStatus?.(!window.isSecureContext ? 'insecure' : !navigator.geolocation ? 'unsupported' : 'denied');
-    }
-
-    const lastKnownGeo = readHeaderWeatherStoredGeo(true);
-    return lastKnownGeo ? { ...lastKnownGeo, source: 'stale-cache' } : null;
-  }
-
-  function shouldApplyHeaderWeatherGeo(host, coords) {
-    const previous = parseHeaderWeatherCoordinates(host?.dataset?.weatherLocation);
-    if (!previous) {
-      return { changed: true, distanceMeters: Number.POSITIVE_INFINITY };
-    }
-
-    const distanceMeters = getHeaderWeatherDistanceMeters(previous, coords);
-    const previousAccuracyValue = getHeaderWeatherGeoAccuracy(host.dataset.weatherGeoAccuracy);
-    const nextAccuracyValue = getHeaderWeatherGeoAccuracy(coords.accuracy);
-    const uncertainty = Math.max(
-      previousAccuracyValue ?? HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS,
-      nextAccuracyValue ?? HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS
-    );
-    const movementThreshold = Math.max(HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS, uncertainty);
-    const reachedTarget =
-      nextAccuracyValue !== null &&
-      nextAccuracyValue <= HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS &&
-      (previousAccuracyValue === null || previousAccuracyValue > HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS);
-    const materiallyMoreAccurate =
-      nextAccuracyValue !== null && previousAccuracyValue !== null && nextAccuracyValue <= previousAccuracyValue * 0.65;
-
-    return {
-      changed: distanceMeters >= movementThreshold || reachedTarget || materiallyMoreAccurate,
-      distanceMeters,
-    };
-  }
-
-  async function applyHeaderWeatherAutoGeoLocation(host, { force = false } = {}) {
-    if (!host || host.__weatherManualSelectionPending || (!force && host.dataset.weatherGeoResolved === 'true')) {
-      return { changed: false, coords: null, distanceMeters: 0 };
-    }
-
-    if (host.__weatherGeoResolvePromise) {
-      return host.__weatherGeoResolvePromise;
-    }
-
-    const generation = host.__weatherLocationGeneration || 0;
-    const lifecycle = host.__weatherLifecycleGeneration || 0;
-    const controller = new window.AbortController();
-    host.__weatherGeoAbortController = controller;
-    const operation = (async () => {
-      if (!host.dataset.weatherResolvedLocationLabel) {
-        host.dataset.weatherAreaState = 'resolving';
-        syncHeaderWeatherPublicLocationLabel(host);
-      }
-
-      const coords = await resolveHeaderWeatherBrowserGeoCoords({
-        force,
-        signal: controller.signal,
-        onStatus: status => {
-          if (
-            host.isConnected && host.__weatherGeoAbortController === controller &&
-            (host.__weatherLifecycleGeneration || 0) === lifecycle &&
-            (host.__weatherLocationGeneration || 0) === generation
-          ) setHeaderWeatherGeoStatus(host, status);
-        },
-      });
-      if (
-        !host.isConnected ||
-        controller.signal.aborted ||
-        (host.__weatherLifecycleGeneration || 0) !== lifecycle ||
-        (host.__weatherLocationGeneration || 0) !== generation ||
-        host.dataset.weatherManualLocation === 'true'
-      ) {
-        return { changed: false, coords: null, distanceMeters: 0 };
-      }
-      host.dataset.weatherGeoCheckedAt = String(Date.now());
-      if (!coords) {
-        const hasPreviousPosition = Boolean(parseHeaderWeatherCoordinates(host.dataset.weatherLocation));
-        host.dataset.weatherGeoSource = hasPreviousPosition ? 'stale-cache' : 'unavailable';
-        host.dataset.weatherGeoResolved = hasPreviousPosition ? 'true' : 'unavailable';
-        if (!hasPreviousPosition) {
-          delete host.dataset.weatherResolvedLocationLabel;
-          delete host.dataset.weatherRegionLabel;
-          host.dataset.weatherAreaState = 'unavailable';
-          syncHeaderWeatherPublicLocationLabel(host);
-        }
-        if (!hasPreviousPosition) {
-          delete host.dataset.weatherGeoAccuracy;
-          delete host.dataset.weatherGeoTargetMet;
-        }
-        return { changed: false, coords: null, distanceMeters: 0 };
-      }
-
-      const decision = shouldApplyHeaderWeatherGeo(host, coords);
-      const accuracy = getHeaderWeatherGeoAccuracy(coords.accuracy);
-      if (accuracy !== null) {
-        host.dataset.weatherGeoAccuracy = accuracy.toFixed(1);
-        host.dataset.weatherGeoTargetMet = accuracy <= HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS ? 'true' : 'false';
-      } else {
-        delete host.dataset.weatherGeoAccuracy;
-        delete host.dataset.weatherGeoTargetMet;
-      }
-      host.dataset.weatherGeoUpdatedAt = String(coords.updatedAt);
-
-      if (!decision.changed) {
-        host.dataset.weatherGeoResolved = 'true';
-        host.dataset.weatherGeoSource = coords.source || 'unknown';
-        return { changed: false, coords, distanceMeters: decision.distanceMeters };
-      }
-
-      host.dataset.weatherLocation = `${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}`;
-      host.dataset.weatherGeoResolved = 'true';
-      host.dataset.weatherGeoSource = coords.source || 'unknown';
-      host.dataset.weatherAreaState = 'resolving';
-
-      return { changed: true, coords, distanceMeters: decision.distanceMeters };
-    })();
-
-    host.__weatherGeoResolvePromise = operation;
-    try {
-      return await operation;
-    } finally {
-      if (host.__weatherGeoResolvePromise === operation) host.__weatherGeoResolvePromise = null;
-      if (host.__weatherGeoAbortController === controller) host.__weatherGeoAbortController = null;
-    }
   }
 
   function isHeaderWeatherManualCoordinateLocation(host) {
@@ -5763,24 +5336,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         method: 'GET',
         mode: 'same-origin',
         type: 'date-header',
-      },
-      {
-        id: 'worldtimeapi-utc',
-        url: 'https://worldtimeapi.org/api/timezone/Etc/UTC',
-        method: 'GET',
-        mode: 'cors',
-        type: 'json-field',
-        field: 'utc_datetime',
-        timeZone: 'UTC',
-      },
-      {
-        id: 'timeapiio-utc',
-        url: 'https://timeapi.io/api/Time/current/zone?timeZone=UTC',
-        method: 'GET',
-        mode: 'cors',
-        type: 'json-field',
-        field: 'dateTime',
-        timeZone: 'UTC',
       },
     ];
   }
@@ -6491,35 +6046,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       return matchesLocation(host.__weatherReadingsCache) ? host.__weatherReadingsCache : null;
     }
 
-    host.__weatherReadingsCacheLoaded = true;
-
-    try {
-      const raw = localStorage.getItem(HEADER_WEATHER_READINGS_STORAGE_KEY);
-      if (!raw) {
-        return null;
-      }
-
-      const payload = JSON.parse(raw);
-      const expiresAt = Number(payload?.expiresAt);
-      if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-        localStorage.removeItem(HEADER_WEATHER_READINGS_STORAGE_KEY);
-        return null;
-      }
-
-      host.__weatherReadingsCache = {
-        location: typeof payload?.location === 'string' ? payload.location : '',
-        humidity: normalizeHeaderWeatherHumidityValue(payload?.humidity),
-        pressureMmHg:
-          Number.isFinite(Number(payload?.pressureMmHg)) && Number(payload.pressureMmHg) > 0
-            ? Math.round(Number(payload.pressureMmHg))
-            : null,
-        updatedAt: Number(payload.updatedAt), expiresAt,
-      };
-
-      return matchesLocation(host.__weatherReadingsCache) ? host.__weatherReadingsCache : null;
-    } catch {
-      return null;
-    }
+    return null;
   }
 
   function writeHeaderWeatherReadingsCache(host, nextValues) {
@@ -6532,7 +6059,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       return;
     }
 
-    // Persist the committed observation once. A layout pass is never a new sample.
+    // Retain the committed observation in page memory only. A layout pass is never a new sample.
     const state = host.__weatherWidgetInstance?.getState?.();
     const location = getHeaderWeatherReadingsLocationKey(host);
     const updatedAt = Number(state?.lastUpdatedAt);
@@ -6549,11 +6076,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     host.__weatherReadingsCacheLoaded = true;
     host.__weatherReadingsCache = payload;
 
-    try {
-      localStorage.setItem(HEADER_WEATHER_READINGS_STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore storage failures (private mode / quota).
-    }
   }
 
   function hydrateHeaderWeatherReadingsFromCache(host) {
@@ -8046,7 +7568,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       let result = null;
 
       for (const language of attemptedLanguages) {
-        const url = new URL(HEADER_WEATHER_GEOCODE_ENDPOINT);
+        const url = new URL(HEADER_WEATHER_GEOCODE_ENDPOINT, window.location.origin);
         url.searchParams.set('name', locationLabel.trim());
         url.searchParams.set('count', '1');
         url.searchParams.set('format', 'json');
@@ -8111,37 +7633,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     return promise;
   }
 
-  async function fetchHeaderWeatherAstroDay(locationMeta, dateString, solarClock) {
-    const url = new URL(HEADER_WEATHER_ASTRO_ENDPOINT);
-    url.searchParams.set('lat', String(locationMeta.latitude));
-    url.searchParams.set('lng', String(locationMeta.longitude));
-    url.searchParams.set('date', dateString);
-    url.searchParams.set('formatted', '0');
-    if (locationMeta.timezone) {
-      url.searchParams.set('tzid', locationMeta.timezone);
-    }
-
-    const controller = new window.AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
-    try {
-      const response = await fetch(url.toString(), {
-        mode: 'cors', credentials: 'omit', signal: controller.signal,
-        headers: { Accept: 'application/json' },
-      });
-      if (!response.ok) throw new Error(`Astronomical lookup failed with status ${response.status}.`);
-      const day = solarClock.normalizeSolarDay(await response.json(), dateString, locationMeta.timezone || 'UTC');
-      if (!day) throw new Error('Astronomical lookup returned invalid events.');
-      return day;
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
-
   async function resolveHeaderWeatherAstro(host) {
     const solarClock = host.__weatherSolarClock || await loadHeaderWeatherSolarClockModule();
     host.__weatherSolarClock = solarClock;
     const locationLabel = getHeaderWeatherLocationLabel(host);
-    const deviceLocation = ['gps', 'cache', 'stale-cache'].includes(host.dataset?.weatherGeoSource);
     const locationMeta = await resolveHeaderWeatherLocationMeta(locationLabel);
     if (!locationMeta) {
       return null;
@@ -8149,7 +7644,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     const timeZone = resolveHeaderWeatherTimeZone(host, locationMeta);
     const dateString = getHeaderWeatherDateInTimeZone(timeZone);
-    const precision = deviceLocation ? 6 : 4;
+    const precision = 2;
     const cacheKey = `${locationMeta.latitude.toFixed(precision)},${locationMeta.longitude.toFixed(precision)}:${dateString}:${timeZone}`;
     const cachedEntry = headerWeatherAstroCache.get(cacheKey);
 
@@ -8162,37 +7657,11 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }
 
     const dates = [-1, 0, 1].map(offset => shiftHeaderWeatherDate(dateString, offset));
-    if (deviceLocation) {
-      // The browser already has the algorithms for the local solar events.
-      // Keep the device's coordinates out of the external astronomy lookup.
-      const [yesterday, today, tomorrow] = dates.map(date =>
-        solarClock.calculateSolarDay(date, timeZone, locationMeta.latitude, locationMeta.longitude));
-      const value = { locationMeta, yesterday, today, tomorrow };
-      headerWeatherAstroCache.set(cacheKey, { value, expiresAt: Date.now() + HEADER_WEATHER_ASTRO_CACHE_TTL });
-      return value;
-    }
-    const astroLocation = { ...locationMeta, timezone: timeZone };
-    const promise = Promise.allSettled(dates.map(date => fetchHeaderWeatherAstroDay(astroLocation, date, solarClock)))
-      .then(results => {
-        const days = results.map((result, index) => result.status === 'fulfilled' ? result.value
-          : solarClock.calculateSolarDay(dates[index], timeZone, locationMeta.latitude, locationMeta.longitude));
-        const [yesterday, today, tomorrow] = days;
-        const value = { locationMeta, yesterday, today, tomorrow };
-
-        headerWeatherAstroCache.set(cacheKey, {
-          value,
-          expiresAt: Date.now() + (days.every(day => day?.source === 'api') ? HEADER_WEATHER_ASTRO_CACHE_TTL : 5 * 60 * 1000),
-        });
-
-        return value;
-      })
-      .catch(error => {
-        headerWeatherAstroCache.delete(cacheKey);
-        throw error;
-      });
-
-    headerWeatherAstroCache.set(cacheKey, { promise });
-    return promise;
+    const [yesterday, today, tomorrow] = dates.map(date =>
+      solarClock.calculateSolarDay(date, timeZone, locationMeta.latitude, locationMeta.longitude));
+    const value = { locationMeta, yesterday, today, tomorrow };
+    headerWeatherAstroCache.set(cacheKey, { value, expiresAt: Date.now() + HEADER_WEATHER_ASTRO_CACHE_TTL });
+    return value;
   }
 
   function resolveHeaderWeatherOrbPresentation(host, astroData, nowMs = getHeaderWeatherNowMs(),
@@ -8219,8 +7688,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   async function fetchHeaderWeatherCurrent(host, locationMeta) {
     const url = new URL(HEADER_WEATHER_CURRENT_ENDPOINT, window.location.origin);
     url.searchParams.set('forecast_contract', 'four-day-v3');
-    url.searchParams.set('latitude', String(locationMeta.latitude));
-    url.searchParams.set('longitude', String(locationMeta.longitude));
+    url.searchParams.set('latitude', locationMeta.latitude.toFixed(2));
+    url.searchParams.set('longitude', locationMeta.longitude.toFixed(2));
     url.searchParams.set('timezone', normalizeHeaderWeatherTimeZone(locationMeta.timezone) || 'auto');
     url.searchParams.set('lang', getHeaderWeatherPressureLang(host));
 
@@ -8440,6 +7909,121 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     });
   }
 
+  const weatherRights = {
+    de: ['Wetter', 'Prognose', 'Bearbeitet und visualisiert', 'Quellen und Datenschutz', 'Wetter für meinen Standort',
+      'Einmalig den Standort abfragen? Wir runden auf 0,01° und senden die Koordinaten über unsere Website an Bright Sky und gegebenenfalls an EUMETSAT und KNMI. Die Wetteranzeige aktualisiert sich bis zum Ortswechsel oder Schließen der Seite. Die Ortssuche funktioniert auch ohne Freigabe.',
+      'Einmal erlauben', 'Abbrechen', 'Zurück zu Leipzig'],
+    en: ['Weather', 'Forecast', 'Processed and visualised', 'Sources and privacy', 'Weather at my location',
+      'Allow a one-time location check? We round the coordinates to 0.01° and send them through our website to Bright Sky and, where available, EUMETSAT and KNMI. Weather updates continue until you change the location or close this page. You can also search without sharing your location.',
+      'Allow once', 'Cancel', 'Reset to Leipzig'],
+    ru: ['Погода', 'Прогноз', 'Обработка и визуализация', 'Источники и конфиденциальность', 'Погода рядом со мной',
+      'Разрешить разовое определение местоположения? Сайт округлит координаты до 0,01° и передаст их через наш сервер Bright Sky и при наличии данных EUMETSAT и KNMI. Погода будет обновляться до смены места или закрытия страницы. Выбрать город можно и без разрешения.',
+      'Разрешить один раз', 'Отмена', 'Вернуться к Лейпцигу'],
+    uk: ['Погода', 'Прогноз', 'Обробка й візуалізація', 'Джерела та конфіденційність', 'Погода поруч зі мною',
+      'Дозволити одноразове визначення місця перебування? Сайт округлить координати до 0,01° і передасть їх через наш сервер Bright Sky та за наявності даних EUMETSAT і KNMI. Погода оновлюватиметься до зміни місця або закриття сторінки. Місто можна вибрати й без дозволу.',
+      'Дозволити один раз', 'Скасувати', 'Повернутися до Лейпцига'],
+  };
+
+  // Only a named result deliberately chosen in the city search can be pinned.
+  // Never reuse a device position, a previous GPS grant or legacy location keys.
+  function weatherCityPreference(action = 'read', selected) {
+    const key = 'nika.weather.city.v1';
+    const lifetime = 90 * 86400000;
+    try {
+      const storage = window.localStorage;
+      if (action === 'clear') {
+        storage.removeItem(key);
+        return null;
+      }
+      const saving = action === 'save';
+      const entry = saving ? selected : JSON.parse(storage.getItem(key) || 'null');
+      if (!entry || entry.manual !== true || entry.deviceSelection ||
+          typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 120 ||
+          !Number.isFinite(entry.latitude) || !Number.isFinite(entry.longitude) ||
+          !hasValidHeaderWeatherCoordinates(entry.latitude, entry.longitude)) return null;
+      if (!saving && (!Number.isSafeInteger(entry.expires) || entry.expires <= Date.now() ||
+          entry.expires > Date.now() + lifetime)) {
+        storage.removeItem(key);
+        return null;
+      }
+      const city = {
+        manual: true, name: entry.name.trim(),
+        latitude: Number(entry.latitude.toFixed(2)), longitude: Number(entry.longitude.toFixed(2)),
+      };
+      for (const field of ['region', 'country', 'countryCode', 'timezone']) {
+        if (typeof entry[field] === 'string') city[field] = entry[field].slice(0, 120);
+      }
+      if (saving) storage.setItem(key, JSON.stringify({ ...city, expires: Date.now() + lifetime }));
+      return city;
+    } catch {
+      // Private browsing or a full storage quota must not disable live weather.
+      return undefined;
+    }
+  }
+
+  function syncWeatherCityControls(host, group, lang) {
+    const labels = {
+      de: ['Ort für 90 Tage merken', 'Gespeicherten Ort löschen', 'Speichern nicht möglich', 'Ort oder Postleitzahl suchen'],
+      en: ['Remember city for 90 days', 'Forget saved city', 'Storage unavailable', 'Search by city or postal code'],
+      ru: ['Запомнить город на 90 дней', 'Забыть сохранённый город', 'Хранилище недоступно', 'Поиск по городу или индексу'],
+      uk: ['Запам’ятати місто на 90 днів', 'Забути збережене місто', 'Сховище недоступне', 'Пошук за містом або індексом'],
+    }[lang] || [];
+    const input = group.parentElement?.querySelector('.weather-location-selector__input');
+    if (input && input.placeholder !== labels[3]) input.placeholder = labels[3];
+    const selected = host.__weatherWidgetInstance?.getState?.()?.location;
+    const isCity = host.dataset.weatherGeoSource === 'manual' && selected?.manual && selected.name;
+    const button = group.querySelector('.weather-city-save');
+    const saved = host.__weatherSavedCity;
+    const forget = saved && (!isCity || (selected.latitude === saved.latitude && selected.longitude === saved.longitude));
+    button.hidden = !isCity && !saved;
+    const label = host.__weatherCityStoreError ? labels[2] : forget ? labels[1] : labels[0];
+    if (button.textContent !== label) button.textContent = label;
+    button.onclick = () => {
+      const city = weatherCityPreference(forget ? 'clear' : 'save', selected);
+      host.__weatherCityStoreError = city === undefined;
+      if (!host.__weatherCityStoreError) host.__weatherSavedCity = city;
+      syncWeatherCityControls(host, group, lang);
+    };
+    group.hidden = button.hidden && group.querySelector('.weather-location-reset').hidden;
+  }
+
+  function showWeatherLocationChoice(host) {
+    const root = host.shadowRoot;
+    if (host.__weatherGeoAbortController || root.querySelector('dialog.weather-location-consent')) return;
+    const lang = getHeaderWeatherPressureLang(host);
+    const copy = weatherRights[lang] || weatherRights.en;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'weather-location-consent';
+    dialog.setAttribute('aria-labelledby', 'weather-consent-title');
+    const heading = document.createElement('strong');
+    heading.id = 'weather-consent-title';
+    heading.textContent = copy[4];
+    const message = document.createElement('p');
+    message.textContent = copy[5];
+    const policy = document.createElement('a');
+    policy.href = '/' + lang + '/datenschutz#weather-sources';
+    policy.textContent = copy[3];
+    policy.target = '_blank';
+    policy.rel = 'noopener noreferrer';
+    dialog.append(heading, message, policy);
+    for (const index of [6, 7]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = copy[index];
+      button.addEventListener('click', () => {
+        dialog.close();
+        if (index === 6) void restoreHeaderWeatherDeviceLocation(host);
+      });
+      dialog.appendChild(button);
+    }
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    // The dropdown also listens on window. Dialog actions must not dismiss its parent.
+    dialog.addEventListener('pointerdown', event => event.stopPropagation());
+    dialog.addEventListener('keydown', event => event.stopPropagation());
+    root.appendChild(dialog);
+    dialog.showModal();
+  }
+
   function syncHeaderWeatherAttribution(host) {
     const root = host?.shadowRoot;
     const body = root?.querySelector('.weather-header-dropdown__body');
@@ -8456,6 +8040,46 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     const active = host.__weatherWidgetInstance?.getState?.()?.weather;
     const currentMeta = active?.weatherMeta || host.__weatherCurrentMeta || {};
+    const lang = getHeaderWeatherPressureLang(host);
+    const copy = weatherRights[lang] || weatherRights.en;
+    const geoButton = body.querySelector('button.weather-location-selector__current');
+    let reset = body.querySelector('.weather-location-reset');
+    if (geoButton && !reset) {
+      reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'weather-location-reset';
+      reset.textContent = copy[8];
+      reset.addEventListener('click', () => {
+        if (host.__weatherSavedCity && weatherCityPreference('clear') === undefined) {
+          host.__weatherCityStoreError = true;
+          syncWeatherCityControls(host, reset.parentElement, lang);
+          return;
+        }
+        host.__weatherSavedCity = null;
+        host.__weatherCityStoreError = false;
+        invalidateHeaderWeatherLocationRequest(host);
+        host.__weatherWidgetInstance?.forgetLocation?.();
+        headerWeatherLocationCache.clear();
+        headerWeatherCurrentCache.clear();
+        headerWeatherAstroCache.clear();
+        resetHeaderWeatherReadingsState(host);
+        unmountHeaderWeatherWidget();
+        delete host.dataset.weatherLocation;
+        void mountHeaderWeatherWidget(lang);
+      });
+      const controls = document.createElement('div');
+      controls.className = 'weather-city-controls';
+      const save = document.createElement('button');
+      save.type = 'button';
+      save.className = 'weather-city-save';
+      controls.append(save, reset);
+      geoButton.after(controls);
+    }
+    if (reset) {
+      const hidden = host.dataset.weatherGeoSource === 'salon';
+      if (reset.hidden !== hidden) reset.hidden = hidden;
+      syncWeatherCityControls(host, reset.parentElement, lang);
+    }
     const sources = [];
     const addSource = (label, url) => {
       const normalizedLabel = String(label || '').trim();
@@ -8466,7 +8090,11 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       sources.push({ label: normalizedLabel, url: normalizedUrl });
     };
 
-    addSource(currentMeta.providerLabel ? `Weather: ${currentMeta.providerLabel}` : '', currentMeta.attributionUrl);
+    if (currentMeta.providerLabel || currentMeta.forecastProviderLabel) {
+      addSource([currentMeta.providerLabel && copy[0], currentMeta.forecastProviderLabel && copy[1]]
+        .filter(Boolean).join(' · ') + ' · DWD', 'https://www.dwd.de/copyright');
+      addSource(currentMeta.source === 'dwd-mosmix' ? 'MOSMIX · Bright Sky' : 'Bright Sky', 'https://brightsky.dev/');
+    }
     const station = currentMeta.fieldSources?.cloudCover;
     if (station?.stationName && currentMeta.cloudObservation?.source === 'dwd-synop') {
       const km = Number.isFinite(station.stationDistanceMeters)
@@ -8475,7 +8103,11 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       addSource(['DWD SYNOP', station.stationName, km].filter(Boolean).join(' · '),
         'https://opendata.dwd.de/weather/weather_reports/synoptic/germany/geojson/');
     }
-    if (currentMeta.satelliteClouds?.type) addSource('EUMETSAT FCI', 'https://view.eumetsat.int/productviewer/productDetails/mtg_fd:rgb_cloudtype');
+    const meteosat = (product, stamp) => {
+      const date = new Date(stamp);
+      return ['EUMETSAT Meteosat', product, Number.isFinite(date.getTime()) ? date.getUTCFullYear() : ''].filter(Boolean).join(' ');
+    };
+    if (currentMeta.satelliteClouds?.type) addSource(meteosat('FCI', currentMeta.satelliteClouds.type.time), 'https://view.eumetsat.int/productviewer/productDetails/mtg_fd:rgb_cloudtype');
     const sourceTime = timestamp => {
       const ms = Date.parse(timestamp);
       if (!Number.isFinite(ms)) return '';
@@ -8483,27 +8115,23 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: currentMeta.timezone || host.__weatherTimeZone || 'UTC',
       }).format(ms);
     };
-    const msg = currentMeta.satelliteClouds?.mask || currentMeta.satelliteClouds?.top;
-    if (msg) addSource('EUMETSAT MSG · ' + sourceTime(msg.time),
-      currentMeta.satelliteClouds?.mask ? 'https://view.eumetsat.int/productviewer/productDetails/msg_fes:clm'
-        : 'https://view.eumetsat.int/productviewer/productDetails/msg_fes:cth');
+    for (const [field, layer] of [['mask', 'clm'], ['top', 'cth']]) {
+      const sample = currentMeta.satelliteClouds?.[field];
+      if (sample) addSource(meteosat('MSG ' + layer.toUpperCase(), sample.time) + ' · ' + sourceTime(sample.time),
+        'https://view.eumetsat.int/productviewer/productDetails/msg_fes:' + layer);
+    }
     const pixel = currentMeta.satelliteClouds?.pixel;
     if (pixel?.source === 'knmi-mtg-cpp') {
       const thickness = Number.isFinite(pixel.opticalThickness) && pixel.cloudy
         ? ' · τ ' + new Intl.NumberFormat(getHeaderWeatherPressureLang(host), { maximumFractionDigits: 2 }).format(pixel.opticalThickness) : '';
-      addSource('KNMI MTG-CPP · ' + sourceTime(pixel.time) + thickness, 'https://dataplatform.knmi.nl/dataset/mtg-cpp-products-1-0');
-      addSource('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/');
+      addSource('KNMI MTG-CPP · ' + meteosat('FCI', pixel.time) + ' · ' + sourceTime(pixel.time) + thickness, 'https://dataplatform.knmi.nl/dataset/mtg-cpp-products-1-0');
     }
     const radar = currentMeta.radarObservation;
     if (radar?.source === 'dwd-radar') addSource('DWD Radar · ' + sourceTime(radar.time), 'https://www.dwd.de/DE/leistungen/radarprodukte/radarkomposit_rv.pdf?__blob=publicationFile&v=2');
-    addSource(
-      currentMeta.forecastProviderLabel ? `Forecast: ${currentMeta.forecastProviderLabel}` : '',
-      currentMeta.forecastAttributionUrl
-    );
     const cloudWind = currentMeta.cloudWind;
     if (cloudWind?.providerLabel) {
       const windLabel = { de: 'Höhenwind', en: 'Wind aloft', ru: 'Ветер на высоте', uk: 'Вітер на висоті' };
-      addSource(`${windLabel[getHeaderWeatherPressureLang(host)] || windLabel.en}: ${cloudWind.providerLabel}`, cloudWind.attributionUrl);
+      addSource(`${windLabel[getHeaderWeatherPressureLang(host)] || windLabel.en}: ${cloudWind.providerLabel}`, 'https://www.ncei.noaa.gov/products/weather-climate-models/global-forecast');
     }
     const satellite = root.querySelector('.weather-header-dropdown__hero [data-weather-cloud-observed-at]');
     const observed = Date.parse(satellite?.dataset.weatherCloudObservedAt);
@@ -8511,9 +8139,11 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       const time = new Intl.DateTimeFormat(getHeaderWeatherPressureLang(host), {
         hour: '2-digit', minute: '2-digit', timeZone: host.__weatherTimeZone || undefined,
       }).format(observed);
-      addSource(`Meteosat · EUMETSAT · ${time}`, 'https://view.eumetsat.int/productviewer/productDetails/msg_fes:clm');
+      addSource(meteosat('MSG CLM', observed) + ' · ' + time, 'https://view.eumetsat.int/productviewer/productDetails/msg_fes:clm');
     }
-    addSource('Address: OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright');
+    addSource('GeoNames', 'https://www.geonames.org/');
+    addSource('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/');
+    addSource(copy[2] + ' NIKA · ' + copy[3], '/' + lang + '/datenschutz#weather-sources');
 
     const existing = container.children;
     if (existing?.length === sources.length && sources.every(({ label, url }, index) => {
@@ -12124,7 +11754,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         if (!event.target?.closest?.('button.weather-location-selector__current')) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        void restoreHeaderWeatherDeviceLocation(host);
+        showWeatherLocationChoice(host);
       }, true);
       host.__weatherManualLocationBound = true;
     }
@@ -12188,7 +11818,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     window.addEventListener('resize', host.__weatherViewportSyncHandler, { passive: true });
     window.addEventListener('orientationchange', host.__weatherViewportSyncHandler, { passive: true });
     bindHeaderWeatherReadingsObserver(host);
-    host.__weatherGeoPermissionCleanup = observeHeaderWeatherGeoPermission(host, () => restoreHeaderWeatherDeviceLocation(host));
 
     syncHeaderWeatherExpandedState(host);
     syncHeaderWeatherToggleArrow(host);
@@ -12214,8 +11843,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     const point = typeof selection === 'string' ? parseHeaderWeatherCoordinates(selection) : selection;
     if (!hasValidHeaderWeatherCoordinates(point?.latitude, point?.longitude)) return false;
 
-    const latitude = Number(Number(point.latitude).toFixed(6));
-    const longitude = Number(Number(point.longitude).toFixed(6));
+    const latitude = Number(Number(point.latitude).toFixed(2));
+    const longitude = Number(Number(point.longitude).toFixed(2));
     const coords = {
       latitude, longitude, manual: true,
       name: point.name,
@@ -12251,7 +11880,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   }
 
   async function restoreHeaderWeatherDeviceLocation(host) {
-    if (!host?.isConnected || host.dataset.weatherMounted !== 'true') {
+    if (host?.__weatherGeoAbortController || !host?.isConnected || host.dataset.weatherMounted !== 'true') {
       return;
     }
 
@@ -12261,8 +11890,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     const controller = new window.AbortController();
     host.__weatherGeoAbortController = controller;
     const coords = await resolveHeaderWeatherBrowserGeoCoords({
-      force: true,
-      retryDenied: true,
       signal: controller.signal,
       onStatus: status => {
         if (
@@ -12327,75 +11954,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     });
   }
 
-  async function updateHeaderWeatherWidgetLocation(host) {
-    if (!host?.isConnected || host.dataset.weatherMounted !== 'true') return false;
-    const weatherLocation = String(host?.dataset?.weatherLocation || '').trim();
-    if (!host || !parseHeaderWeatherCoordinates(weatherLocation)) {
-      return;
-    }
-
-    resetHeaderWeatherReadingsState(host);
-    host.__weatherCurrentMeta = null;
-    host.__weatherTimeZone = null;
-    host.__weatherAstroSnapshot = null;
-    host.__weatherSolarPresentation = null;
-    delete host.dataset.weatherResolvedLocationLabel;
-    delete host.dataset.weatherRegionLabel;
-
-    if (typeof host.__weatherWidgetInstance?.setLocation === 'function') {
-      return refreshHeaderWeatherWidgetData(host, { coords: parseHeaderWeatherCoordinates(weatherLocation) });
-    }
-
-    const pageLang = normalizeLangCode(host.__weatherLocale || host.dataset.weatherLocale || 'en');
-    const geoDataset = {
-      weatherLocation,
-      weatherGeoSource: host.dataset.weatherGeoSource || 'gps',
-      weatherGeoAccuracy: host.dataset.weatherGeoAccuracy || '',
-      weatherGeoTargetMet: host.dataset.weatherGeoTargetMet || '',
-      weatherGeoCheckedAt: host.dataset.weatherGeoCheckedAt || String(Date.now()),
-      weatherGeoUpdatedAt: host.dataset.weatherGeoUpdatedAt || String(Date.now()),
-      weatherResolvedLocationLabel: host.dataset.weatherResolvedLocationLabel || '',
-      weatherRegionLabel: host.dataset.weatherRegionLabel || '',
-      weatherAreaState: host.dataset.weatherAreaState || 'resolving',
-      weatherManualLocation: host.dataset.weatherManualLocation || '',
-    };
-
-    unmountHeaderWeatherWidget();
-    resetHeaderWeatherReadingsState(host);
-    Object.entries(geoDataset).forEach(([key, value]) => {
-      if (value) {
-        host.dataset[key] = value;
-      }
-    });
-    host.dataset.weatherGeoResolved = 'true';
-    await mountHeaderWeatherWidget(pageLang);
-  }
-
-  async function refreshHeaderWeatherGeoLocation(host) {
-    if (
-      !host ||
-      host.dataset.weatherMounted !== 'true' ||
-      host.dataset.weatherManualLocation === 'true' ||
-      document.hidden
-    ) {
-      return;
-    }
-
-    const result = await applyHeaderWeatherAutoGeoLocation(host, { force: true }).catch(() => null);
-    if (!result?.coords) {
-      return;
-    }
-
-    if (result.changed) {
-      headerWeatherCurrentCache.clear();
-      host.__weatherCurrentMeta = null;
-      await updateHeaderWeatherWidgetLocation(host);
-      return;
-    }
-
-    await syncHeaderWeatherPreciseLocationMeta(host).catch(() => null);
-  }
-
   async function refreshHeaderWeatherLifecycle(host, force) {
     if (!host) return false;
     const data = host.dataset;
@@ -12436,9 +11994,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       return refresh || operation;
     }
     operation = (async () => {
-      if (Date.now() - Number(data.weatherGeoCheckedAt || 0) >= HEADER_WEATHER_GEO_REFRESH_INTERVAL) {
-        await refreshHeaderWeatherGeoLocation(host);
-      }
       if (!isCurrent()) return false;
       return operation?.refresh || refresh || false;
     })();
@@ -12700,8 +12255,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     if (header) applyHeaderWeatherSkyBackdrop(header, null);
     if (mobileNav) applyHeaderWeatherSkyBackdrop(mobileNav, null);
     host.__weatherLifecycleGeneration = (host.__weatherLifecycleGeneration || 0) + 1;
-    host.__weatherGeoPermissionCleanup?.();
-    host.__weatherGeoPermissionCleanup = null;
     invalidateHeaderWeatherLocationRequest(host);
     delete host.__weatherManualSelectionPending;
     host.__weatherLifecyclePromise = null;
@@ -12845,23 +12398,19 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     try {
       prepareHeaderWeatherLoadingState(host);
-      const geoResolution = applyHeaderWeatherAutoGeoLocation(host).catch(() => null);
-      const widgetResolution = loadHeaderWeatherWidgetLoader(host.dataset.widgetSrc);
-      const geoPendingMarker = {};
-      let geoWaitTimeoutId = 0;
-      const [geoResult, weatherWidget] = await Promise.all([
-        Promise.race([
-          geoResolution,
-          new Promise(resolve => {
-            geoWaitTimeoutId = window.setTimeout(() => resolve(geoPendingMarker), HEADER_WEATHER_GEO_MOUNT_WAIT);
-          }),
-        ]),
-        widgetResolution,
-      ]).finally(() => window.clearTimeout(geoWaitTimeoutId));
+      const weatherWidget = await loadHeaderWeatherWidgetLoader(host.dataset.widgetSrc);
       if (!isCurrentMount()) return;
-      const geoPending = geoResult === geoPendingMarker;
-
-      const requestedLocation = host.dataset.weatherLocation || '';
+      const savedCity = !host.dataset.weatherLocation && weatherCityPreference();
+      if (!host.dataset.weatherLocation) {
+        host.__weatherSavedCity = savedCity || null;
+        host.dataset.weatherLocation = savedCity ? `${savedCity.latitude}, ${savedCity.longitude}` : '51.34, 12.37';
+        host.dataset.weatherGeoSource = savedCity ? 'manual' : 'salon';
+        if (savedCity) host.dataset.weatherManualLocation = 'true';
+        host.dataset.weatherGeoResolved = 'true';
+        host.dataset.weatherGeoPending = 'false';
+        host.dataset.weatherAreaState = 'resolved';
+      }
+      const requestedLocation = savedCity || host.dataset.weatherLocation;
 
       const widgetApi = await weatherWidget.mountWeatherWidget(host, {
         variant: 'header',
@@ -12968,29 +12517,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
       emitHeaderWeatherEvent('site-shell:weather-ready', host.dataset.weatherExpanded === 'true');
 
-      if (geoPending) {
-        void geoResolution
-          .then(result => {
-            if (
-              !result?.coords ||
-              !host.isConnected ||
-              host.dataset.weatherMounted !== 'true' ||
-              host.__weatherWidgetInstance !== widgetApi ||
-              host.dataset.weatherManualLocation === 'true' ||
-              !parseHeaderWeatherCoordinates(host.dataset.weatherLocation)
-            ) {
-              return null;
-            }
-            if (host.dataset.weatherLocation === requestedLocation) return null;
-            headerWeatherCurrentCache.clear();
-            host.__weatherCurrentMeta = null;
-            delete host.dataset.weatherResolvedLocationLabel;
-            delete host.dataset.weatherRegionLabel;
-            host.dataset.weatherAreaState = 'resolving';
-            return updateHeaderWeatherWidgetLocation(host);
-          })
-          .catch(() => null);
-      }
     } catch {
       if (!isCurrentMount()) return;
       // console.error('Header weather widget failed to mount:', error);

@@ -11,21 +11,17 @@ const declaration = name => {
   return match[0];
 };
 const functions = [
+  'weatherCityPreference',
   'hasValidHeaderWeatherCoordinates', 'parseHeaderWeatherCoordinates', 'getHeaderWeatherGeoAccuracy', 'setHeaderWeatherGeoStatus',
-  'observeHeaderWeatherGeoPermission',
-  'readHeaderWeatherStoredGeo', 'storeHeaderWeatherGeo', 'getHeaderWeatherDistanceMeters',
-  'requestHeaderWeatherHighAccuracyPosition', 'resolveHeaderWeatherBrowserGeoCoords',
-  'shouldApplyHeaderWeatherGeo', 'applyHeaderWeatherAutoGeoLocation', 'invalidateHeaderWeatherLocationRequest',
+  'resolveHeaderWeatherBrowserGeoCoords', 'restoreHeaderWeatherDeviceLocation',
+  'showWeatherLocationChoice', 'selectHeaderWeatherManualLocation', 'invalidateHeaderWeatherLocationRequest',
   'isHeaderWeatherManualCoordinateLocation', 'isHeaderWeatherTextManualLocation',
   'isHeaderWeatherCoordinateSelectionApplied',
   'resetHeaderWeatherReadingsState',
   'refreshHeaderWeatherLifecycle', 'refreshHeaderWeatherWidgetData',
 ];
 const constants = [
-  'HEADER_WEATHER_GEO_REFRESH_INTERVAL', 'HEADER_WEATHER_WIDGET_REFRESH_INTERVAL',
-  'HEADER_WEATHER_GEO_CACHE_TTL', 'HEADER_WEATHER_GEO_STALE_MAX_AGE',
-  'HEADER_WEATHER_GEO_TIMEOUT', 'HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS',
-  'HEADER_WEATHER_GEO_MOUNT_WAIT',
+  'HEADER_WEATHER_WIDGET_REFRESH_INTERVAL', 'HEADER_WEATHER_GEO_TIMEOUT', 'HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS',
   'HEADER_WEATHER_TIME_SYNC_INTERVAL', 'HEADER_WEATHER_ASTRO_REFRESH_INTERVAL',
   'HEADER_WEATHER_SOLAR_PHASE_REFRESH_INTERVAL',
 ];
@@ -303,21 +299,24 @@ function harness(extraFunctions = [], overrides = {}) {
   };
   const document = Object.assign(new globalThis.EventTarget(), { hidden: false, body: { classList: { remove() {} } } });
   const window = Object.assign(new globalThis.EventTarget(), clock, { isSecureContext: true, AbortController });
-  const watches = new Map();
   const requests = [];
+  const unexpected = [];
+  const storage = {
+    getItem: key => unexpected.push(['read', key]),
+    setItem: (key, value) => unexpected.push(['write', key, value]),
+    removeItem: key => unexpected.push(['remove', key]),
+  };
+  Object.assign(window, { localStorage: storage, sessionStorage: storage });
   const context = vm.createContext({
-    window, document,
+    window, document, localStorage: storage, sessionStorage: storage,
+    getHeaderWeatherPressureLang: () => 'en',
     navigator: {
       onLine: true,
+      permissions: { query: async () => { unexpected.push('permission'); return { state: 'granted' }; } },
       geolocation: {
-        watchPosition: (success, error, options) => {
-          const id = ++sequence;
-          const request = { id, success, error, options };
-          requests.push(request);
-          watches.set(id, request);
-          return id;
-        },
-        clearWatch: id => watches.delete(id),
+        getCurrentPosition: (success, error, options) => requests.push({ success, error, options }),
+        watchPosition: () => unexpected.push('watch'),
+        clearWatch: () => unexpected.push('clearWatch'),
       },
     },
     Date: class extends Date { static now() { return now; } },
@@ -329,15 +328,13 @@ function harness(extraFunctions = [], overrides = {}) {
     ...overrides,
   });
   vm.runInContext(`
-    let headerWeatherGeoCache = null;
-    let headerWeatherGeoPermissionDenied = false;
+    ${source.match(/  const weatherRights = \{[\s\S]*?\n  \};/)[0]}
     ${constants.map(name => source.match(new RegExp(`  const ${name} = [^\\n]+`))[0]).join('\n')}
     ${[...new Set([...functions, ...extraFunctions])].map(declaration).join('\n')}
-    globalThis.setGeoCache = value => { headerWeatherGeoCache = value; };
   `, context);
   const host = { isConnected: true, dataset: { weatherMounted: 'true', weatherLocation: '51.34, 12.37', weatherGeoAccuracy: '10' }, classList: { remove() {} }, removeAttribute() {} };
   context.getHeaderWeatherHost = () => host;
-  return { context, host, clock, window, document, requests, watches };
+  return { context, host, clock, window, document, requests, unexpected };
 }
 
 test('completed or cancelled GPS status preserves the loaded weather without another request', async () => {
@@ -377,403 +374,216 @@ test('clearing GPS status does not cancel the loading state of an active weather
   }
 });
 
-test('stationary GPS refresh clears the renderer pending state without remounting or refetching weather', async () => {
-  const h = harness();
-  const weather = { current: { temp_c: 7 }, forecast: { forecastday: [] } };
-  let requests = 0;
-  const controller = createWeatherController({ initialLocation: h.host.dataset.weatherLocation, now: h.clock.now, service: {
-    getCurrentWeather: async () => { requests += 1; return weather; },
-  } });
-  await controller.refresh();
-  h.host.__weatherWidgetInstance = controller;
-  const updatedAt = controller.getState().lastUpdatedAt;
-  const operation = h.context.applyHeaderWeatherAutoGeoLocation(h.host, { force: true });
-  assert.equal(controller.getState().geoStatus, 'pending');
-  h.requests[0].success({ coords: { latitude: 51.34, longitude: 12.37, accuracy: 10 }, timestamp: h.clock.now() });
-  assert.equal((await operation).changed, false);
-  assert.equal(h.host.dataset.weatherGeoPending, 'false');
-  assert.equal(controller.getState().geoStatus, null);
-  assert.equal(controller.getState().loading, false);
-  assert.equal(controller.getState().weather, weather);
-  assert.equal(controller.getState().lastUpdatedAt, updatedAt);
-  assert.equal(h.host.__weatherWidgetInstance, controller);
-  assert.equal(requests, 1);
-  controller.dispose();
-});
-
-test('precise device location uses fresh high accuracy, retains the best fix and cleans up its watch', async () => {
-  const h = harness();
-  const operation = h.context.resolveHeaderWeatherBrowserGeoCoords({ force: true });
-  const request = h.requests[0];
-  assert.equal(request.options.enableHighAccuracy, true);
-  assert.equal(request.options.maximumAge, 0);
-  request.success({ coords: { latitude: 51.35, longitude: 12.38, accuracy: 120 }, timestamp: h.clock.now() });
-  request.success({ coords: { latitude: 51.3501, longitude: 12.3801, accuracy: 7 }, timestamp: h.clock.now() });
-  const result = await operation;
-  assert.equal(result.accuracy, 7);
-  assert.equal(result.updatedAt, h.clock.now());
-  assert.equal(result.source, 'gps');
-  assert.equal(h.watches.size, 0);
-  assert.equal(h.clock.timers.size, 0);
-});
-
-test('a wider browser accuracy remains honest after timeout and null accuracy never becomes zero', async () => {
-  const h = harness();
-  const operation = h.context.resolveHeaderWeatherBrowserGeoCoords({ force: true });
-  h.requests[0].success({ coords: { latitude: 51.35, longitude: 12.38, accuracy: 95 }, timestamp: h.clock.now() });
-  await h.clock.advance(12000);
-  assert.equal((await operation).accuracy, 95);
-  h.context.setGeoCache({ latitude: 51.35, longitude: 12.38, accuracy: null, updatedAt: h.clock.now(), expiresAt: h.clock.now() + 300000 });
-  assert.equal(h.context.readHeaderWeatherStoredGeo().accuracy, null);
-  assert.equal(h.context.getHeaderWeatherGeoAccuracy(undefined), null);
-  assert.equal(h.context.getHeaderWeatherGeoAccuracy(''), null);
-  assert.equal(h.context.shouldApplyHeaderWeatherGeo(h.host, { latitude: 51.340005, longitude: 12.370005, accuracy: 10 }).changed, false);
-});
-
-test('stale device positions are bounded and transient failure preserves the working location and timestamp', async () => {
-  const h = harness();
-  const lastFixAt = String(h.clock.now() - 600000);
-  h.host.dataset.weatherGeoUpdatedAt = lastFixAt;
-  h.host.dataset.weatherResolvedLocationLabel = 'Previous location';
-  const operation = h.context.applyHeaderWeatherAutoGeoLocation(h.host, { force: true });
-  h.requests[0].error({ code: 2 });
-  assert.equal((await operation).coords, null);
-  assert.equal(h.host.dataset.weatherLocation, '51.34, 12.37');
-  assert.equal(h.host.dataset.weatherGeoUpdatedAt, lastFixAt);
-  assert.equal(h.host.dataset.weatherGeoSource, 'stale-cache');
-  h.context.setGeoCache({ latitude: 51.35, longitude: 12.38, accuracy: 40, updatedAt: h.clock.now() - 1800001, expiresAt: h.clock.now() - 1500001 });
-  assert.equal(h.context.readHeaderWeatherStoredGeo(true), null);
-});
-
-test('permission denial is not requested again automatically; the existing explicit action can retry', async () => {
-  const h = harness();
-  const denied = h.context.resolveHeaderWeatherBrowserGeoCoords({ force: true });
-  h.requests[0].error({ code: 1 });
-  assert.equal(await denied, null);
-  assert.equal(await h.context.resolveHeaderWeatherBrowserGeoCoords({ force: true }), null);
-  assert.equal(h.requests.length, 1);
-  const retried = h.context.resolveHeaderWeatherBrowserGeoCoords({ force: true, retryDenied: true });
-  h.requests[1].success({ coords: { latitude: 51.35, longitude: 12.38, accuracy: 5 }, timestamp: h.clock.now() });
-  assert.equal((await retried).source, 'gps');
-  assert.equal(h.requests.length, 2);
-});
-
-async function permissionObserverHarness(state = 'denied') {
-  const h = harness(['observeHeaderWeatherGeoPermission']);
-  const denied = h.context.resolveHeaderWeatherBrowserGeoCoords({ force: true });
-  h.requests[0].error({ code: 1 });
-  assert.equal(await denied, null);
-  const permission = Object.assign(new globalThis.EventTarget(), { state });
-  let queries = 0;
-  h.context.navigator.permissions = { query: options => {
-    assert.equal(options.name, 'geolocation');
-    queries += 1;
-    return Promise.resolve(permission);
-  } };
-  return { h, permission, queryCount: () => queries };
+function position(h, overrides = {}) {
+  return {
+    coords: { latitude: 48.853421, longitude: 2.349857, accuracy: 6 },
+    timestamp: h.clock.now(),
+    ...overrides,
+  };
 }
 
-test('permission observation recovers a previous denial only after the browser grants access', async () => {
-  const { h, permission } = await permissionObserverHarness();
-  let recoveries = 0;
-  const cleanup = h.context.observeHeaderWeatherGeoPermission(h.host, () => { recoveries += 1; });
-  await settle();
-  assert.equal(h.host.dataset.weatherGeoPermission, 'denied');
-  permission.state = 'prompt';
-  permission.dispatchEvent(new globalThis.Event('change'));
-  await settle();
-  assert.equal(h.host.dataset.weatherGeoPermission, 'prompt');
-  assert.equal(recoveries, 0);
-  assert.equal(h.requests.length, 1);
-  permission.state = 'granted';
-  permission.dispatchEvent(new globalThis.Event('change'));
-  await settle();
-  assert.equal(h.host.dataset.weatherGeoPermission, 'granted');
-  assert.equal(recoveries, 1);
-  permission.dispatchEvent(new globalThis.Event('change'));
-  for (const [target, event] of [[h.window, 'focus'], [h.window, 'pageshow'], [h.document, 'visibilitychange']]) target.dispatchEvent(new globalThis.Event(event));
-  await settle();
-  assert.equal(recoveries, 1);
-  assert.equal(h.requests.length, 1, 'observation must not request coordinates or show another prompt');
-  const refreshed = h.context.resolveHeaderWeatherBrowserGeoCoords({ force: true });
-  assert.equal(h.requests.length, 2, 'a real browser grant must clear the earlier denial latch');
-  h.requests[1].success({ coords: { latitude: 51.35, longitude: 12.38, accuracy: 5 }, timestamp: h.clock.now() });
-  assert.equal((await refreshed).source, 'gps');
-  cleanup();
-});
-
-test('an initially granted browser permission recovers a previous denial only once', async () => {
-  const { h, permission } = await permissionObserverHarness('granted');
-  let recoveries = 0;
-  const cleanup = h.context.observeHeaderWeatherGeoPermission(h.host, () => { recoveries += 1; });
-  await settle();
-  assert.equal(recoveries, 1);
-  permission.dispatchEvent(new globalThis.Event('change'));
-  h.window.dispatchEvent(new globalThis.Event('pageshow'));
-  await settle();
-  assert.equal(recoveries, 1);
-  assert.equal(h.requests.length, 1);
-  cleanup();
-});
-
-test('permission granted while hidden recovers once after the page becomes visible', async () => {
-  const { h, permission } = await permissionObserverHarness();
-  let recoveries = 0;
-  const cleanup = h.context.observeHeaderWeatherGeoPermission(h.host, () => { recoveries += 1; });
-  await settle();
-  h.document.hidden = true;
-  permission.state = 'granted';
-  permission.dispatchEvent(new globalThis.Event('change'));
-  await settle();
-  assert.equal(recoveries, 0);
-  h.document.hidden = false;
-  h.document.dispatchEvent(new globalThis.Event('visibilitychange'));
-  await settle();
-  assert.equal(recoveries, 1);
-  h.window.dispatchEvent(new globalThis.Event('focus'));
-  await settle();
-  assert.equal(recoveries, 1);
-  assert.equal(h.requests.length, 1);
-  cleanup();
-});
-
-test('permission recovery never replaces a manually selected location', async () => {
-  const { h, permission } = await permissionObserverHarness();
-  h.host.dataset.weatherManualLocation = 'true';
-  const location = h.host.dataset.weatherLocation;
-  let recoveries = 0;
-  const cleanup = h.context.observeHeaderWeatherGeoPermission(h.host, () => { recoveries += 1; });
-  await settle();
-  permission.state = 'granted';
-  permission.dispatchEvent(new globalThis.Event('change'));
-  h.window.dispatchEvent(new globalThis.Event('focus'));
-  await settle();
-  assert.equal(h.host.dataset.weatherGeoPermission, 'granted');
-  assert.equal(h.host.dataset.weatherLocation, location);
-  assert.equal(recoveries, 0);
-  assert.equal(h.requests.length, 1);
-  cleanup();
-});
-
-test('permission observer cleanup ignores later changes, resume events and delayed query results', async () => {
-  const { h, permission, queryCount } = await permissionObserverHarness();
-  let recoveries = 0;
-  const cleanup = h.context.observeHeaderWeatherGeoPermission(h.host, () => { recoveries += 1; });
-  await settle();
-  cleanup();
-  const previousQueries = queryCount();
-  permission.state = 'granted';
-  permission.dispatchEvent(new globalThis.Event('change'));
-  for (const [target, event] of [[h.window, 'focus'], [h.window, 'pageshow'], [h.document, 'visibilitychange']]) target.dispatchEvent(new globalThis.Event(event));
-  await settle();
-  assert.equal(h.host.dataset.weatherGeoPermission, 'denied');
-  assert.equal(queryCount(), previousQueries);
-  assert.equal(recoveries, 0);
-
-  const late = await permissionObserverHarness('granted');
-  const response = deferred();
-  late.h.context.navigator.permissions.query = () => response.promise;
-  const cleanupLate = late.h.context.observeHeaderWeatherGeoPermission(late.h.host, () => { recoveries += 1; });
-  cleanupLate();
-  response.resolve(late.permission);
-  await settle();
-  assert.equal(late.h.host.dataset.weatherGeoPermission, undefined);
-  assert.equal(recoveries, 0);
-  assert.equal(late.h.requests.length, 1);
-});
-
-test('missing or failing permission queries leave geolocation retry under the existing user action', async () => {
-  for (const permissions of [undefined, { query: () => Promise.reject(new Error('Unsupported permission query.')) }, { query() { throw new Error('Unsupported permission query.'); } }]) {
-    const { h } = await permissionObserverHarness();
-    h.context.navigator.permissions = permissions;
-    let recoveries = 0;
-    const cleanup = h.context.observeHeaderWeatherGeoPermission(h.host, () => { recoveries += 1; });
-    await settle();
-    assert.equal(typeof cleanup, 'function');
-    assert.equal(h.host.dataset.weatherGeoPermission, undefined);
-    assert.equal(recoveries, 0);
-    assert.equal(h.requests.length, 1);
-    cleanup();
-  }
-});
-
-test('old browser positions and synchronous browser failures clean up without claiming a current fix', async () => {
-  const h = harness();
-  const operation = h.context.resolveHeaderWeatherBrowserGeoCoords({ force: true });
-  h.requests[0].success({ coords: { latitude: 51.35, longitude: 12.38, accuracy: 5 }, timestamp: h.clock.now() - 300001 });
-  await h.clock.advance(12000);
-  h.requests[0].error({ code: 3 });
-  assert.equal(await operation, null);
-  assert.equal(h.watches.size, 0);
-  h.context.navigator.geolocation.watchPosition = () => { throw new Error('Browser policy'); };
-  assert.equal(await h.context.resolveHeaderWeatherBrowserGeoCoords({ force: true }), null);
-  assert.equal(h.clock.timers.size, 0);
-});
-
-test('permission can remain pending beyond twelve seconds before a bounded accuracy refinement', async () => {
-  const h = harness();
-  const statuses = [];
-  h.host.__weatherWidgetInstance = { setLocationStatus: state => statuses.push(state) };
-  const operation = h.context.applyHeaderWeatherAutoGeoLocation(h.host, { force: true });
-  const request = h.requests[0];
-  assert.equal(request.options.timeout, 12000);
-  assert.equal(h.host.dataset.weatherGeoPending, 'true');
-  assert.equal(h.host.dataset.weatherGeoError, 'none');
-  await h.clock.advance(20000);
-  assert.equal(h.host.dataset.weatherGeoPending, 'true');
-  assert.equal(h.watches.size, 1);
-  assert.equal(h.clock.timers.size, 0);
-  request.success({ coords: { latitude: 48.85, longitude: 2.35, accuracy: 85 }, timestamp: h.clock.now() });
-  await h.clock.advance(11999);
-  assert.equal(h.host.dataset.weatherGeoPending, 'true');
-  await h.clock.advance(1);
-  assert.equal((await operation).coords.accuracy, 85);
-  assert.equal(h.host.dataset.weatherGeoPending, 'false');
-  assert.equal(h.host.dataset.weatherGeoError, 'none');
-  assert.equal(h.watches.size, 0);
-  assert.equal(h.clock.timers.size, 0);
-  assert.equal(statuses[0].status, 'pending');
-});
-
-test('a permission grant replaces the first-response limit with a full acquisition window', async () => {
-  for (const initialState of ['granted', 'prompt']) {
-    const h = harness();
-    const status = Object.assign(new globalThis.EventTarget(), { state: initialState });
-    h.context.navigator.permissions = { query: async () => status };
-    let receivePosition;
-    h.context.navigator.geolocation.getCurrentPosition = success => { receivePosition = success; };
-    const statuses = [];
-    const operation = h.context.resolveHeaderWeatherBrowserGeoCoords({
-      force: true, retryDenied: true, onStatus: value => statuses.push(value),
+function choiceHarness(lang = 'en') {
+  const h = timerLifecycleHarness({ getHeaderWeatherPressureLang: () => lang });
+  const dialogs = [];
+  const root = h.host.shadowRoot;
+  root.querySelector = selector => selector === 'dialog.weather-location-consent' ? dialogs[0] : null;
+  root.closest = selector => selector === 'button.weather-location-selector__current' ? root : null;
+  root.appendChild = dialog => dialogs.push(dialog);
+  h.document.createElement = tag => {
+    const node = Object.assign(new globalThis.EventTarget(), {
+      tag, children: [],
+      setAttribute(key, value) { this[key] = value; },
+      append(...children) { this.children.push(...children); },
+      appendChild(child) { this.children.push(child); },
+      showModal() { this.open = true; },
+      close() { this.open = false; this.dispatchEvent(new globalThis.Event('close')); },
+      remove() { dialogs.splice(dialogs.indexOf(this), 1); },
+      click() { this.dispatchEvent(new globalThis.Event('click')); },
     });
-    assert.equal(typeof receivePosition, 'function', 'the native call starts on the trusted tap');
-    await settle();
+    return node;
+  };
+  h.host.dataset.weatherGeoSource = 'salon';
+  h.host.dataset.weatherDataUpdatedAt = String(h.clock.now());
+  h.context.bindHeaderWeatherState(h.host);
+  const open = () => {
+    const event = new globalThis.Event('click', { cancelable: true });
+    root.dispatchEvent(event);
+    assert.ok(event.defaultPrevented);
+    assert.equal(dialogs.length, 1);
+    const dialog = dialogs[0];
+    assert.ok(dialog.open);
+    const [heading, message, policy, allow, cancel] = dialog.children;
+    assert.equal(dialog['aria-labelledby'], heading.id);
+    assert.ok(heading.textContent && message.textContent);
+    assert.match(message.textContent, /0[.,]01/);
+    assert.equal(policy.href, '/' + lang + '/datenschutz#weather-sources');
+    assert.equal(allow.type, 'button');
+    assert.equal(cancel.type, 'button');
+    assert.notEqual(allow.textContent, cancel.textContent);
+    return { dialog, allow, cancel };
+  };
+  return { ...h, dialogs, open };
+}
 
-    if (initialState === 'prompt') {
-      await h.clock.advance(20000);
-      assert.deepEqual(statuses, ['pending']);
-      assert.equal(h.clock.timers.size, 1);
-      status.state = 'granted';
-      status.dispatchEvent(new globalThis.Event('change'));
-    }
-    await h.clock.advance(11999);
-    assert.deepEqual(statuses, ['pending']);
-    await h.clock.advance(1);
-    assert.equal(await operation, null);
-    assert.deepEqual(statuses, ['pending', 'timeout']);
-
-    receivePosition({ coords: { latitude: 51.34, longitude: 12.37, accuracy: 5 }, timestamp: h.clock.now() });
-    status.dispatchEvent(new globalThis.Event('change'));
-    assert.deepEqual(statuses, ['pending', 'timeout']);
-    assert.equal(h.clock.timers.size, 0);
-  }
-});
-
-test('an explicit location retry recovers when the browser never reports permission or a fix', async () => {
-  for (const permissions of [undefined, {
-    query: async () => { throw new TypeError('Permission state unavailable'); },
-  }, {
-    query: () => new Promise(() => {}),
-  }]) {
-    const h = harness();
-    h.context.navigator.permissions = permissions;
-    let receivePosition;
-    h.context.navigator.geolocation.getCurrentPosition = success => { receivePosition = success; };
-    const statuses = [];
-    const operation = h.context.resolveHeaderWeatherBrowserGeoCoords({
-      force: true, retryDenied: true, onStatus: value => statuses.push(value),
-    });
-
-    await h.clock.advance(23999);
-    assert.deepEqual(statuses, ['pending']);
-    await h.clock.advance(1);
-    assert.equal(await operation, null);
-    assert.deepEqual(statuses, ['pending', 'timeout']);
-    receivePosition({ coords: { latitude: 51.34, longitude: 12.37, accuracy: 5 }, timestamp: h.clock.now() });
-    assert.deepEqual(statuses, ['pending', 'timeout']);
-    assert.equal(h.clock.timers.size, 0);
-  }
-});
-
-test('native geolocation errors expose only bounded status codes and retain no browser message', async () => {
-  for (const [code, status] of [[1, 'denied'], [2, 'unavailable'], [3, 'timeout']]) {
-    const h = harness();
-    const statuses = [];
-    h.host.__weatherWidgetInstance = { setLocationStatus: state => statuses.push(state) };
-    const operation = h.context.applyHeaderWeatherAutoGeoLocation(h.host, { force: true });
-    h.requests[0].error({ code, message: 'Private browser/provider details' });
-    await operation;
-    assert.equal(h.host.dataset.weatherGeoPending, 'false');
-    assert.equal(h.host.dataset.weatherGeoError, status);
-    assert.equal(statuses.at(-1).status, status);
-    assert.equal(statuses.at(-1).code, code);
-    assert.equal(JSON.stringify(statuses).includes('Private'), false);
-  }
-});
-
-test('device acquisition starts with a synchronous one-shot and watches only after a coarse valid fix', async () => {
-  const h = harness();
-  let initial;
-  h.context.navigator.geolocation.getCurrentPosition = (success, error, options) => { initial = { success, error, options }; };
-  const operation = h.context.applyHeaderWeatherAutoGeoLocation(h.host, { force: true });
-  // The native one-shot runs before the first await, preserving a tap's activation.
-  assert.ok(initial);
-  assert.equal(initial.options.enableHighAccuracy, true);
-  assert.equal(initial.options.maximumAge, 0);
-  assert.equal(initial.options.timeout, 12000);
-  assert.equal(h.requests.length, 0);
-  await h.clock.advance(20000);
-  assert.equal(h.host.dataset.weatherGeoPending, 'true');
-  initial.success({ coords: { latitude: 48.85, longitude: 2.35, accuracy: 85 }, timestamp: h.clock.now() });
-  assert.equal(h.requests.length, 1);
-  await h.clock.advance(8000);
-  h.requests[0].success({ coords: { latitude: 48.85001, longitude: 2.35001, accuracy: 6 }, timestamp: h.clock.now() });
-  const result = await operation;
-  assert.equal(result.coords.accuracy, 6);
-  assert.equal(h.host.dataset.weatherGeoPending, 'false');
-  assert.equal(h.watches.size, 0);
-  assert.equal(h.clock.timers.size, 0);
-});
-
-test('an accurate one-shot needs no watch and a cancelled late one-shot cannot replace manual coordinates', async () => {
-  const h = harness();
-  const initial = [];
-  h.context.navigator.geolocation.getCurrentPosition = (success, error) => { initial.push({ success, error }); };
-  const success = h.context.applyHeaderWeatherAutoGeoLocation(h.host, { force: true });
-  initial[0].success({ coords: { latitude: 48.85, longitude: 2.35, accuracy: 7 }, timestamp: h.clock.now() });
-  assert.equal((await success).coords.accuracy, 7);
-  assert.equal(h.requests.length, 0);
-  const cancelled = h.context.applyHeaderWeatherAutoGeoLocation(h.host, { force: true });
-  h.context.invalidateHeaderWeatherLocationRequest(h.host);
-  h.host.dataset.weatherManualLocation = 'true';
-  h.host.dataset.weatherLocation = '40.71, -74.01';
-  initial[1].success({ coords: { latitude: 48.86, longitude: 2.36, accuracy: 5 }, timestamp: h.clock.now() });
-  assert.equal((await cancelled).coords, null);
-  assert.equal(h.host.dataset.weatherLocation, '40.71, -74.01');
-  assert.equal(h.requests.length, 0);
-  assert.equal(h.clock.timers.size, 0);
-});
-
-test('a late device fix cannot overwrite a manual selection or a disposed lifecycle', async () => {
-  for (const manual of [true, false]) {
-    const h = harness();
-    const operation = h.context.applyHeaderWeatherAutoGeoLocation(h.host, { force: true });
+test('the device action needs a fresh affirmative choice even with browser permission', async () => {
+  for (const lang of ['de', 'en', 'ru', 'uk']) {
+    const h = choiceHarness(lang);
+    const seen = [];
+    h.host.__weatherWidgetInstance = {
+      setLocation: async point => { seen.push(point); return { current: {}, forecast: {} }; },
+    };
+    const first = h.open();
+    assert.equal(h.open().dialog, first.dialog);
+    first.cancel.click();
+    assert.equal(h.dialogs.length, 0);
+    h.open().dialog.close();
+    assert.equal(h.dialogs.length, 0);
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.host.dataset.weatherGeoSource, 'salon');
+    h.open().allow.click();
+    assert.equal(h.dialogs.length, 0);
+    assert.equal(h.requests.length, 1, 'one native request during the affirmative click');
     const request = h.requests[0];
-    h.context.invalidateHeaderWeatherLocationRequest(h.host);
-    if (manual) { h.host.dataset.weatherManualLocation = 'true'; h.host.dataset.weatherLocation = '48.85, 2.35'; }
-    else { h.host.__weatherLifecycleGeneration = 1; h.host.dataset.weatherMounted = 'false'; }
-    request.success({ coords: { latitude: 51.35, longitude: 12.38, accuracy: 5 }, timestamp: h.clock.now() });
-    assert.equal((await operation).coords, null);
-    assert.equal(h.host.dataset.weatherLocation, manual ? '48.85, 2.35' : '51.34, 12.37');
-    assert.equal(h.watches.size, 0);
+    assert.deepEqual({ ...request.options }, { enableHighAccuracy: false, maximumAge: 0, timeout: 12000 });
+    assert.equal(h.host.dataset.weatherGeoPending, 'true');
+    request.success(position(h));
+    await settle();
+    assert.equal(seen.length, 1);
+    assert.deepEqual({ ...seen[0] }, { latitude: 48.85, longitude: 2.35, deviceSelection: true });
+    const applied = h.context.parseHeaderWeatherCoordinates(h.host.dataset.weatherLocation);
+    assert.deepEqual({ ...applied }, { latitude: 48.85, longitude: 2.35 });
+    assert.equal(h.host.dataset.weatherGeoSource, 'gps');
+    assert.equal(h.host.dataset.weatherGeoAccuracy, undefined);
+    assert.equal(h.host.dataset.weatherGeoTargetMet, undefined);
+    assert.equal(h.host.dataset.weatherGeoPending, 'false');
+    assert.doesNotMatch(JSON.stringify(h.host.dataset), /48\.853421|2\.349857/);
+    h.open().cancel.click();
+    assert.equal(h.requests.length, 1);
+    assert.deepEqual(h.unexpected, []);
+    h.context.unmountHeaderWeatherWidget();
+    assert.equal(h.clock.timers.size, 0);
+  }
+});
+
+test('pending device requests coalesce and late native callbacks cannot change the first result', async () => {
+  const h = harness();
+  const status = [];
+  const seen = [];
+  h.host.__weatherWidgetInstance = {
+    setLocationStatus: event => status.push(event.status),
+    setLocation: async point => { seen.push(point); return { current: {}, forecast: {} }; },
+  };
+  const first = h.context.restoreHeaderWeatherDeviceLocation(h.host);
+  const second = h.context.restoreHeaderWeatherDeviceLocation(h.host);
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual(status, ['pending']);
+  h.requests[0].success(position(h));
+  h.requests[0].error({ code: 1 });
+  h.requests[0].success(position(h, { coords: { latitude: 0, longitude: 0 } }));
+  await Promise.all([first, second]);
+  assert.deepEqual(status, ['pending', 'none']);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].latitude, 48.85);
+  assert.equal(h.host.__weatherGeoAbortController, null);
+  assert.deepEqual(h.unexpected, []);
+});
+
+test('one-shot GPS accepts only valid fresh measurements and normalizes WebKit timestamps', async () => {
+  for (const [offset, scale, valid] of [
+    [-300001, 1, false], [-300000, 1, true], [60000, 1, true], [60001, 1, false],
+    [-300001, 1000, false], [0, 1000, true], [60001, 1000, false],
+  ]) {
+    const h = harness();
+    const seen = [];
+    h.host.__weatherWidgetInstance = { setLocation: async point => { seen.push(point); return { current: {}, forecast: {} }; } };
+    const operation = h.context.restoreHeaderWeatherDeviceLocation(h.host);
+    h.requests[0].success(position(h, { timestamp: (h.clock.now() + offset) * scale }));
+    await operation;
+    assert.equal(seen.length, Number(valid), 'offset ' + offset + ', scale ' + scale);
+    if (!valid) assert.equal(h.host.dataset.weatherLocation, '51.34, 12.37');
+    assert.equal(h.host.dataset.weatherGeoPending, 'false');
+    assert.deepEqual(h.unexpected, []);
+  }
+  for (const [latitude, longitude] of [[91, 0], [0, -181], [NaN, 0], [null, 8], [0, Infinity]]) {
+    const h = harness();
+    const operation = h.context.restoreHeaderWeatherDeviceLocation(h.host);
+    h.requests[0].success(position(h, { coords: { latitude, longitude } }));
+    await operation;
+    assert.equal(h.host.dataset.weatherGeoError, 'unavailable');
+    assert.equal(h.host.dataset.weatherLocation, '51.34, 12.37');
+    assert.deepEqual(h.unexpected, []);
+  }
+});
+
+test('native error codes disclose no message and retry requires another confirmation', async () => {
+  for (const [code, status] of [[1, 'denied'], [2, 'unavailable'], [3, 'timeout'], [77, 'unavailable']]) {
+    const h = choiceHarness();
+    const statuses = [];
+    h.host.__weatherWidgetInstance = { setLocationStatus: value => statuses.push(value) };
+    const before = h.host.dataset.weatherDataUpdatedAt;
+    h.open().allow.click();
+    h.requests[0].error({ code, message: 'private browser message' });
+    await settle();
+    assert.equal(h.host.dataset.weatherGeoError, status);
+    assert.equal(h.host.dataset.weatherGeoPending, 'false');
+    assert.equal(h.host.dataset.weatherLocation, '51.34, 12.37');
+    assert.equal(h.host.dataset.weatherDataUpdatedAt, before);
+    assert.equal(statuses.at(-1).status, status);
+    assert.doesNotMatch(JSON.stringify([statuses, h.host.dataset]), /private browser message/);
+    h.open().cancel.click();
+    assert.equal(h.requests.length, 1);
+    h.open().allow.click();
+    assert.equal(h.requests.length, 2);
+    h.requests[1].error({ code: 2 });
+    await settle();
+    assert.deepEqual(h.unexpected, []);
+    h.context.unmountHeaderWeatherWidget();
+  }
+});
+
+test('unsupported, insecure and synchronously failing browser APIs keep the working location', async () => {
+  for (const mode of ['unsupported', 'insecure', 'throws']) {
+    const h = harness();
+    if (mode === 'unsupported') delete h.context.navigator.geolocation;
+    if (mode === 'insecure') h.window.isSecureContext = false;
+    if (mode === 'throws') h.context.navigator.geolocation.getCurrentPosition = () => { throw new Error('Browser policy'); };
+    await h.context.restoreHeaderWeatherDeviceLocation(h.host);
+    assert.equal(h.host.dataset.weatherGeoPending, 'false');
+    assert.equal(h.host.dataset.weatherLocation, '51.34, 12.37');
+    assert.equal(h.requests.length, 0);
+    assert.deepEqual(h.unexpected, []);
+  }
+});
+
+test('a late device response cannot overwrite a manual selection or a disposed lifecycle', async () => {
+  for (const manual of [true, false]) {
+    const h = timerLifecycleHarness();
+    const seen = [];
+    h.host.__weatherWidgetInstance = { setLocation: async point => { seen.push(point); return { current: {}, forecast: {} }; } };
+    const operation = h.context.restoreHeaderWeatherDeviceLocation(h.host);
+    const request = h.requests[0];
+    if (manual) {
+      await h.context.selectHeaderWeatherManualLocation(h.host, { latitude: 52.5197, longitude: 13.4059, name: 'Berlin' });
+    } else h.context.unmountHeaderWeatherWidget();
+    await operation;
+    const before = { ...h.host.dataset };
+    request.success(position(h));
+    await settle();
+    assert.deepEqual(h.host.dataset, before);
+    assert.equal(seen.length, Number(manual));
+    if (manual) {
+      assert.equal(h.host.dataset.weatherGeoSource, 'manual');
+      assert.deepEqual([seen[0].latitude, seen[0].longitude], [52.52, 13.41]);
+    }
+    assert.equal(h.requests.length, 1);
+    assert.deepEqual(h.unexpected, []);
     assert.equal(h.clock.timers.size, 0);
   }
 });
 
 test('full header weather refresh occurs at five minutes, deduplicates overlap, and preserves timestamp after error', async () => {
   const pending = deferred();
-  const h = harness([], { refreshHeaderWeatherGeoLocation: async () => {} });
-  h.host.dataset.weatherGeoCheckedAt = String(h.clock.now());
+  const h = harness();
   h.host.dataset.weatherDataUpdatedAt = String(h.clock.now());
   let requests = 0;
   h.host.__weatherWidgetInstance = { refresh: () => { requests += 1; return pending.promise; } };
@@ -816,7 +626,7 @@ test('missing refresh API and superseded payloads do not claim fresh weather', a
 });
 
 test('an asynchronous initial header load waits five minutes before refresh and another location cannot borrow its timestamp', async () => {
-  const h = harness([], { refreshHeaderWeatherGeoLocation: async () => {} });
+  const h = harness();
   const initialAt = h.clock.now();
   let requests = 0;
   let state = { weather: null, location: '51.34, 12.37', lastUpdatedAt: 0 };
@@ -828,7 +638,6 @@ test('an asynchronous initial header load waits five minutes before refresh and 
   await h.clock.advance(1000);
   state = { weather: { current: {}, forecast: {} }, location: '51.34, 12.37', lastUpdatedAt: h.clock.now() };
   await h.clock.advance(fiveMinutes - 1);
-  h.host.dataset.weatherGeoCheckedAt = String(h.clock.now());
   await h.context.refreshHeaderWeatherLifecycle(h.host);
   assert.equal(requests, 0);
   assert.equal(h.host.dataset.weatherDataUpdatedAt, String(initialAt + 1000));
@@ -844,15 +653,17 @@ test('an asynchronous initial header load waits five minutes before refresh and 
 });
 
 test('changing coordinates updates the existing widget and preserves its visible expanded state', async () => {
-  const h = harness(['updateHeaderWeatherWidgetLocation']);
+  const h = harness();
   const seen = [];
   h.host.dataset.weatherExpanded = 'true';
   h.host.__weatherCurrentMeta = { timezone: 'Europe/Berlin' };
   h.host.__weatherTimeZone = 'Europe/Berlin';
   h.host.__weatherReadingsSnapshot = { humidity: 80 };
   h.host.__weatherWidgetInstance = { setLocation: async coords => { seen.push(coords); return { current: {}, forecast: {} }; } };
-  assert.equal(await h.context.updateHeaderWeatherWidgetLocation(h.host), true);
-  assert.equal(seen[0].latitude, 51.34);
+  assert.equal(await h.context.selectHeaderWeatherManualLocation(h.host, '52.5197, 13.4059'), true);
+  assert.deepEqual([seen[0].latitude, seen[0].longitude], [52.52, 13.41]);
+  assert.equal(h.host.dataset.weatherGeoSource, 'manual');
+  assert.equal(h.requests.length, 0);
   assert.equal(h.host.dataset.weatherExpanded, 'true');
   assert.equal(h.host.dataset.weatherDataUpdatedAt, String(h.clock.now()));
   assert.equal(h.host.__weatherCurrentMeta, null);
@@ -909,65 +720,86 @@ test('an unverified default city is not reverse geocoded or presented as the dev
   assert.equal(node.dataset.weatherLocationState, 'unavailable');
 });
 
-test('a delayed, unavailable, denied or timed-out device mounts without a substitute city', async () => {
-  for (const code of [null, 1, 2, 3]) {
-    let options;
-    const h = harness(['mountHeaderWeatherWidget'], {
-      prepareHeaderWeatherLoadingState() {},
-      getHeaderWeatherNowMs: Date.now,
-      loadHeaderWeatherWidgetLoader: async () => ({
-        mountWeatherWidget: async (host, config) => { options = config; host.isConnected = false; },
-      }),
-    });
-    delete h.host.dataset.weatherLocation;
-    h.host.dataset.weatherMounted = 'false';
-    const mounting = h.context.mountHeaderWeatherWidget('ru');
-    if (code) h.requests[0].error({ code });
-    await h.clock.advance(1500);
-    await mounting;
-    assert.equal(options.initialLocation, '');
-    assert.equal(h.host.dataset.weatherGeoSource, code ? 'unavailable' : undefined);
-    assert.equal(h.host.dataset.weatherGeoPending, code ? 'false' : 'true');
-    assert.equal(h.context.readHeaderWeatherStoredGeo(true), null);
-    h.host.isConnected = true;
-    if (!code) h.requests[0].error({ code: 2 });
-    await settle();
-
-    const repeat = h.context.applyHeaderWeatherAutoGeoLocation(h.host, { force: true });
-    if (code !== 1) h.requests.at(-1).error({ code: 2 });
-    assert.equal((await repeat).coords, null);
-    assert.equal(h.host.dataset.weatherGeoSource, 'unavailable');
-    assert.equal(h.context.shouldApplyHeaderWeatherGeo(h.host, { latitude: 51.320486, longitude: 12.416501 }).changed, true);
+test('only an explicitly saved city survives a visit, never device coordinates', () => {
+  const h = harness();
+  const choose = h.context.weatherCityPreference;
+  const data = new Map();
+  h.window.localStorage = {
+    getItem: key => data.get(key), setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key),
+  };
+  const city = { manual: true, name: 'Hamm', latitude: 51.681212, longitude: 7.820555, accuracy: 37 };
+  assert.equal(choose(), null);
+  for (const bad of [{ manual: false }, { deviceSelection: true }, { latitude: 92 }, { name: '' }]) {
+    assert.equal(choose('save', { ...city, ...bad }), null);
+    assert.equal(data.size, 0);
   }
+  choose('save', city);
+  assert.deepEqual({ ...choose() }, { manual: true, name: 'Hamm', latitude: 51.68, longitude: 7.82 });
+  const [key, value] = [...data.entries()][0];
+  assert.equal(key, 'nika.weather.city.v1');
+  assert.doesNotMatch(value, /681212|820555|accuracy/);
+  data.set(key, JSON.stringify({ ...city, expires: 1 }));
+  assert.equal(choose(), null);
+  assert.equal(data.size, 0);
+  choose('save', city);
+  assert.equal(choose('clear'), null);
+  assert.equal(data.size, 0);
+  h.window.localStorage = null;
+  assert.equal(choose(), undefined);
+  assert.equal(choose('save', city), undefined);
 });
 
-test('the existing device action retries from automatic mode and uses exact device coordinates', async () => {
-  const h = harness(['restoreHeaderWeatherDeviceLocation', 'updateHeaderWeatherWidgetLocation']);
+test('startup checks only the optional city and defaults to the salon without requesting GPS', async () => {
+  let options;
+  const h = harness(['mountHeaderWeatherWidget'], {
+    prepareHeaderWeatherLoadingState() {},
+    getHeaderWeatherNowMs: Date.now,
+    loadHeaderWeatherWidgetLoader: async () => ({
+      mountWeatherWidget: async (host, config) => { options = config; host.isConnected = false; },
+    }),
+  });
   delete h.host.dataset.weatherLocation;
+  h.host.dataset.weatherMounted = 'false';
+  await h.context.mountHeaderWeatherWidget('ru');
+  assert.equal(options.initialLocation, '51.34, 12.37');
+  assert.equal(options.fallbackLocation, '');
+  assert.equal(options.useGeolocation, false);
+  assert.equal(options.managedRefresh, true);
+  assert.equal(h.host.dataset.weatherGeoSource, 'salon');
+  assert.equal(h.host.dataset.weatherGeoPending, 'false');
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(h.unexpected, [['read', 'nika.weather.city.v1']]);
+  assert.equal(h.clock.timers.size, 0);
+});
+
+test('a one-time location is committed only after the weather request succeeds', async () => {
+  const h = harness();
+  const response = deferred();
   const seen = [];
-  h.host.__weatherWidgetInstance = { setLocation: async coords => { seen.push(coords); return { current: {}, forecast: {} }; } };
-  h.context.navigator.geolocation.getCurrentPosition = (success, error, options) => { h.requests.push({ success, error, options }); };
+  h.host.__weatherWidgetInstance = { setLocation: point => { seen.push(point); return response.promise; } };
   const operation = h.context.restoreHeaderWeatherDeviceLocation(h.host);
-  assert.equal(h.requests.length, 1, 'the explicit device action must invoke the native one-shot before yielding the tap activation');
-  h.requests[0].success({ coords: { latitude: 48.853421, longitude: 2.349857, accuracy: 6 }, timestamp: h.clock.now() });
-  await operation;
+  h.requests[0].success(position(h));
+  await settle();
   assert.equal(seen.length, 1);
-  assert.equal(seen[0].latitude, 48.853421);
-  assert.equal(seen[0].longitude, 2.349857);
-  assert.equal(h.host.dataset.weatherGeoSource, 'gps');
-  assert.equal(h.host.dataset.weatherGeoAccuracy, '6.0');
-  assert.equal(h.host.dataset.weatherManualLocation, undefined);
-  const failedWeather = h.context.restoreHeaderWeatherDeviceLocation(h.host);
+  assert.equal(h.host.dataset.weatherLocation, '51.34, 12.37');
+  assert.equal(h.host.dataset.weatherDataUpdatedAt, undefined);
+  response.resolve({ current: {}, forecast: {} });
+  assert.equal(await operation, true);
+  const retained = h.host.dataset.weatherLocation;
+  assert.deepEqual({ ...h.context.parseHeaderWeatherCoordinates(retained) }, { latitude: 48.85, longitude: 2.35 });
+  const timestamp = h.host.dataset.weatherDataUpdatedAt;
+  await h.clock.advance(1000);
   h.host.__weatherWidgetInstance.setLocation = async () => { throw new Error('Weather unavailable'); };
-  h.requests[1].success({ coords: { latitude: 51.507351, longitude: -0.127758, accuracy: 6 }, timestamp: h.clock.now() });
+  const failedWeather = h.context.restoreHeaderWeatherDeviceLocation(h.host);
+  h.requests[1].success(position(h, { coords: { latitude: 51.507351, longitude: -0.127758 } }));
   assert.equal(await failedWeather, false);
-  assert.equal(h.host.dataset.weatherLocation, '48.853421, 2.349857');
-  // A subsequent denied retry preserves the last working position.
   const denied = h.context.restoreHeaderWeatherDeviceLocation(h.host);
   h.requests[2].error({ code: 1 });
   await denied;
-  assert.equal(h.host.dataset.weatherLocation, '48.853421, 2.349857');
-  assert.equal(seen.length, 1);
+  assert.equal(h.host.dataset.weatherLocation, retained);
+  assert.equal(h.host.dataset.weatherDataUpdatedAt, timestamp);
+  assert.equal(h.requests.length, 3);
+  assert.deepEqual(h.unexpected, []);
 });
 
 test('an explicit offline location cannot publish an unconfirmed cached forecast', async () => {
@@ -1033,20 +865,15 @@ function timerLifecycleHarness(overrides = {}) {
   ].map(name => [name, () => {}]));
   const h = harness(['bindHeaderWeatherState', 'unmountHeaderWeatherWidget'], {
     ...noops, MutationObserver: class { observe() {} disconnect() {} },
-    syncHeaderWeatherClockWithServers: async () => {}, refreshHeaderWeatherGeoLocation: async () => {},
+    syncHeaderWeatherClockWithServers: async () => {},
     ...overrides,
   });
   h.host.shadowRoot = new globalThis.EventTarget();
   return h;
 }
 
-test('the five-minute weather heartbeat starts while due geolocation is pending and never duplicates the request', async () => {
-  const metadata = deferred();
-  let metadataRequests = 0;
-  const h = timerLifecycleHarness({ refreshHeaderWeatherGeoLocation: () => {
-    metadataRequests += 1;
-    return metadata.promise;
-  } });
+test('the five-minute heartbeat refreshes weather without repeating the device lookup', async () => {
+  const h = timerLifecycleHarness();
   const initial = deferred();
   const periodic = deferred();
   const requestTimes = [];
@@ -1062,7 +889,7 @@ test('the five-minute weather heartbeat starts while due geolocation is pending 
   h.host.__weatherWidgetInstance = controller;
   const armedAt = h.clock.now();
   const initialDelay = 12000;
-  h.host.dataset.weatherGeoCheckedAt = String(armedAt);
+  h.host.dataset.weatherGeoSource = 'gps';
   h.context.bindHeaderWeatherState(h.host);
   const first = controller.refresh();
   await settle();
@@ -1075,47 +902,47 @@ test('the five-minute weather heartbeat starts while due geolocation is pending 
   assert.equal(requestTimes.length, 1, 'resume events retain the freshness guard');
   await h.clock.advance(fiveMinutes - initialDelay - 1);
   assert.equal(requestTimes.length, 1);
-  assert.equal(metadataRequests, 0);
+  assert.equal(h.requests.length, 0);
   await h.clock.advance(1);
-  assert.equal(metadataRequests, 1);
-  assert.deepEqual(requestTimes, [armedAt, armedAt + fiveMinutes], 'the heartbeat must start before geolocation resolves');
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(requestTimes, [armedAt, armedAt + fiveMinutes]);
   periodic.resolve(weather());
   await settle();
-  assert.equal(h.host.dataset.weatherDataUpdatedAt, String(armedAt + fiveMinutes), 'current weather can complete while geolocation still waits');
+  assert.equal(h.host.dataset.weatherDataUpdatedAt, String(armedAt + fiveMinutes));
   await h.clock.advance(14000);
-  h.host.dataset.weatherGeoCheckedAt = String(h.clock.now());
-  metadata.resolve();
-  await settle();
-  assert.deepEqual(requestTimes, [armedAt, armedAt + fiveMinutes], 'the same coordinate preflight must not repeat the completed weather request');
+  assert.deepEqual(requestTimes, [armedAt, armedAt + fiveMinutes]);
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(h.unexpected, []);
   controller.dispose();
   h.context.unmountHeaderWeatherWidget();
   assert.equal(h.clock.timers.size, 0);
 });
 
-test('forced periodic refresh starts during metadata preflight and duplicate ticks produce one full request', async () => {
-  const metadata = deferred();
+test('duplicate periodic ticks during a pending user location request refresh only the retained weather', async () => {
   const response = deferred();
-  const h = harness([], { refreshHeaderWeatherGeoLocation: () => metadata.promise });
+  const h = harness();
   h.host.dataset.weatherDataUpdatedAt = String(h.clock.now());
   let requests = 0;
   h.host.__weatherWidgetInstance = { refresh: () => { requests += 1; return response.promise; } };
+  const device = h.context.restoreHeaderWeatherDeviceLocation(h.host);
   const resume = h.context.refreshHeaderWeatherLifecycle(h.host);
   const tick = h.context.refreshHeaderWeatherLifecycle(h.host, true);
   const duplicate = h.context.refreshHeaderWeatherLifecycle(h.host, true);
-  assert.equal(requests, 1, 'current weather starts immediately while metadata still waits');
+  assert.equal(requests, 1);
+  assert.equal(h.requests.length, 1);
   response.resolve({ current: {}, forecast: {} });
   await Promise.all([tick, duplicate]);
-  assert.ok(h.host.__weatherLifecyclePromise, 'metadata remains pending after the independent full request completes');
-  h.host.dataset.weatherGeoCheckedAt = String(h.clock.now());
-  metadata.resolve();
-  await Promise.all([resume, tick, duplicate]);
-  assert.equal(requests, 1, 'finishing a same-coordinate preflight must not duplicate the completed request');
+  assert.equal(h.host.dataset.weatherGeoPending, 'true');
+  h.requests[0].error({ code: 3 });
+  await Promise.all([resume, device]);
+  assert.equal(requests, 1);
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual(h.unexpected, []);
 });
 
 test('forced periodic ticks coalesce with an actual weather request already in flight', async () => {
   const response = deferred();
   const h = harness();
-  h.host.dataset.weatherGeoCheckedAt = String(h.clock.now());
   let requests = 0;
   h.host.__weatherWidgetInstance = { refresh: () => { requests += 1; return response.promise; } };
   const ongoing = h.context.refreshHeaderWeatherLifecycle(h.host);
@@ -1127,25 +954,25 @@ test('forced periodic ticks coalesce with an actual weather request already in f
   assert.equal(requests, 1, 'completion of the shared request must not trigger an extra forced request');
 });
 
-test('a failed forced request is not repeated when the same heartbeat geolocation preflight later completes', async () => {
-  const metadata = deferred();
+test('a failed heartbeat is not repeated when a pending user location request times out', async () => {
   let response = deferred();
-  const h = timerLifecycleHarness({ refreshHeaderWeatherGeoLocation: () => metadata.promise });
+  const h = timerLifecycleHarness();
   const originalTimestamp = String(h.clock.now());
   h.host.dataset.weatherDataUpdatedAt = originalTimestamp;
-  h.host.dataset.weatherGeoCheckedAt = originalTimestamp;
   let requests = 0;
   h.host.__weatherWidgetInstance = { refresh: () => { requests += 1; return response.promise; }, unmount() {} };
   h.context.bindHeaderWeatherState(h.host);
+  const device = h.context.restoreHeaderWeatherDeviceLocation(h.host);
   await h.clock.advance(300000);
   assert.equal(requests, 1);
   response.reject(new Error('offline during full request'));
   await settle();
   await h.clock.advance(14000);
-  h.host.dataset.weatherGeoCheckedAt = String(h.clock.now());
-  metadata.resolve();
-  await settle();
-  assert.equal(requests, 1, 'a failed full request belongs to this heartbeat and must not be retried by its metadata completion');
+  assert.equal(h.requests.length, 1);
+  h.requests[0].error({ code: 3 });
+  await device;
+  assert.equal(requests, 1);
+  assert.deepEqual(h.unexpected, []);
   assert.equal(h.host.dataset.weatherDataUpdatedAt, originalTimestamp, 'failure cannot advance freshness');
   response = deferred();
   const retry = h.context.refreshHeaderWeatherLifecycle(h.host, true);
@@ -1157,30 +984,28 @@ test('a failed forced request is not repeated when the same heartbeat geolocatio
   assert.equal(h.clock.timers.size, 0);
 });
 
-test('an unforced metadata lifecycle remembers a failed parallel forced request instead of retrying it after geolocation', async () => {
-  const metadata = deferred();
+test('resume and forced ticks share a failed request and retain the previous freshness timestamp', async () => {
   const response = deferred();
-  const h = harness([], { refreshHeaderWeatherGeoLocation: () => metadata.promise });
+  const h = harness();
   const originalTimestamp = String(h.clock.now() - 300000);
   h.host.dataset.weatherDataUpdatedAt = originalTimestamp;
   let requests = 0;
   h.host.__weatherWidgetInstance = { refresh: () => { requests += 1; return response.promise; } };
   const resume = h.context.refreshHeaderWeatherLifecycle(h.host);
   const tick = h.context.refreshHeaderWeatherLifecycle(h.host, true);
-  assert.equal(requests, 1, 'the forced call starts without waiting for the existing geolocation lifecycle');
+  assert.equal(requests, 1);
   response.reject(new Error('temporary full weather failure'));
   assert.equal(await tick, false);
   assert.equal(h.host.dataset.weatherDataUpdatedAt, originalTimestamp);
-  h.host.dataset.weatherGeoCheckedAt = String(h.clock.now());
-  metadata.resolve();
-  await resume;
-  assert.equal(requests, 1, 'a settled failed forced promise must suppress a duplicate age-based request in the same lifecycle');
+  assert.equal(await resume, false);
+  assert.equal(requests, 1);
+  assert.equal(h.requests.length, 0);
   assert.equal(h.host.dataset.weatherDataUpdatedAt, originalTimestamp, 'the failed parallel request cannot bless the old payload');
 });
 
 test('a periodic weather refresh preserves a previous geolocation denial without requesting permission again', async () => {
-  const h = harness(['refreshHeaderWeatherGeoLocation']);
-  const denied = h.context.resolveHeaderWeatherBrowserGeoCoords({ force: true });
+  const h = harness();
+  const denied = h.context.restoreHeaderWeatherDeviceLocation(h.host);
   h.requests[0].error({ code: 1 });
   await denied;
   h.host.dataset.weatherDataUpdatedAt = String(h.clock.now());
@@ -1199,13 +1024,13 @@ test('forced requests respect entry visibility and identity guards while superse
     h => { h.document.hidden = true; },
   ]) {
     let requests = 0;
-    let metadataRequests = 0;
-    const h = harness([], { refreshHeaderWeatherGeoLocation: async () => { metadataRequests += 1; } });
+    const h = harness();
     h.host.__weatherWidgetInstance = { refresh: async () => { requests += 1; return { current: {}, forecast: {} }; } };
     change(h);
     assert.equal(await h.context.refreshHeaderWeatherLifecycle(h.host, true), false);
     assert.equal(requests, 0, 'an inactive entry cannot start a full request');
-    assert.equal(metadataRequests, 0, 'an inactive entry cannot start geolocation preflight');
+    assert.equal(h.requests.length, 0);
+    assert.deepEqual(h.unexpected, []);
   }
   for (const [name, change, supersedes] of [
     ['unmounted', h => { h.host.dataset.weatherMounted = 'false'; }, true],
@@ -1217,10 +1042,9 @@ test('forced requests respect entry visibility and identity guards while superse
     ['hidden', h => { h.document.hidden = true; }, false],
   ]) {
     for (const initialForce of [false, true]) {
-      const metadata = deferred();
       const response = deferred();
       let applied = 0;
-      const h = harness([], { refreshHeaderWeatherGeoLocation: () => metadata.promise, syncHeaderWeatherUnifiedReadings: () => { applied += 1; } });
+      const h = harness([], { syncHeaderWeatherUnifiedReadings: () => { applied += 1; } });
       const originalTimestamp = String(h.clock.now() - 1000);
       h.host.dataset.weatherDataUpdatedAt = originalTimestamp;
       let requests = 0;
@@ -1230,10 +1054,9 @@ test('forced requests respect entry visibility and identity guards while superse
       const duplicate = h.context.refreshHeaderWeatherLifecycle(h.host, true);
       assert.equal(requests, 1, 'the full request legitimately starts before the selection changes');
       change(h);
-      metadata.resolve();
       response.resolve({ current: {}, forecast: {} });
       await Promise.all([resume, tick, duplicate]);
-      assert.equal(requests, 1, `${name}: stale preflight must not start another full request (force=${initialForce})`);
+      assert.equal(requests, 1, `${name}: duplicate events must not start another full request (force=${initialForce})`);
       assert.equal(h.host.dataset.weatherDataUpdatedAt, supersedes ? originalTimestamp : String(h.clock.now()), `${name}: only the retained selection may advance freshness`);
       assert.equal(applied, supersedes ? 0 : 1, `${name}: a superseded response cannot overwrite readings`);
     }
@@ -1246,7 +1069,7 @@ test('visible, bfcache and online resume refresh overdue data once and unmount r
   let pending = deferred();
   h.host.__weatherWidgetInstance = { refresh: () => { requests += 1; return pending.promise; }, unmount() {} };
   h.host.dataset.weatherDataUpdatedAt = String(h.clock.now());
-  h.host.dataset.weatherGeoCheckedAt = String(h.clock.now());
+  h.host.dataset.weatherGeoSource = 'gps';
   h.context.bindHeaderWeatherState(h.host);
   h.document.hidden = true;
   await h.clock.advance(900000);
@@ -1275,6 +1098,8 @@ test('visible, bfcache and online resume refresh overdue data once and unmount r
   for (const [target, event] of [[h.document, 'visibilitychange'], [h.window, 'pageshow'], [h.window, 'online']]) target.dispatchEvent(new globalThis.Event(event));
   await settle();
   assert.equal(requests, 2);
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(h.unexpected, []);
 });
 
 test('the widget starts its meteor loader with a silent busy marker', () => {
@@ -1315,16 +1140,16 @@ test('weather startup begins during the sonar without waiting for page load, idl
   assert.equal(h.clock.timers.size, 0);
 
   const loading = deferred();
-  const location = deferred();
   const steps = [];
   const mount = harness(['mountHeaderWeatherWidget'], {
     prepareHeaderWeatherLoadingState: () => steps.push('sonar'),
     loadHeaderWeatherWidgetLoader: () => { steps.push('modules'); return loading.promise; },
   });
   mount.host.dataset.weatherMounted = 'false';
-  mount.context.applyHeaderWeatherAutoGeoLocation = () => { steps.push('location'); return location.promise; };
   const operation = mount.context.mountHeaderWeatherWidget('ru');
-  assert.deepEqual(steps, ['sonar', 'location', 'modules']);
+  assert.deepEqual(steps, ['sonar', 'modules']);
+  assert.equal(mount.requests.length, 0);
+  assert.deepEqual(mount.unexpected, []);
   mount.host.isConnected = false;
   loading.resolve({});
   return mount.clock.advance(1500).then(() => operation).then(() => {

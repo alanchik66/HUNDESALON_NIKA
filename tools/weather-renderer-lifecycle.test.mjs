@@ -5,7 +5,8 @@ import { runInNewContext } from 'node:vm';
 import { parse } from 'espree';
 import postcss from 'postcss';
 import * as cloudMotion from '../assets/js/weather-cloud-motion.js';
-import { normalizePrecipitationBearing, snowPrecipitationProfile } from '../assets/js/weather-precipitation-motion.js';
+import { snowPrecipitationProfile } from '../assets/js/weather-precipitation-motion.js';
+import { normalizeBrightSkyCurrent } from '../functions/api/weather.js';
 import { applyHeaderWeatherOrbAtmosphere } from '../assets/js/weather-solar-time.js';
 import {
   createWeatherController, createForecastTileSceneRef, forecastSlotForPeriod, renderWeatherForecastTile, renderWeatherCardRim, forecastPeriodLabel,
@@ -1224,276 +1225,233 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
   });
 }
 
-function forecastHoursBinding(source, name, next) {
-  const marker = '  ' + name + ' = ';
-  const start = source.indexOf(marker);
-  const end = source.indexOf(',\n  ' + next + ' = ', start);
+async function weatherServiceHarness(get, now = Date.now) {
+  const source = await readFile(new URL('weather-service.mjs', sourceDirectory), 'utf8');
+  const start = source.indexOf('const SEARCH_CYRILLIC');
+  const end = source.indexOf('export { weatherService', start);
   assert.ok(start >= 0 && end > start);
-  return 'const ' + source.slice(start, end) + ';';
+  const storageCalls = [];
+  const storage = new Proxy({}, { get: (_, property) => { storageCalls.push(property); } });
+  const create = new Function('axios', 'Date', 'localStorage', 'sessionStorage', 'hasCompleteForecast',
+    'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames',
+    source.slice(start, end) + '\nreturn { ...weatherService, Pn, Fn };');
+  return {
+    ...create({ get }, { now }, storage, storage, hasCompleteForecast,
+      isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames),
+    storageCalls,
+  };
 }
 
-test('service cache is fresh for five minutes and stale fallback never gains a new timestamp', async () => {
-  const source = await readFile(new URL('weather-service.mjs', sourceDirectory), 'utf8');
-  const marker = '    getCurrentWeather: ';
-  const start = source.indexOf(marker) + marker.length;
-  const end = source.indexOf(',\n    searchLocations:', start);
-  let clock = 1000000;
-  let calls = 0;
-  const requestOptions = [];
-  let offline = false;
-  const storage = new Map();
+const selectedStation = { name: 'Selected station', latitude: 48.1, longitude: 11.6 };
+
+test('service memory cache lasts five minutes and stale fallback never gains a new timestamp', async () => {
+  let clock = Date.parse('2026-11-04T12:00:00Z');
+  const calls = [];
   const weather = payload('Actual location', clock);
-  const getWeather = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames', forecastHoursBinding(source, 'openMeteoHoursReady', 'Gn') + `return (${source.slice(start, end)});`)(
-    query => ({ query }), value => value || 'en',
-    { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) }, { now: () => clock }, true,
-    async (location, options) => { calls += 1; requestOptions.push(options); if (offline) throw Error('Offline'); return weather; }, async value => value,
-    false, null, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
-  );
-  await getWeather('48.1,11.6');
-  const saved = [...storage.values()][0];
-  assert.deepEqual(JSON.parse(saved).data.forecast, weather.forecast);
-  assert.equal(JSON.parse(saved).expiresAt - JSON.parse(saved).savedAt, 300000);
+  let offline = false;
+  const { getCurrentWeather, storageCalls } = await weatherServiceHarness(async (url, options) => {
+    calls.push({ url, options });
+    if (offline) throw Error('Offline');
+    return { data: weather };
+  }, () => clock);
+  await getCurrentWeather(selectedStation);
   clock += 299999;
-  assert.equal((await getWeather('48.1,11.6')).stale, false);
-  assert.equal(calls, 1);
-  await getWeather('48.1,11.6', { forceRefresh: true });
-  assert.equal(calls, 2, 'explicit refresh must bypass a fresh local cache');
-  assert.equal(requestOptions.at(-1).forceRefresh, true, 'the HTTP adapter must receive the explicit revalidation flag');
-  const lastSaved = [...storage.values()][0];
-  clock += 300001;
+  const cached = await getCurrentWeather(selectedStation);
+  assert.equal(cached.stale, false);
+  assert.equal(cached.fromCache, true);
+  assert.deepEqual(cached.forecast, weather.forecast);
+  assert.equal(calls.length, 1);
+  await getCurrentWeather(selectedStation, { forceRefresh: true });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].options.headers['Cache-Control'], 'no-cache');
+  const refreshedAt = clock;
+  clock += 300000;
   offline = true;
-  assert.equal((await getWeather('48.1,11.6')).stale, true);
-  assert.equal([...storage.values()][0], lastSaved);
-  clock += 172800000;
-  await assert.rejects(getWeather('48.1,11.6'), /Offline/);
+  const stale = await getCurrentWeather(selectedStation);
+  assert.equal(stale.stale, true);
+  assert.equal(stale.current.last_updated_epoch, weather.current.last_updated_epoch);
+  clock = refreshedAt + 7200000;
+  await assert.rejects(getCurrentWeather(selectedStation), /Offline/);
+  assert.deepEqual(storageCalls, []);
 });
 
 test('a recently saved cache cannot rejuvenate an expired observation and invalid network data cannot replace it', async () => {
-  const source = await readFile(new URL('weather-service.mjs', sourceDirectory), 'utf8');
-  const marker = '    getCurrentWeather: ';
-  const start = source.indexOf(marker) + marker.length;
-  const end = source.indexOf(',\n    searchLocations:', start);
   let clock = Date.parse('2026-11-05T21:05:00Z');
   let calls = 0;
   let response = payload('Real place', clock);
   response.current.last_updated_epoch = (clock - 119 * 60000) / 1000;
   response.weatherMeta = { fetchedAt: clock };
-  const storage = new Map();
-  const getWeather = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames', forecastHoursBinding(source, 'openMeteoHoursReady', 'Gn') + `return (${source.slice(start, end)});`)(
-    query => ({ query }), value => value || 'en',
-    { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) }, { now: () => clock }, true,
-    async () => { calls += 1; return response; }, async value => value,
-    false, null, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
-  );
-  assert.notEqual((await getWeather('48.1,11.6')).stale, true);
-  const saved = [...storage.values()][0];
+  const { getCurrentWeather } = await weatherServiceHarness(async () => {
+    calls += 1;
+    return { data: response };
+  }, () => clock);
+  assert.notEqual((await getCurrentWeather(selectedStation)).stale, true);
   clock += 120000;
-  const expired = await getWeather('48.1,11.6');
-  assert.equal(calls, 2, 'observation expiry forces a request before the five-minute local cache TTL');
-  assert.equal(expired.stale, true, 'an old server response can only leave the existing offline snapshot visible as stale');
+  const expired = await getCurrentWeather(selectedStation);
+  assert.equal(calls, 2, 'observation expiry forces a request before the cache expires');
+  assert.equal(expired.stale, true);
   assert.equal(expired.current.last_updated_epoch, response.current.last_updated_epoch);
-  assert.equal([...storage.values()][0], saved, 'fetching an expired observation must not rewrite savedAt or expiresAt');
   response = payload('Recovered place', clock);
-  assert.notEqual((await getWeather('48.1,11.6')).stale, true);
+  assert.notEqual((await getCurrentWeather(selectedStation)).stale, true);
   assert.equal(calls, 3);
-  assert.equal(JSON.parse([...storage.values()][0]).savedAt, clock);
+  assert.equal((await getCurrentWeather(selectedStation)).cacheSavedAt, clock);
 });
 
 test('partial forecasts update current weather without poisoning the last complete cache and recover on refresh', async () => {
-  const source = await readFile(new URL('weather-service.mjs', sourceDirectory), 'utf8');
-  const marker = '    getCurrentWeather: ';
-  const start = source.indexOf(marker) + marker.length;
-  const end = source.indexOf(',\n    searchLocations:', start);
   let clock = Date.parse('2026-11-04T12:00:00Z');
   let response = payload('Current place', clock);
   let offline = false;
-  const storage = new Map();
-  const getWeather = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames', forecastHoursBinding(source, 'openMeteoHoursReady', 'Gn') + `return (${source.slice(start, end)});`)(
-    query => ({ query }), value => value || 'en',
-    { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) }, { now: () => clock }, true,
-    async () => { if (offline) throw Error('Offline'); return response; }, async value => value,
-    false, null, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
-  );
-  storage.set('hn_weather_resilience_v5:en:48.1,11.6', JSON.stringify({
-    savedAt: clock, expiresAt: clock + WEATHER_REFRESH_INTERVAL_MS, data: payload('Before wind profile', clock),
-  }));
-  const current = await getWeather('48.1,11.6');
-  assert.equal(current.location.name, 'Current place', 'an old cache must not mask a newly available wind profile');
-  const [key, completeSnapshot] = [...storage].find(([name]) => name.startsWith('hn_weather_resilience_v6:'));
-  const partial = { ...response, current: { ...response.current, temp_c: 11 }, forecast: { forecastday: response.forecast.forecastday.slice(0, 1) }, forecastStatus: 'partial' };
+  const service = await weatherServiceHarness(async () => {
+    if (offline) throw Error('Offline');
+    return { data: response };
+  }, () => clock);
+  const { getCurrentWeather } = service;
+  const current = await getCurrentWeather(selectedStation);
+  const partial = { ...response, current: { ...response.current, temp_c: 11 },
+    forecast: { forecastday: response.forecast.forecastday.slice(0, 1) }, forecastStatus: 'partial' };
   response = partial;
-  const actual = await getWeather('48.1,11.6', { forceRefresh: true });
-  assert.equal(actual.current.temp_c, 11, 'fresh current observations remain usable during forecast failure');
-  assert.equal(actual.forecast.forecastday.length, 1, 'the service must not manufacture future weather');
-  assert.equal(storage.get(key), completeSnapshot, 'partial results cannot replace the complete forecast');
+  const actual = await getCurrentWeather(selectedStation, { forceRefresh: true });
+  assert.equal(actual.current.temp_c, 11);
+  assert.equal(actual.forecast.forecastday.length, 1);
+  offline = true;
+  const snapshot = await getCurrentWeather(selectedStation, { forceRefresh: true });
+  assert.equal(snapshot.stale, true);
+  assert.deepEqual(snapshot.forecast, current.forecast);
+  offline = false;
   clock += 30000;
   response = payload('Recovered place', clock);
-  const recovered = await getWeather('48.1,11.6', { forceRefresh: true });
+  const recovered = await getCurrentWeather(selectedStation, { forceRefresh: true });
   assert.equal(hasCompleteForecast(recovered, clock), true);
-  assert.equal(JSON.parse(storage.get(key)).savedAt, clock);
-  storage.set(key, JSON.stringify({ savedAt: clock, expiresAt: clock + 600000, data: partial }));
+  assert.equal((await getCurrentWeather(selectedStation)).cacheSavedAt, clock);
+  service.forgetLocation();
+  response = partial;
+  await getCurrentWeather(selectedStation);
   offline = true;
-  await assert.rejects(getWeather('48.1,11.6'), /Offline/, 'even a fresh poisoned cache cannot bless one day as a complete forecast');
+  await assert.rejects(getCurrentWeather(selectedStation), /Offline/);
 });
 
 test('a complete cache saved before midnight retains real remaining days offline without creating the next day', async () => {
-  const source = await readFile(new URL('weather-service.mjs', sourceDirectory), 'utf8');
-  const marker = '    getCurrentWeather: ';
-  const start = source.indexOf(marker) + marker.length;
-  const end = source.indexOf(',\n    searchLocations:', start);
   let clock = Date.parse('2026-11-04T23:59:00Z');
   const weather = payload('Same place', clock);
-  const storage = new Map();
   let offline = false;
-  const getWeather = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames', forecastHoursBinding(source, 'openMeteoHoursReady', 'Gn') + `return (${source.slice(start, end)});`)(
-    query => ({ query }), value => value || 'en',
-    { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) }, { now: () => clock }, true,
-    async () => { if (offline) throw Error('Offline'); return weather; }, async value => value,
-    false, null, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
-  );
-  await getWeather('48.1,11.6');
-  const [key, saved] = [...storage.entries()][0];
+  const { getCurrentWeather } = await weatherServiceHarness(async () => {
+    if (offline) throw Error('Offline');
+    return { data: weather };
+  }, () => clock);
+  await getCurrentWeather(selectedStation);
   clock += 120000;
   offline = true;
-  const cached = await getWeather('48.1,11.6', { forceRefresh: true });
+  const cached = await getCurrentWeather(selectedStation, { forceRefresh: true });
   assert.equal(cached.stale, true);
   const slots = buildForecastSlots(cached, clock);
   assert.deepEqual(slots.map(day => day.date), ['2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09']);
   assert.deepEqual(slots.map(day => day.available), [true, true, true, false]);
-  assert.equal(slots[3].day, undefined, 'the new fourth day has no fabricated temperatures');
-  assert.equal(storage.get(key), saved);
+  assert.equal(slots[3].day, undefined);
 });
 
-for (const provider of ['same-origin', 'weatherapi']) {
-  test(`${provider}: async normalization persists a complete payload that survives reload offline`, async () => {
-    const source = await readFile(new URL('weather-service.mjs', sourceDirectory), 'utf8');
-    const marker = '    getCurrentWeather: ';
-    const start = source.indexOf(marker) + marker.length;
-    const end = source.indexOf(',\n    searchLocations:', start);
-    const storage = new Map();
-    let clock = 1000000;
-    const weather = payload('Exact device location', clock);
-    let offline = false;
-    let requests = 0;
-    const request = async () => { requests += 1; if (offline) throw Error('Offline'); return weather; };
-    const createService = () => new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames', forecastHoursBinding(source, 'openMeteoHoursReady', 'Gn') + `return (${source.slice(start, end)});`)(
-      query => ({ query }), value => value || 'en',
-      { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) }, { now: () => clock },
-      provider === 'same-origin', request, async value => { await Promise.resolve(); return { ...value, normalized: true }; },
-      provider === 'weatherapi', request, null, () => false, () => false, () => Error('Unavailable'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
-    );
-    const initial = await createService()('48.1,11.6', { forceRefresh: true });
-    assert.equal(initial.normalized, true);
-    const [key, serialized] = [...storage.entries()][0];
-    const cached = JSON.parse(serialized);
-    assert.deepEqual(cached.data.current, weather.current);
-    assert.deepEqual(cached.data.forecast, weather.forecast);
-    assert.equal(cached.data.normalized, true);
-    offline = true;
-    clock += 300001;
-    const afterReload = await createService()('48.1,11.6');
-    assert.equal(afterReload.stale, true);
-    assert.equal(afterReload.fromCache, true);
-    assert.deepEqual(afterReload.forecast, weather.forecast);
-    assert.equal(storage.get(key), serialized, 'offline use must not rewrite old data with a fresh timestamp');
-    assert.equal(requests, 2);
-    storage.set(key, JSON.stringify({ savedAt: clock, expiresAt: clock + 600000, data: {} }));
-    await assert.rejects(createService()('48.1,11.6'), /Offline/, 'legacy Promise-shaped cache entries must not be treated as valid weather');
-  });
-}
-
-test('normalization uses a supplied location label and exact coordinates without waiting for reverse geocoding', async () => {
-  const source = await readFile(new URL('weather-service.mjs', sourceDirectory), 'utf8');
-  const binding = (name, next) => {
-    const marker = `  ${name} = `;
-    const start = source.indexOf(marker) + marker.length;
-    return source.slice(start, source.indexOf(`,\n  ${next} = `, start));
-  };
-  const merge = new Function(`return (${binding('Un', 'Wn')});`)();
+test('reload and forgetting a location both discard observations and reverse lookups without browser storage', async () => {
+  let offline = false;
   let reverseCalls = 0;
-  const normalize = new Function('Un', '$', 'Hn', `return (${binding('Wn', 'windBearing')});`)(
-    merge, async () => { reverseCalls += 1; return { name: 'Reverse city' }; }, async () => null
-  );
-  const weather = { ...payload('Provider city'), location: { lat: 48, lon: 11 } };
+  const request = async url => {
+    if (offline) throw Error('Offline');
+    if (url === '/api/weather') {
+      const data = payload('Station');
+      Object.assign(data.location, { lat: 48.1, lon: 11.6 });
+      return { data };
+    }
+    reverseCalls += 1;
+    return { data: { address: { city: 'Resolved' } } };
+  };
+  const service = await weatherServiceHarness(request);
+  assert.equal((await service.getCurrentWeather('48.1,11.6')).location.name, 'Resolved');
+  offline = true;
+  const reloaded = await weatherServiceHarness(request);
+  await assert.rejects(reloaded.getCurrentWeather('48.1,11.6'), /Offline/);
+  service.forgetLocation();
+  await assert.rejects(service.getCurrentWeather('48.1,11.6'), /Offline/);
+  offline = false;
+  await service.getCurrentWeather('48.1,11.6');
+  assert.equal(reverseCalls, 2);
+  assert.deepEqual([...service.storageCalls, ...reloaded.storageCalls], []);
+});
+
+test('failures and unavailable same-origin responses never cause direct browser provider requests', async () => {
+  for (const data of [null, { rateLimited: true }, { serviceUnavailable: true }]) {
+    const urls = [];
+    const service = await weatherServiceHarness(async url => {
+      urls.push(url);
+      if (!data) throw Error('Offline');
+      return { data };
+    });
+    await assert.rejects(service.getCurrentWeather(selectedStation), /Offline|temporarily unavailable/);
+    assert.deepEqual(urls, ['/api/weather']);
+  }
+});
+
+test('a selected label retains exact local coordinates while weather and reverse requests use rounded points', async () => {
+  const calls = [];
+  const weather = payload('Provider city');
+  Object.assign(weather.location, { lat: 48.12, lon: 11.65 });
+  const service = await weatherServiceHarness(async (url, options) => {
+    calls.push({ url, params: options.params });
+    return { data: url === '/api/weather' ? weather : { address: { city: 'Reverse city' } } };
+  });
   const exact = { latitude: 48.123456, longitude: 11.654321, name: 'Known district' };
-  const { method } = await globalWeatherBindings();
-  const request = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'Un',
-    'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames',
-    forecastHoursBinding(source, 'openMeteoHoursReady', 'Gn') + `return (${method('getCurrentWeather')});`)(
-    explicitMeta => ({ query: '48.123456,11.654321', explicitMeta }), locale => locale,
-    undefined, Date, true, async () => weather, normalize, merge,
-    () => true, () => true, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
-  );
-  const normalized = await request(exact);
-  assert.equal(reverseCalls, 0);
+  const normalized = await service.getCurrentWeather(exact);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].params.location, '48.12,11.65');
   assert.equal(normalized.location.name, exact.name);
   assert.equal(normalized.location.lat, exact.latitude);
   assert.equal(normalized.location.lon, exact.longitude);
   assert.equal(normalized.current, weather.current);
   assert.equal(normalized.forecast, weather.forecast);
-  await normalize(weather, { explicitMeta: { ...exact, name: '' } });
-  assert.equal(reverseCalls, 1, 'unlabelled coordinates retain the existing lookup path');
+  const resolved = await service.getCurrentWeather({ ...exact, name: '' }, { forceRefresh: true });
+  assert.equal(resolved.location.name, 'Reverse city');
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].url, '/api/weather?forecast_contract=four-day-v3&lookup=reverse');
+  assert.deepEqual([calls[2].params.lat, calls[2].params.lon], ['48.12', '11.65']);
 });
 
-async function openMeteoNormalizer() {
-  const source = await readFile(new URL('weather-service.mjs', sourceDirectory), 'utf8');
-  const marker = '  Kn = ';
-  const start = source.indexOf(marker) + marker.length;
-  const end = source.indexOf(',\n  qn = ', start);
-  const condition = { text: 'Cloudy', code: 1006 };
-  const number = value => Number(value);
-  return new Function('Gn', 'J', 'Y', 'Cn', 'Tn', 'wn', 'Bn', 'zn', 'Rn', 'Dn', 'En', 'parseWeatherCurrentTime', 'windBearing', forecastHoursBinding(source, 'attachOpenMeteoHours', 'openMeteoHoursReady') + `return (${source.slice(start, end)});`)(
-    () => null, number, number, number, number, number, () => condition, Date.parse, value => value, () => 'N', number, parseWeatherCurrentTime, normalizePrecipitationBearing
-  );
-}
-
-test('normalization preserves an unknown cloud percentage and the provider condition', async () => {
-  const normalize = await openMeteoNormalizer();
+test('DWD normalization preserves an unknown cloud percentage and the provider condition', () => {
+  const timestamp = '2026-11-05T20:30:00Z';
   for (const cloud of [null, undefined, 0, 77.4]) {
-    const weather = normalize('Device', { latitude: 48.1, longitude: 11.6 }, { utc_offset_seconds: 3600,
-      current: { temperature_2m: 7, cloud_cover: cloud, weather_code: 3, time: '2026-11-03T08:00' } });
-    assert.equal(weather.current.cloud, cloud == null ? null : Math.round(cloud));
-    assert.equal(weather.current.condition.text, 'Cloudy');
+    const weather = { timestamp, icon: 'cloudy', temperature: 7, cloud_cover: cloud };
+    const meta = normalizeBrightSkyCurrent({ weather }, selectedStation, 'Europe/Berlin', Date.parse(timestamp));
+    assert.equal(meta.cloudCover, cloud ?? null);
+    assert.equal(meta.weatherCode, 3);
   }
 });
 
-test('the direct model fallback retains validAt and rejects malformed current reports without synthetic values', async () => {
-  const normalize = await openMeteoNormalizer();
-  const current = { temperature_2m: 7, weather_code: 3, time: '2026-11-05T21:30' };
-  const weather = normalize('Public city', { latitude: 51.23, longitude: 6.78 }, {
-    utc_offset_seconds: 3600, timezone: 'Europe/Berlin', current,
-  });
-  assert.equal(weather.current.last_updated_epoch, Date.parse('2026-11-05T20:30:00Z') / 1000);
-  assert.equal(weather.weatherMeta.validAt, Date.parse('2026-11-05T20:30:00Z'));
-  assert.equal(weather.weatherMeta.observedAt, undefined, 'model validity is not a station observation');
-  assert.equal(weather.weatherMeta.source, 'open-meteo');
-  for (const time of [undefined, '', 'invalid', '2026-02-30T12:00']) {
-    assert.throws(() => normalize('Public city', {}, { utc_offset_seconds: 3600, current: { ...current, time },
-      daily: { time: ['2026-11-05'] } }), /Invalid current weather/, 'daily noon cannot substitute for current time');
+test('DWD uses the observation time and rejects stale or malformed reports without synthetic readings', () => {
+  const timestamp = '2026-11-05T21:30:00+01:00';
+  const now = Date.parse('2026-11-05T20:35:00Z');
+  const normalize = values => normalizeBrightSkyCurrent({ weather: { timestamp, temperature: 7, ...values } },
+    selectedStation, 'Europe/Berlin', now);
+  const meta = normalize({ temperature: 0 });
+  assert.equal(meta.observedAt, Date.parse('2026-11-05T20:30:00Z'));
+  assert.equal(meta.fetchedAt, now);
+  assert.equal(meta.validAt, undefined);
+  assert.equal(meta.source, 'dwd-bright-sky');
+  assert.equal(meta.temperature, 0);
+  for (const time of [undefined, '', 'invalid', '2026-11-05T18:34:59Z', '2026-11-05T20:45:01Z']) {
+    assert.equal(normalize({ timestamp: time }), null);
   }
-  for (const temperature_2m of [undefined, null, '', true, {}]) {
-    assert.throws(() => normalize('Public city', {}, { utc_offset_seconds: 3600, current: { ...current, temperature_2m } }), /Invalid current weather/);
-  }
-  for (const weather_code of [undefined, null, '', false, []]) {
-    assert.throws(() => normalize('Public city', {}, { utc_offset_seconds: 3600, current: { ...current, weather_code },
-      daily: { time: ['2026-11-05'], weather_code: [3] } }), /Invalid current weather/, 'a daily code cannot substitute for a missing current condition');
-  }
-  const zero = normalize('Public city', {}, { utc_offset_seconds: 3600, current: { ...current, temperature_2m: 0, weather_code: 0 } });
-  assert.equal(zero.current.temp_c, 0, 'real zero is not missing data');
+  for (const temperature of [undefined, null, '', true, {}]) assert.equal(normalize({ temperature }), null);
 });
 
-test('forced same-origin requests require HTTP revalidation instead of accepting a stale-while-revalidate answer', async () => {
-  const source = await readFile(new URL('weather-service.mjs', sourceDirectory), 'utf8');
-  const marker = '  qn = ', start = source.indexOf(marker) + marker.length, end = source.indexOf(',\n  Jn = ', start);
+test('forced same-origin requests require HTTP revalidation and ordinary requests retain normal caching', async () => {
   const calls = [];
-  const request = new Function('axios', 'dn', `return (${source.slice(start, end)});`)(
-    { get: async (url, options) => { calls.push({ url, options }); return { data: { current: {} } }; } }, '/api'
-  );
-  await request('51.23,6.78', { forceRefresh: true });
+  const service = await weatherServiceHarness(async (url, options) => {
+    calls.push({ url, options });
+    return { data: payload('City') };
+  });
+  await service.getCurrentWeather(selectedStation, { forceRefresh: true });
   assert.equal(calls[0].options.headers['Cache-Control'], 'no-cache');
-  assert.equal(calls[0].options.params.location, '51.23,6.78');
-  await request('51.23,6.78');
-  assert.equal(calls[1].options.headers, undefined, 'ordinary requests retain normal HTTP caching');
+  assert.equal(calls[0].options.params.location, '48.10,11.60');
+  assert.equal(calls[0].options.params.forecast_contract, 'four-day-v3');
+  service.forgetLocation();
+  await service.getCurrentWeather(selectedStation);
+  assert.equal(calls[1].options.headers, undefined);
 });
 
 test('public loader retries the first failed import instead of keeping its rejected promise', async () => {
@@ -2347,27 +2305,8 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
   });
 }
 
-async function globalWeatherBindings() {
-  const source = await readFile(new URL('weather-service.mjs', sourceDirectory), 'utf8');
-  const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'module', range: true });
-  const declarations = ast.body.filter(node => node.type === 'VariableDeclaration').flatMap(node => node.declarations);
-  const code = name => { const node = declarations.find(node => node.id.name === name); assert.ok(node, name); return source.slice(...node.init.range); };
-  const fail = () => Object.assign(Error('Location not found'), { code: 'LOCATION_NOT_FOUND' });
-  const coordinateNumber = new Function(`return (${code('coordinateNumber')});`)();
-  const Fn = new Function('coordinateNumber', 'xn', 'X', `return (${code('Fn')});`)(coordinateNumber, new Function(`return (${code('xn')});`)(), fail);
-  const firstText = new Function(`return (${code('Q')});`)();
-  const Pn = new Function('coordinateNumber', 'Fn', 'Nn', 'jn', 'X', 'Q', `return (${code('Pn')});`)(coordinateNumber, Fn, value => value.trim(), () => '', fail, firstText);
-  const method = name => {
-    const property = declarations.find(node => node.id.name === 'weatherService').init.properties.find(node => node.key.name === name);
-    assert.ok(property, name); return source.slice(...property.value.range);
-  };
-  const addressFilterBindings = source.match(/const FORECAST_SEARCH_ADDRESS_TYPES = [^]*?function isForecastSearchAddress\([^]*?\n\}/)[0];
-  const isForecastSearchAddress = new Function(`${addressFilterBindings} return isForecastSearchAddress;`)();
-  return { source, code, method, Pn, Fn, isForecastSearchAddress };
-}
-
 test('global coordinate inputs reject missing and out-of-range values before network while retaining zero, poles and the antimeridian', async () => {
-  const { Pn, Fn } = await globalWeatherBindings();
+  const { Pn, Fn } = await weatherServiceHarness();
   for (const bad of [null, '', ' ', false, true, [], {}, NaN, Infinity]) {
     assert.throws(() => Pn({ latitude: bad, longitude: 0 }), /Location/);
     assert.throws(() => Pn({ latitude: 0, longitude: bad }), /Location/);
@@ -2383,61 +2322,50 @@ test('global coordinate inputs reject missing and out-of-range values before net
 });
 
 test('the weather request uses only the selected IANA hint and preserves the server coordinate timezone', async () => {
-  const { code, method, Pn } = await globalWeatherBindings(), requests = [];
-  const axios = { get: async (url, options) => { requests.push({ url, options }); return { data: { current: true } }; } };
-  const qn = new Function('axios', 'dn', `return (${code('qn')});`)(axios, '/api');
-  await qn('35.6762,139.6503', { timezone: 'Asia/Tokyo', forceRefresh: true });
-  assert.equal(requests[0].options.params.timezone, 'Asia/Tokyo');
-  await qn('0,0'); assert.equal('timezone' in requests[1].options.params, false);
-  const Jn = new Function('axios', 'fn', 'pn', 'Intl', `return (${code('Jn')});`)(axios, 'https://weather.example', 'public-key', { DateTimeFormat() { throw Error('browser timezone must not be read'); } });
-  await Jn('35.6762,139.6503'); assert.equal('tz' in requests[2].options.params, false);
-  const merge = new Function(`return (${code('Un')});`)();
-  const weather = { location: { lat: 1, lon: 1, tz_id: 'Australia/Sydney' }, weatherMeta: { timezone: 'Australia/Sydney' } };
-  const actual = merge(weather, { latitude: 0, longitude: 0, timezone: 'Asia/Tokyo' });
-  assert.equal(actual.location.lat, 0); assert.equal(actual.location.lon, 0);
-  assert.equal(actual.location.tz_id, 'Australia/Sydney'); assert.equal(actual.weatherMeta.timezone, 'Australia/Sydney');
   const calls = [];
-  const request = new Function('Pn', 'Z', 'localStorage', 'Date', 'un', 'qn', 'Wn', 'pn', 'Jn', 'Yn', 'kn', 'On', 'X', 'hasCompleteForecast', 'isCurrentWeatherFresh', 'WEATHER_REFRESH_INTERVAL_MS', 'currentSatelliteFrames', `const openMeteoHoursReady = ${code('openMeteoHoursReady')}; return (${method('getCurrentWeather')});`)(
-    Pn, value => value, undefined, Date, true,
-    async (query, options) => { calls.push({ query, options }); return payload('Selected place'); }, async value => value,
-    false, null, null, () => false, () => false, () => Error('location'), hasCompleteForecast, isCurrentWeatherFresh, WEATHER_REFRESH_INTERVAL_MS, currentSatelliteFrames
-  );
-  await request({ latitude: 35.6762, longitude: 139.6503, timezone: 'Asia/Tokyo' }, { locale: 'en', forceRefresh: true, timezone: 'Europe/Berlin' });
-  assert.equal(calls[0].options.timezone, 'Asia/Tokyo');
-  await request({ latitude: 0, longitude: 0 }, { locale: 'en', forceRefresh: true, timezone: 'Europe/Berlin' });
-  assert.equal(calls[1].options.timezone, '', 'coordinates without a selected IANA hint request server auto-timezone');
-  await assert.rejects(request('91,181'), /Location/);
+  const service = await weatherServiceHarness(async (url, options) => {
+    calls.push({ url, options });
+    const data = payload('Station');
+    data.location.tz_id = 'Australia/Sydney';
+    data.weatherMeta = { timezone: 'Australia/Sydney' };
+    return { data };
+  });
+  const selected = { latitude: 35.6762, longitude: 139.6503, name: 'Selected', timezone: 'Asia/Tokyo' };
+  const options = { locale: 'en', forceRefresh: true, timezone: 'Europe/Berlin' };
+  const actual = await service.getCurrentWeather(selected, options);
+  assert.equal(calls[0].url, '/api/weather');
+  assert.equal(calls[0].options.params.timezone, 'Asia/Tokyo');
+  assert.equal(actual.location.tz_id, 'Australia/Sydney');
+  assert.equal(actual.weatherMeta.timezone, 'Australia/Sydney');
+  const zero = await service.getCurrentWeather({ latitude: 0, longitude: 0, name: 'Zero' }, options);
+  assert.equal(zero.location.lat, 0);
+  assert.equal(zero.location.lon, 0);
+  assert.equal('timezone' in calls[1].options.params, false);
+  await assert.rejects(service.getCurrentWeather('91,181'), /Location/);
   assert.equal(calls.length, 2, 'invalid coordinate literals cannot reach the network');
 });
 
-test('all geocoder rows reject absent or invalid coordinates and retain real zero/pole/antimeridian results', async () => {
-  const { code, isForecastSearchAddress } = await globalWeatherBindings();
-  const coordinateNumber = new Function(`return (${code('coordinateNumber')});`)();
-  const label = new Function(`return (${code('An')});`)(), query = new Function(`return (${code('jn')});`)();
-  const firstText = new Function(`return (${code('Q')});`)();
-  const openMeteo = new Function('coordinateNumber', 'An', 'jn', `return (${code('_mapOpenMeteoSearchRow')});`)(coordinateNumber, label, query);
-  const photon = new Function('coordinateNumber', 'isForecastSearchAddress', `return (${code('_mapPhotonSearchRow')});`)(coordinateNumber, isForecastSearchAddress);
-  const nominatim = new Function('coordinateNumber', 'Q', 'isForecastSearchAddress', `return (${code('_mapNominatimSearchRow')});`)(coordinateNumber, firstText, isForecastSearchAddress);
-  const maps = [
-    (latitude, longitude) => openMeteo({ latitude, longitude, name: 'Place' }, 'Place'),
-    (latitude, longitude) => photon({ geometry: { coordinates: [longitude, latitude] }, properties: { name: 'Place' } }),
-    (latitude, longitude) => nominatim({ lat: latitude, lon: longitude, address: { city: 'Place' } }),
-  ];
-  for (const map of maps) {
-    for (const bad of [undefined, null, '', ' ', false, true, [], {}, NaN, Infinity]) {
-      assert.equal(map(bad, 0), null); assert.equal(map(0, bad), null);
-    }
-    for (const [latitude, longitude] of [[91, 0], [-91, 0], [0, 181], [0, -181]]) assert.equal(map(latitude, longitude), null);
-    for (const [latitude, longitude] of [[0, 0], [90, 180], [-90, -180]]) {
-      const row = map(String(latitude), String(longitude));
-      assert.equal(row.latitude, latitude); assert.equal(row.longitude, longitude);
-    }
+test('same-origin place search rejects invalid rows and retains zero, poles and the antimeridian', async () => {
+  const results = [];
+  for (const bad of [undefined, null, '', ' ', false, true, [], {}, NaN, Infinity]) {
+    results.push({ latitude: bad, longitude: 0 }, { latitude: 0, longitude: bad });
   }
-  const fetch = new Function('_searchLanguages', 'axios', 'mn', '_mapOpenMeteoSearchRow', `return (${code('_fetchOpenMeteoSearch')});`)(
-    () => ['en'], { get: async () => ({ data: { results: [{ name: 'Invalid', latitude: null, longitude: null }, { name: 'Zero', latitude: 0, longitude: 0, timezone: 'Etc/GMT' }] } }) }, 'https://geocoder.example', openMeteo
-  );
-  const rows = await fetch('Place', 'en');
-  assert.equal(rows.length, 1); assert.equal(rows[0].name, 'Zero'); assert.equal(rows[0].latitude, 0); assert.equal(rows[0].longitude, 0);
+  for (const [latitude, longitude] of [[91, 0], [-91, 0], [0, 181], [0, -181]]) {
+    results.push({ latitude, longitude });
+  }
+  const valid = [[0, 0], [90, 180], [-90, -180]];
+  for (const [latitude, longitude] of valid) {
+    results.push({ latitude: String(latitude), longitude: String(longitude), name: 'Place' });
+  }
+  const calls = [];
+  const service = await weatherServiceHarness(async (url, options) => {
+    calls.push({ url, params: options.params });
+    return { data: { results } };
+  });
+  const rows = await service.searchLocations('Place', { locale: 'de-DE' });
+  assert.deepEqual(calls, [{ url: '/api/weather?forecast_contract=four-day-v3&lookup=places',
+    params: { name: 'Place', language: 'de' } }]);
+  assert.deepEqual(rows.map(row => [row.latitude, row.longitude]), valid);
 });
 
 test('the header and its frame loop use the reported snowfall even with a localized label', async () => {

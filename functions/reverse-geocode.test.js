@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setImmediate } from 'node:timers';
 
 import {
   buildDistrictLabel,
@@ -12,48 +11,18 @@ import {
 
 const COORDINATES = { latitude: 51.313317, longitude: 12.45543 };
 
-test('reverse geocoding remains available when optional cache reads and writes fail', async t => {
-  const originalFetch = globalThis.fetch;
-  const originalCaches = globalThis.caches;
-  globalThis.caches = { default: {
-    match: async () => { throw new Error('Cache unavailable'); },
-    put: () => { throw new Error('Cache unavailable'); },
-  } };
-  globalThis.fetch = async () => Response.json({
-    lat: '51.31331', lon: '12.45544', address: { city: 'Leipzig', suburb: 'Stotteritz' },
+test('reverse geocoding takes only a local place, never an address or client GPS', async t => {
+  t.mock.method(globalThis, 'fetch', () => { throw Error('Unexpected public geocoder'); });
+  const result = await onRequest({
+    request: new Request('https://example.test/reverse-geocode?lat=51.341234&lon=12.371234'),
   });
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-    globalThis.caches = originalCaches;
-  });
-  const pending = [];
-  const response = await onRequest({
-    request: new Request('https://hundesalon-nika.com/reverse-geocode?lat=51.313317&lon=12.45543&lang=ru'),
-    waitUntil: operation => pending.push(operation),
-  });
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).label, 'Leipzig - Stotteritz');
-  await Promise.all(pending);
-});
-
-test('reverse geocode asynchronous cache writes cannot reject a successful response without waitUntil', async t => {
-  const originalFetch = globalThis.fetch;
-  const originalCaches = globalThis.caches;
-  globalThis.caches = { default: {
-    match: async () => null,
-    put: async () => { throw new Error('Cache unavailable'); },
-  } };
-  globalThis.fetch = async () => Response.json({ address: { city: 'Leipzig' } });
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-    globalThis.caches = originalCaches;
-  });
-  const response = await onRequest({
-    request: new Request('https://hundesalon-nika.com/reverse-geocode?lat=51.313317&lon=12.45543'),
-  });
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).label, 'Leipzig');
-  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(result.status, 200);
+  assert.match(result.headers.get('Cache-Control'), /no-store/);
+  const data = await result.json();
+  assert.equal(data.provider, 'geonames');
+  assert.equal(data.label, 'Leipzig');
+  assert.equal(data.address.road, undefined);
+  assert.equal(globalThis.fetch.mock.callCount(), 0);
 });
 
 test('reverse geocoding validates coordinate ranges', () => {

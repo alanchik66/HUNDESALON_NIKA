@@ -150,6 +150,15 @@ function cooldownSeconds(response, now) {
   return Number.isFinite(retry) ? Math.max(minimum, retry) : minimum;
 }
 
+// Tyk reports the quota renewal as Unix seconds. A final successful response
+// still carries a usable observation, even if it consumes the last request.
+function quotaPauseSeconds(response, now) {
+  if (response.headers.get('X-RateLimit-Remaining') !== '0') return 0;
+  const reset = response.headers.get('X-RateLimit-Reset') || '';
+  const wait = /^\d{10}$/.test(reset) ? Math.ceil(Number(reset) - now / 1000) : 0;
+  return wait > 0 && wait <= 3660 ? wait : CPP_REFRESH_SECONDS;
+}
+
 async function loadCloudPixel(location, now, userAgent, reports, apiKey) {
   const latitude = Number(location.latitude.toFixed(2)), longitude = Number(location.longitude.toFixed(2));
   const key = typeof apiKey === 'string' ? apiKey.trim() : '';
@@ -161,6 +170,10 @@ async function loadCloudPixel(location, now, userAgent, reports, apiKey) {
   const age = now - Date.parse(previous?.time);
   const usable = age >= 0 && age <= CLOUD_FRAME_MAX_AGE_MS && previous?.source === 'knmi-mtg-cpp' ? previous : null;
   if (last?.checkAfter > now || backoff?.until > now) return usable;
+  // Share a quiet interval between different cells within this edge cache.
+  // This is a conservative throttle, not a distributed quota counter.
+  const failures = backoff?.failures || 0;
+  await reports?.write(pause, { until: now + 4000, failures }, 3600);
   const bbox = [latitude - .05, longitude - .05, latitude + .05, longitude + .05].map(n => n.toFixed(4)).join(',');
   const url = new URL(key ? KNMI_WMS : KNMI_PUBLIC_WMS);
   url.search = new URLSearchParams({
@@ -177,9 +190,14 @@ async function loadCloudPixel(location, now, userAgent, reports, apiKey) {
   try {
     const response = await fetch(url, { signal: globalThis.AbortSignal.timeout(4300), headers,
       cache: 'no-store', redirect: 'manual' });
-    if ([401, 403, 429, 503].includes(response.status)) {
-      const seconds = cooldownSeconds(response, now);
-      reports?.write(pause, { until: now + seconds * 1000 }, seconds);
+    const denied = [401, 403, 429].includes(response.status) || response.status >= 500;
+    const quotaWait = quotaPauseSeconds(response, now);
+    if (denied || quotaWait) {
+      const errorWait = denied ? Math.max(cooldownSeconds(response, now), 60 * 2 ** Math.min(failures, 6)) : 4;
+      const seconds = Math.max(quotaWait, errorWait);
+      await reports?.write(pause, { until: now + seconds * 1000, failures: denied ? failures + 1 : 0 }, seconds + 3600);
+    } else if (response.ok && failures > 0) {
+      await reports?.write(pause, { until: now + 4000, failures: 0 }, 60);
     }
     const result = await responseBytes(response, ['application/json'], 8192);
     pixel = decodeCloudPixel(JSON.parse(new TextDecoder().decode(result)), latitude, longitude, now);
@@ -189,7 +207,7 @@ async function loadCloudPixel(location, now, userAgent, reports, apiKey) {
   if (usable && (!pixel || Date.parse(pixel.time) < Date.parse(usable.time))) pixel = usable;
   // Keep the old scan only until the original timestamp is 30 minutes old.
   // Cache a miss as well, even if the quota is shared by other applications.
-  reports?.write(cell, { checkAfter: now + CPP_REFRESH_SECONDS * 1000, pixel }, 1800);
+  await reports?.write(cell, { checkAfter: now + CPP_REFRESH_SECONDS * 1000, pixel }, 1800);
   return pixel;
 }
 

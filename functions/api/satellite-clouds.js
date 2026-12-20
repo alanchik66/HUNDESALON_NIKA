@@ -60,7 +60,7 @@ export async function onRequest({ request, waitUntil }) {
   if (requestUrl.search) return json({ error: 'query_not_supported' }, 400);
 
   const cache = globalThis.caches?.default;
-  const cacheKey = new Request(new URL('/api/satellite-clouds?cache=v3', requestUrl));
+  const cacheKey = new Request(new URL('/api/satellite-clouds?cache=v4', requestUrl));
   const previous = await cache?.match(cacheKey).catch(() => null);
   if (previous?.ok && isFresh(Date.parse(previous.headers.get('X-Observed-At')), Date.now())) {
     return previous;
@@ -85,7 +85,12 @@ export async function onRequest({ request, waitUntil }) {
     const remaining = Math.floor((MAX_AGE_MS - (Date.now() - time)) / 1000);
     if (remaining <= 0) return json({ error: 'satellite_unavailable' }, 503);
     const response = json({
-      source: 'eumetsat-msg', observedAt, bbox: BBOX, width: SIZE, height: SIZE, maskPng, cloudTopPng,
+      source: 'eumetsat-msg',
+      attribution: 'Contains modified EUMETSAT Meteosat MSG data ' + observedAt.slice(0, 4),
+      license: 'https://creativecommons.org/licenses/by/4.0/',
+      sources: ['clm', ...(cloudTopPng ? ['cth'] : [])].map(layer =>
+        'https://view.eumetsat.int/productviewer/productDetails/msg_fes:' + layer),
+      observedAt, bbox: BBOX, width: SIZE, height: SIZE, maskPng, cloudTopPng,
     }, 200, Math.min(remaining, cloudTopPng ? 600 : 120), observedAt);
     if (cache) {
       const store = cache.put(cacheKey, response.clone()).catch(() => {});

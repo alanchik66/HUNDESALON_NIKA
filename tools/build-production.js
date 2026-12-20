@@ -10,6 +10,7 @@ import {
   isProductionSourceOnlyPath,
 } from './lib/production-assets.mjs';
 import { minifyHeaderWeatherStyleTemplate } from './lib/production-style-template.mjs';
+import { packWeatherPlaces } from './lib/weather-place-index.mjs';
 import { stripLocalDevRefreshBootstrap } from './lib/production-dev-refresh.mjs';
 import { stripOwnedSiteLoaderMarkup } from './lib/production-site-loader.mjs';
 import { stampWeatherRuntimeVersions } from './lib/weather-asset-versions.mjs';
@@ -105,6 +106,10 @@ function copyRecursive(source, target) {
   const stat = assertProductionSourcePath(root, source);
   if (stat.isDirectory()) {
     fs.mkdirSync(target, { recursive: true });
+    if (source === path.join(root, 'assets', 'data', 'weather-places')) {
+      packWeatherPlaces(root, source, target);
+      return;
+    }
     for (const entry of fs.readdirSync(source)) {
       copyRecursive(path.join(source, entry), path.join(target, entry));
     }

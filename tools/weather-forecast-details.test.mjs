@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { buildForecastSlots, forecastSlotForPeriod, buildForecastHourEntries, forecastSlotForHour, hasCompleteForecast, renderWeatherForecastTile, createWeatherController, resolveForecastSceneMeta, parseWeatherCurrentTime, isCurrentWeatherFresh, describeWeatherWind } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
+import { normalizeBrightSkyCurrent, onRequest as weatherApi } from '../functions/api/weather.js';
+import { buildForecastSlots, forecastSlotForPeriod, buildForecastHourEntries, forecastSlotForHour, hasCompleteForecast, renderWeatherForecastTile, createWeatherController, resolveForecastSceneMeta, describeWeatherWind } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
 
 const sourceDirectory = new URL('../3d-weather-codrops-main/src/', import.meta.url);
 const readSource = name => readFile(new URL(name, sourceDirectory), 'utf8');
@@ -52,10 +53,6 @@ function binding(source, name, nextName) {
   return source.slice(start + startMarker.length, end);
 }
 
-function providerWindBearing(source) {
-  return new Function(`const windBearing = ${binding(source, 'windBearing', 'Gn')}; return windBearing;`)();
-}
-
 function weatherStatistics(source) {
   const marker = '  weatherStatistics = ';
   const start = source.indexOf(marker);
@@ -69,7 +66,7 @@ test('a transient reverse-geocoder failure cannot cache coordinates as a permane
   let requests = 0;
   const location = { latitude: 51.21, longitude: 6.77 };
   const address = { ...location, name: 'Benrath', region: 'Düsseldorf', country: 'Deutschland' };
-  const reverse = new Function('Z', 'Mn', 'Sn', 'Ln', 'In', `return (${binding(source, '$', 'Rn')});`)(
+  const reverse = new Function('Z', 'Mn', 'Sn', 'Ln', 'In', `return (${binding(source, '$', '_searchAliasMap')});`)(
     value => value, (point, locale) => `${locale}:${point.latitude},${point.longitude}`, cache,
     async () => { if (++requests === 1) throw Error('temporary provider failure'); return address; },
     async () => null
@@ -92,7 +89,7 @@ test('an empty reverse address remains unresolved and can recover on the next lo
     { get: async () => ({ data: { address: ++requests === 1 ? {} : { city: 'Düsseldorf', suburb: 'Benrath', country: 'Deutschland' } } }) },
     '/reverse-geocode', firstText
   );
-  const reverse = new Function('Z', 'Mn', 'Sn', 'Ln', 'In', `return (${binding(source, '$', 'Rn')});`)(
+  const reverse = new Function('Z', 'Mn', 'Sn', 'Ln', 'In', `return (${binding(source, '$', '_searchAliasMap')});`)(
     value => value, (point, locale) => `${locale}:${point.latitude},${point.longitude}`, cache, lookup, async () => null
   );
   const point = { latitude: 51.21, longitude: 6.77 };
@@ -102,97 +99,76 @@ test('an empty reverse address remains unresolved and can recover on the next lo
   assert.equal(requests, 2);
 });
 
-test('weather requests and normalization retain today and four future dates', async () => {
-  const source = await readSource('weather-service.mjs');
-  const dates = ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07'];
+async function dwdResponse(t, hours, { current = {}, requests = [] } = {}) {
+  const timestamp = '2026-11-04T12:00:00Z';
+  t.mock.method(Date, 'now', () => Date.parse(timestamp));
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input.url || input);
+    requests.push(url);
+    if (url.origin !== 'https://api.brightsky.dev') return new Response(null, { status: 503 });
+    if (url.pathname === '/current_weather') {
+      return Response.json({ weather: { timestamp, icon: 'clear-day', temperature: 5, ...current } });
+    }
+    if (url.pathname === '/weather') return Response.json({ weather: hours });
+    return new Response(null, { status: 404 });
+  });
+  const request = new Request('https://site.test/api/weather?location=51.34,12.37&timezone=Europe/Berlin');
+  const response = await weatherApi({ request });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
+test('DWD requests today and four future local dates and excludes a sixth date', async t => {
   const requests = [];
-  const axios = { get: async (url, options) => {
-    requests.push({ url, ...options });
-    return { data: { current: { time: new Date().toISOString(), temperature_2m: 7, weather_code: 0 }, daily: {
-      time: dates, temperature_2m_max: [10, 11, 12, 13, 14], temperature_2m_min: [4, 5, 6, 7, 8], weather_code: [0, 1, 2, 3, 0],
-    } } };
-  } };
-  const location = { latitude: 51.34, longitude: 12.37, name: 'Leipzig' };
-  const direct = new Function('axios', 'fn', 'pn', `return (${binding(source, 'Jn', 'Yn')});`)(axios, 'https://weather.test', 'fixture');
-  await direct('Leipzig');
-  assert.equal(requests[0].params.days, 5);
-  assert.equal(requests[0].params.q, 'Leipzig');
-
-  const round = value => Math.round(Number(value) * 10) / 10;
-  const convert = value => Number(value);
-  const condition = () => ({ text: 'Clear', code: 1000 });
-  const daily = new Function('J', 'Y', 'Cn', 'Tn', 'Bn', 'zn', 'windBearing', `return (${binding(source, 'Gn', 'Kn')});`)(
-    round, convert, convert, convert, condition, Date.parse, providerWindBearing(source)
-  );
-  const normalize = new Function('Gn', 'J', 'Y', 'Cn', 'Tn', 'wn', 'Bn', 'zn', 'Rn', 'Dn', 'En', 'parseWeatherCurrentTime', 'isCurrentWeatherFresh', 'windBearing', `const attachOpenMeteoHours = ${binding(source, 'attachOpenMeteoHours', 'openMeteoHoursReady')}; return (${binding(source, 'Kn', 'qn')});`)(
-    daily, round, convert, convert, convert, convert, condition, Date.parse, value => value.replace('T', ' '), () => 'N', convert, parseWeatherCurrentTime, isCurrentWeatherFresh, providerWindBearing(source)
-  );
-  const openMeteo = new Function('axios', 'Hn', 'Z', 'gn', 'Kn', `return (${binding(source, 'Yn', 'weatherService')});`)(
-    axios, async () => location, value => value, 'https://open-meteo.test', normalize
-  );
-  const normalized = await openMeteo({ query: 'Leipzig' }, { locale: 'ru' });
-  assert.equal(requests[1].params.forecast_days, 5);
-  assert.ok(requests[1].params.daily.includes('wind_gusts_10m_max'));
-  assert.deepEqual(normalized.forecast.forecastday.map(day => day.date), dates);
-  assert.equal(new Set(normalized.forecast.forecastday.map(day => day.date)).size, 5);
+  const hours = Array.from({ length: 6 }, (_, index) => ({
+    timestamp: new Date(Date.UTC(2026, 10, 4 + index, 12)).toISOString(),
+    temperature: index, icon: 'clear-day',
+  }));
+  const result = await dwdResponse(t, hours, { requests });
+  const query = requests.find(url => url.pathname === '/weather').searchParams;
+  assert.equal(query.get('units'), 'dwd');
+  assert.equal(query.get('tz'), 'Europe/Berlin');
+  assert.equal(query.get('date'), '2026-11-04');
+  assert.equal(query.get('last_date'), '2026-11-09');
+  assert.equal(result.provider.forecast, 'DWD via Bright Sky');
+  assert.equal(result.forecastStatus, 'complete');
+  assert.equal(hasCompleteForecast(result, Date.now()), true);
+  assert.deepEqual(result.forecast.forecastday.map(day => day.date),
+    ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08']);
 });
 
-test('Open-Meteo current precipitation retains its supplied interval and converts only known windows into hourly rates', async () => {
-  const source = await readSource('weather-service.mjs');
-  const normalize = new Function('Gn', 'J', 'Y', 'Cn', 'Tn', 'wn', 'Bn', 'zn', 'Rn', 'Dn', 'En', 'parseWeatherCurrentTime', 'windBearing', `const attachOpenMeteoHours = ${binding(source, 'attachOpenMeteoHours', 'openMeteoHoursReady')}; return (${binding(source, 'Kn', 'qn')});`)(
-    () => ({}), Number, Number, Number, Number, Number, code => ({ code, text: 'Actual condition' }),
-    Date.parse, value => value, () => 'N', Number, parseWeatherCurrentTime, providerWindBearing(source)
-  );
-  const location = { latitude: 51.34, longitude: 12.37, name: 'Leipzig' };
-  for (const [interval, amount, expectedRate] of [
-    [900, .8, 3.2], [600, .8, 4.8], [1800, .8, 1.6], [3600, .8, .8], ['900', '0', 0],
-    [undefined, .8, null], [null, .8, null], [0, .8, null], [-900, .8, null], [3601, .8, null],
-    [Infinity, .8, null], [true, .8, null], [[], .8, null], [900.5, .8, null],
-    [900, -1, null], [900, null, null], [900, false, null], [900, [], null],
+test('DWD precipitation keeps the shortest valid window and converts only measured totals to hourly rates', () => {
+  const timestamp = '2026-11-04T12:00:00Z';
+  for (const [totals, amount, interval, rate] of [
+    [{ precipitation_10: 0.5, precipitation_30: 2, precipitation_60: 5 }, 0.5, 600, 3],
+    [{ precipitation_10: 0, precipitation_30: 1 }, 0, 600, 0],
+    [{ precipitation_10: -1, precipitation_30: 2 }, 2, 1800, 4],
+    [{ precipitation_10: null, precipitation_60: 5 }, 5, 3600, 5],
+    [{ precipitation_10: '', precipitation_30: -1 }, null, null, null],
   ]) {
-    const result = normalize('Leipzig', location, { current: {
-      time: '2026-11-17T12:00:00Z', temperature_2m: 11, weather_code: 96, interval, precipitation: amount,
-    } });
-    assert.equal(result.weatherMeta.weatherCode, 96, 'the original hail code survives provider-neutral display normalization');
-    if (expectedRate === null) assert.equal(result.weatherMeta.precipitationRateMmPerHour, null);
-    else assert.ok(Math.abs(result.weatherMeta.precipitationRateMmPerHour - expectedRate) < 1e-10);
-    if (typeof interval === 'number' && Number.isInteger(interval) && interval > 0 && interval <= 3600 || interval === '900') {
-      assert.equal(result.weatherMeta.precipitationIntervalSeconds, Number(interval));
-    } else assert.equal(result.weatherMeta.precipitationIntervalSeconds, null);
-    if (expectedRate !== null) assert.equal(result.current.precip_mm, Number(amount), 'precip_mm remains the accumulated millimetres');
+    const meta = normalizeBrightSkyCurrent({ weather: { timestamp, temperature: 5, icon: 'rain', ...totals } },
+      { latitude: 51.34, longitude: 12.37 }, 'Europe/Berlin', Date.parse(timestamp));
+    assert.deepEqual([meta.precipitation, meta.precipitationIntervalSeconds, meta.precipitationRateMmPerHour],
+      [amount, interval, rate]);
   }
 });
 
-test('Open-Meteo fallback keeps optional current readings unknown and never copies current visibility into a forecast', async () => {
-  const source = await readSource('weather-service.mjs');
-  const daily = new Function('J', 'Y', 'Cn', 'Tn', 'Bn', 'zn', 'windBearing', `return (${binding(source, 'Gn', 'Kn')});`)(
-    Number, Number, value => Number(value) * 0.621371, Number, code => ({ code }), Date.parse, providerWindBearing(source)
-  );
-  const normalize = new Function('Gn', 'J', 'Y', 'Cn', 'Tn', 'wn', 'Bn', 'zn', 'Rn', 'Dn', 'En', 'parseWeatherCurrentTime', 'windBearing', `const attachOpenMeteoHours = ${binding(source, 'attachOpenMeteoHours', 'openMeteoHoursReady')}; return (${binding(source, 'Kn', 'qn')});`)(
-    daily, Number, Number, Number, Number, Number, code => ({ code }), Date.parse, value => value, () => 'N', Number, parseWeatherCurrentTime, providerWindBearing(source)
-  );
-  const data = { current: {
-    time: '2026-11-17T12:00:00Z', temperature_2m: 11, weather_code: 3, wind_speed_10m: 18, visibility: 50000, relative_humidity_2m: 85,
-  }, daily: { time: ['2026-11-17', '2026-11-18'], temperature_2m_max: [14, 12], temperature_2m_min: [4, 3],
-    weather_code: [3, 0], wind_speed_10m_max: [20, 15], wind_gusts_10m_max: [0, 40] } };
-  const result = normalize('Leipzig', { latitude: 51.34, longitude: 12.37 }, data);
-  assert.equal(result.current.vis_km, 50);
-  assert.equal(result.current.humidity, 85);
-  assert.equal(result.current.wind_kph, 18);
-  for (const key of ['feelslike_c', 'feelslike_f', 'gust_kph', 'gust_mph', 'pressure_mb', 'pressure_in']) assert.equal(result.current[key], null, key);
-  assert.deepEqual(result.forecast.forecastday.map(entry => entry.day.gust_kph), [0, 40]);
-  for (const entry of result.forecast.forecastday) {
-    assert.equal(entry.day.avgvis_km, null);
-    assert.equal(entry.day.avgvis_miles, null);
-    assert.equal(entry.day.avghumidity, null);
+test('DWD keeps optional current readings unknown and never copies current visibility into a forecast', async t => {
+  const result = await dwdResponse(t, [
+    { timestamp: '2026-11-04T12:00:00Z', temperature: 4, icon: 'rain' },
+    { timestamp: '2026-11-05T12:00:00Z', temperature: 6, visibility: 0, wind_gust_speed: 0, icon: 'fog' },
+  ], { current: { visibility: 7800 } });
+  assert.equal(result.current.vis_km, 7.8);
+  for (const field of ['humidity', 'pressure_mb', 'wind_kph', 'gust_kph', 'cloud']) {
+    assert.equal(result.current[field], null, field);
   }
-  for (const missing of [undefined, null, '', ' ', false, [], {}, NaN, Infinity]) {
-    const current = { ...data.current, apparent_temperature: missing, wind_gusts_10m: missing, visibility: missing, pressure_msl: missing, relative_humidity_2m: missing };
-    const normalized = normalize('Leipzig', {}, { current });
-    for (const key of ['feelslike_c', 'feelslike_f', 'gust_kph', 'gust_mph', 'vis_km', 'vis_miles', 'pressure_mb', 'pressure_in', 'humidity']) assert.equal(normalized.current[key], null, key);
-  }
-  const zero = normalize('Leipzig', {}, { current: { ...data.current, apparent_temperature: 0, wind_gusts_10m: 0, visibility: 0, relative_humidity_2m: 0 } });
-  for (const key of ['feelslike_c', 'gust_kph', 'vis_km', 'humidity']) assert.equal(zero.current[key], 0, key);
+  const [today, tomorrow] = result.forecast.forecastday;
+  assert.equal(today.day.avgvis_km, null);
+  assert.equal(today.hour[0].vis_km, null);
+  assert.equal(today.day.gust_kph, null);
+  assert.equal(tomorrow.day.avgvis_km, 0);
+  assert.equal(tomorrow.hour[0].vis_km, 0);
+  assert.equal(tomorrow.day.gust_kph, 0);
 });
 
 test('standalone scene forecast projection uses real feels-like and visibility readings or leaves them unavailable', async () => {
@@ -268,28 +244,19 @@ for (const file of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs']) 
   });
 }
 
-test('fallback daily normalization preserves unknown temperatures and conditions without inventing zero degrees', async () => {
-  const source = await readSource('weather-service.mjs');
-  const daily = new Function('J', 'Y', 'Cn', 'Tn', 'Bn', 'zn', 'windBearing', `return (${binding(source, 'Gn', 'Kn')});`)(
-    value => Math.round(Number(value) * 10) / 10, Number, Number, Number,
-    code => ({ code, text: 'Actual condition' }), Date.parse, providerWindBearing(source)
-  );
-  const date = '2026-11-04';
-  for (const value of [undefined, null, '', ' ', [], {}, false, NaN, Infinity]) {
-    const normalized = daily({ time: [date], temperature_2m_max: [value], temperature_2m_min: [value] }, 0);
-    assert.equal(normalized.day.maxtemp_c, null);
-    assert.equal(normalized.day.mintemp_c, null);
-    assert.equal(normalized.day.avgtemp_c, null);
-    assert.equal(normalized.day.maxtemp_f, null);
-    assert.equal(normalized.day.condition.code, null);
-    assert.equal(hasCompleteForecast({ current: {}, location: { tz_id: 'UTC' }, forecast: { forecastday: [normalized] } }, Date.parse(`${date}T12:00:00Z`)), false);
-  }
-  const zero = daily({ time: [date], temperature_2m_max: [0], temperature_2m_min: [0], weather_code: [0] }, 0);
-  assert.equal(zero.day.maxtemp_c, 0);
-  assert.equal(zero.day.weatherCode, 0);
-  assert.equal(zero.day.mintemp_c, 0);
-  assert.equal(zero.day.condition.code, 0);
-  assert.equal(daily({ temperature_2m_max: [10], temperature_2m_min: [5] }, 0).date, '', 'a missing provider date must not become today');
+test('DWD skips undated and missing-temperature samples while preserving measured zero', async t => {
+  const malformed = [null, undefined, '', ' ', [], {}, false, NaN, Infinity];
+  const hours = malformed.map(temperature => ({ timestamp: '2026-11-05T12:00:00Z', temperature }));
+  hours.push({ temperature: 42, icon: 'rain' }, { timestamp: '2026-11-06T12:00:00Z', temperature: 0 });
+  const result = await dwdResponse(t, hours);
+  assert.equal(result.forecastStatus, 'partial');
+  assert.equal(hasCompleteForecast(result, Date.now()), false);
+  assert.deepEqual(result.forecast.forecastday.map(day => day.date), ['2026-11-06']);
+  const [{ day, hour }] = result.forecast.forecastday;
+  assert.equal(day.maxtemp_c, 0);
+  assert.equal(day.mintemp_c, 0);
+  assert.equal(hour[0].temp_c, 0);
+  assert.equal(hour[0].condition, null, 'a missing hourly condition stays unknown');
 });
 
 const forecastDay = (date, maximum = 10, minimum = 5) => ({

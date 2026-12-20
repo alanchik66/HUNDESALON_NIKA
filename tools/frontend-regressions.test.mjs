@@ -672,7 +672,7 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
   });
 });
 
-test('an adjacent-day service failure preserves authoritative events for today and retries the calculated fallback', async () => {
+test('the three solar days are calculated locally and never disclose a chosen or device location', async () => {
   const declaration = await solarShellDeclarations(['resolveHeaderWeatherAstro']);
   const cache = new Map(), fetched = [], calculated = [];
   const today = { date: '2026-11-05', source: 'api', sunrise: 100, sunset: 200 };
@@ -698,18 +698,17 @@ test('an adjacent-day service failure preserves authoritative events for today a
   });
   const host = {};
   const result = await resolve(host);
-  assert.equal(result.today, today, 'a failed neighboring request must not discard the valid provider response');
-  assert.equal(result.yesterday.source, 'calculated');
-  assert.equal(result.tomorrow.source, 'calculated');
-  assert.equal(calculated.length, 2);
-  assert.equal(fetched.length, 3);
-  assert.ok(fetched.every(call => call.module === clock && call.meta.timezone === 'Europe/Berlin'));
-  assert.equal([...cache.values()][0].expiresAt, now + 5 * 60 * 1000, 'transient fallbacks must retry sooner than the normal twelve-hour astronomy cache');
+  assert.deepEqual([result.yesterday, result.today, result.tomorrow].map(d => d.date),
+    ['2026-11-04', '2026-11-05', '2026-11-06']);
+  assert.ok(result.today.sunrise < now && result.today.sunrise < result.today.sunset);
+  assert.equal(calculated.length, 3);
+  assert.ok(calculated.every(args => args[1] === 'Europe/Berlin'));
+  assert.equal([...cache.values()][0].expiresAt, now + 12 * 60 * 60 * 1000);
   assert.equal(await resolve(host), result);
-  assert.equal(fetched.length, 3, 'the short fallback cache still coalesces identical requests');
   const device = await resolve({ dataset: { weatherGeoSource: 'gps' } });
   assert.equal(device.today.source, 'calculated');
-  assert.equal(fetched.length, 3, 'device coordinates must stay out of the external astronomy lookup');
+  assert.equal(calculated.length, 3, 'identical place and date reuse the local calculation');
+  assert.equal(fetched.length, 0, 'coordinates must stay out of any external astronomy service');
   assert.deepEqual(calculated.slice(-3).map(args => args.slice(2)), [[51.23, 6.78], [51.23, 6.78], [51.23, 6.78]]);
 });
 
@@ -2094,187 +2093,103 @@ test('analytics ignores malformed Microsoft Clarity project IDs', async () => {
   assert.doesNotMatch(env, /efbb2b19-7440-48bf-bc3a-166725c69d1b/);
 });
 
-async function headerGeoRequestHarness({ current = true } = {}) {
-  const declarations = await solarShellDeclarations([
-    'hasValidHeaderWeatherCoordinates', 'getHeaderWeatherGeoAccuracy', 'requestHeaderWeatherHighAccuracyPosition',
-  ]);
-  let now = Date.parse('2026-11-08T12:00:00Z'), nextTimer = 0;
-  const timeout = 12000, timers = new Map(), scheduled = [], once = [], watches = [], clearedWatches = [];
+async function headerGeoRequestHarness({ secure = true, available = true, aborted = false } = {}) {
+  const declarations = await solarShellDeclarations(['hasValidHeaderWeatherCoordinates', 'resolveHeaderWeatherBrowserGeoCoords']);
+  const calls = [], statuses = [], watches = [];
   const geolocation = {
-    watchPosition(success, error, options) {
-      const id = 17 + watches.length;
-      watches.push({ success, error, options, id });
-      return id;
-    },
-    clearWatch(id) { clearedWatches.push(id); },
+    getCurrentPosition(success, error, options) { calls.push({ success, error, options }); },
+    watchPosition() { watches.push('watch'); },
   };
-  if (current) geolocation.getCurrentPosition = (success, error, options) => once.push({ success, error, options });
-  const request = new Function('deps', `
-    const { window, navigator, Date, HEADER_WEATHER_GEO_TIMEOUT, HEADER_WEATHER_GEO_CACHE_TTL,
-      HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS } = deps;
-    ${declarations}; return requestHeaderWeatherHighAccuracyPosition;
-  `)({
-    navigator: { geolocation }, Date: { now: () => now },
-    HEADER_WEATHER_GEO_TIMEOUT: timeout, HEADER_WEATHER_GEO_CACHE_TTL: 5 * 60 * 1000,
-    HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS: 10,
-    window: {
-      setTimeout(callback, delay) {
-        const id = ++nextTimer;
-        const timer = { callback, delay, at: now + delay };
-        timers.set(id, timer); scheduled.push(timer);
-        return id;
-      },
-      clearTimeout(id) { timers.delete(id); },
-    },
-  });
-  return {
-    timeout, timers, scheduled, once, watches, clearedWatches,
-    position: (coords = {}, timestamp = now) => ({ coords: { latitude: 51.2, longitude: 6.8, accuracy: 5, ...coords }, timestamp }),
-    start(retryTimeout = false) {
-      const controller = new AbortController(), outcome = { state: 'pending' };
-      const promise = request(controller.signal, retryTimeout);
-      promise.then(value => { outcome.state = 'resolved'; outcome.value = value; },
-        error => { outcome.state = 'rejected'; outcome.error = error; });
-      return { promise, outcome, abort: () => controller.abort() };
-    },
-    advance(milliseconds) {
-      const target = now + milliseconds;
-      for (;;) {
-        const due = [...timers.entries()].filter(([, timer]) => timer.at <= target).sort((a, b) => a[1].at - b[1].at)[0];
-        if (!due) break;
-        now = due[1].at; timers.delete(due[0]); due[1].callback();
-      }
-      now = target;
-    },
-  };
+  const now = Date.parse('2026-11-08T12:00:00Z');
+  const resolve = new Function('navigator', 'window', 'Date', 'HEADER_WEATHER_GEO_TIMEOUT',
+    `${declarations}; return resolveHeaderWeatherBrowserGeoCoords;`)(
+    { geolocation: available ? geolocation : null }, { isSecureContext: secure }, { now: () => now }, 12000
+  );
+  const controller = new AbortController();
+  if (aborted) controller.abort();
+  const result = resolve({ signal: controller.signal, onStatus: value => statuses.push(value) });
+  const point = { coords: { latitude: 51.681212, longitude: 7.820555, accuracy: 3 }, timestamp: now };
+  return { calls, statuses, watches, result, controller, point, now };
 }
 
-test('geolocation leaves permission UI unbounded before the first browser callback', async t => {
-  const h = await headerGeoRequestHarness(), task = h.start();
-  t.after(task.abort);
-  assert.deepEqual(h.once[0].options, { enableHighAccuracy: true, timeout: h.timeout, maximumAge: 0 });
-  await h.advance(h.timeout * 10);
-  assert.equal(task.outcome.state, 'pending');
-  assert.equal(h.scheduled.length, 0, 'a pending permission prompt must not receive a wall timer');
-  assert.equal(h.watches.length, 0);
-  task.abort();
-  await assert.rejects(task.promise, { name: 'AbortError' });
-});
-
-test('geolocation preserves fix time in milliseconds for both browser timestamp units', async t => {
-  for (const units of [1, 1000]) {
-    const h = await headerGeoRequestHarness(), task = h.start();
-    t.after(task.abort);
-    const fix = h.position();
-    await h.advance(2000);
-    h.once[0].success({ ...fix, timestamp: fix.timestamp * units });
-    assert.equal((await task.promise).updatedAt, fix.timestamp);
-    assert.equal(h.timers.size, 0);
-  }
-});
-
-test('geolocation bounds unusable one-shot success callbacks without starting another watch', async t => {
-  for (const [label, invalid] of [
-    ['stale timestamp', h => h.position({}, Date.parse('2026-11-08T11:54:59Z'))],
-    ['future timestamp', h => h.position({}, Date.parse('2026-11-08T12:01:01Z'))],
-    ['stale microseconds', h => h.position({}, Date.parse('2026-11-08T11:54:59Z') * 1000)],
-    ['future microseconds', h => h.position({}, Date.parse('2026-11-08T12:01:01Z') * 1000)],
-    ['invalid coordinates', h => h.position({ latitude: 91 })],
-    ['null coordinate', h => h.position({ latitude: null })],
-    ['missing timestamp', h => ({ ...h.position(), timestamp: undefined })],
-  ]) {
-    await t.test(label, async t => {
-      const h = await headerGeoRequestHarness(), task = h.start();
-      t.after(task.abort);
-      h.once[0].success(invalid(h));
-      assert.equal(h.timers.size, 1, 'an unusable callback must arm the existing finite deadline');
-      assert.equal(h.scheduled[0].delay, h.timeout);
-      assert.equal(h.watches.length, 0, 'a failed one-shot result must not invent a tracking loop');
-      await h.advance(h.timeout - 1);
-      assert.equal(task.outcome.state, 'pending');
-      await h.advance(1);
-      await assert.rejects(task.promise, /did not return a valid position/);
-      assert.equal(h.timers.size, 0);
-    });
-  }
-});
-
-test('geolocation accepts a fresh watch fix after an unusable first watch callback', async t => {
-  const h = await headerGeoRequestHarness({ current: false }), task = h.start();
-  t.after(task.abort);
-  assert.equal(h.timers.size, 0, 'watch permission remains unbounded until a callback');
-  h.watches[0].success(h.position({ longitude: 181 }));
-  assert.equal(h.timers.size, 1);
-  await h.advance(1000);
-  const fresh = h.position();
-  h.watches[0].success(fresh);
-  assert.deepEqual(await task.promise, { ...fresh.coords, updatedAt: fresh.timestamp });
-  assert.deepEqual(h.clearedWatches, [17]);
-  assert.equal(h.timers.size, 0);
-  assert.equal(h.watches.length, 1, 'recovery must not restart native tracking');
-});
-
-test('geolocation preserves the original coarse-fix refinement deadline through invalid updates', async t => {
-  const h = await headerGeoRequestHarness(), task = h.start();
-  t.after(task.abort);
-  const coarse = h.position({ accuracy: 100 });
-  h.once[0].success(coarse);
-  const deadline = h.scheduled[0].at;
-  await h.advance(4000);
-  h.watches[0].success(h.position({ latitude: NaN }));
-  assert.equal(h.scheduled.length, 1);
-  assert.equal([...h.timers.values()][0].at, deadline, 'an invalid refinement cannot prolong an existing deadline');
-  await h.advance(8000);
-  assert.deepEqual(await task.promise, { ...coarse.coords, updatedAt: coarse.timestamp });
-  assert.deepEqual(h.clearedWatches, [17]);
-});
-
-test('geolocation abort clears an invalid-callback deadline and ignores late callbacks', async t => {
-  const h = await headerGeoRequestHarness({ current: false }), task = h.start();
-  t.after(task.abort);
-  h.watches[0].success(h.position({ latitude: 91 }));
-  assert.equal(h.timers.size, 1);
-  task.abort();
-  await assert.rejects(task.promise, { name: 'AbortError' });
-  assert.equal(h.timers.size, 0);
-  assert.deepEqual(h.clearedWatches, [17]);
-  h.watches[0].success(h.position({ latitude: 91 }));
-  assert.equal(h.timers.size, 0, 'a settled request cannot arm a new deadline');
-});
-
-test('geolocation retains immediate accurate success and native error semantics', async () => {
-  const h = await headerGeoRequestHarness(), task = h.start();
-  const fresh = h.position({ accuracy: 10 });
-  h.once[0].success(fresh);
-  assert.deepEqual(await task.promise, { ...fresh.coords, updatedAt: fresh.timestamp });
-  assert.equal(h.scheduled.length, 0);
-  assert.equal(h.watches.length, 0);
-  h.once[0].success(h.position({ latitude: 91 }));
-  assert.equal(h.scheduled.length, 0);
-  const denied = h.start(), error = Object.assign(new Error('permission denied'), { code: 1 });
-  h.once[1].error(error);
-  await assert.rejects(denied.promise, actual => actual === error);
-  assert.equal(h.scheduled.length, 0);
-});
-
-test('a requested location retries one native timeout and stops the watch after success or deadline', async () => {
+test('geolocation leaves the permission prompt to the browser and never starts a watch', async () => {
   const h = await headerGeoRequestHarness();
-  const timeoutError = Object.assign(new Error('native timeout'), { code: 3 });
-  const success = h.start(true);
-  h.once[0].error(timeoutError);
-  assert.equal(h.watches.length, 1);
-  h.watches[0].success(h.position({ accuracy: 8 }));
-  assert.equal((await success.promise).accuracy, 8);
-  assert.deepEqual(h.clearedWatches, [17]);
-  const failed = h.start(true);
-  h.once[1].error(timeoutError);
-  await h.advance(h.timeout);
-  await assert.rejects(failed.promise, { code: 3 });
-  assert.deepEqual(h.clearedWatches, [17, 18]);
-  const denied = h.start(true);
-  h.once[2].error(Object.assign(new Error('native denial'), { code: 1 }));
-  await assert.rejects(denied.promise, { code: 1 });
-  assert.equal(h.watches.length, 2);
+  assert.deepEqual(h.statuses, ['pending']);
+  assert.deepEqual(h.calls[0].options, { enableHighAccuracy: false, maximumAge: 0, timeout: 12000 });
+  h.calls[0].success(h.point);
+  assert.deepEqual(await h.result, { latitude: 51.68, longitude: 7.82, source: 'gps', updatedAt: h.now });
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.watches.length, 0);
+});
+
+test('geolocation preserves fix time in milliseconds for both browser timestamp units', async () => {
+  for (const scale of [1, 1000]) {
+    const h = await headerGeoRequestHarness();
+    h.calls[0].success({ ...h.point, timestamp: (h.now - 1000) * scale });
+    assert.equal((await h.result).updatedAt, h.now - 1000);
+  }
+});
+
+test('geolocation rejects expired, future and missing timestamps without another request', async () => {
+  for (const offset of [-300001, 60001, NaN]) {
+    const h = await headerGeoRequestHarness();
+    h.calls[0].success({ ...h.point, timestamp: h.now + offset });
+    assert.equal(await h.result, null);
+    assert.deepEqual(h.statuses, ['pending', 'unavailable']);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.watches.length, 0);
+  }
+});
+
+test('geolocation rejects invalid values instead of refining with a tracking request', async () => {
+  for (const latitude of [null, 91, '51.34', NaN]) {
+    const h = await headerGeoRequestHarness();
+    h.calls[0].success({ ...h.point, coords: { latitude, longitude: 7 } });
+    h.calls[0].success(h.point);
+    assert.equal(await h.result, null);
+    assert.equal(h.watches.length, 0);
+  }
+});
+
+test('geolocation still returns a rounded coarse fix without a background watch', async () => {
+  const h = await headerGeoRequestHarness();
+  h.calls[0].success({ ...h.point, coords: { ...h.point.coords, accuracy: 1700 } });
+  assert.equal((await h.result).longitude, 7.82);
+  assert.equal(h.watches.length, 0);
+  assert.deepEqual(h.statuses, ['pending', 'none']);
+});
+
+test('geolocation abort ignores a late callback and pre-abort avoids the native call', async () => {
+  const h = await headerGeoRequestHarness();
+  h.controller.abort();
+  h.calls[0].success(h.point);
+  h.calls[0].error({ code: 1 });
+  assert.equal(await h.result, null);
+  assert.deepEqual(h.statuses, ['pending']);
+  const cancelled = await headerGeoRequestHarness({ aborted: true });
+  assert.equal(await cancelled.result, null);
+  assert.equal(cancelled.calls.length, 0);
+});
+
+test('geolocation does not prompt in an insecure or unsupported browser', async () => {
+  for (const config of [{ secure: false }, { available: false }]) {
+    const h = await headerGeoRequestHarness(config);
+    assert.equal(await h.result, null);
+    assert.equal(h.calls.length, 0);
+    assert.deepEqual(h.statuses, ['unsupported']);
+  }
+});
+
+test('one request per consent, even for native timeouts and permission denial', async () => {
+  for (const [code, status] of [[1, 'denied'], [2, 'unavailable'], [3, 'timeout']]) {
+    const h = await headerGeoRequestHarness();
+    h.calls[0].error({ code });
+    h.calls[0].success(h.point);
+    assert.equal(await h.result, null);
+    assert.deepEqual(h.statuses, ['pending', status]);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.watches.length, 0);
+  }
 });
 
 test('weather coordinates distinguish a real zero point from missing or invalid input worldwide', async () => {
@@ -2312,13 +2227,16 @@ test('named geocoding validates provider fields before conversion and retries a 
   const cache = new Map(), queries = [];
   let validResponse = true;
   const resolve = new Function('deps', `const { normalizeHeaderWeatherLocationKey, headerWeatherLocationCache,
-    parseHeaderWeatherCoordinates, document, HEADER_WEATHER_GEOCODE_ENDPOINT, fetch, URL,
+    parseHeaderWeatherCoordinates, document, window, HEADER_WEATHER_GEOCODE_ENDPOINT, fetch, URL,
     normalizeHeaderWeatherGermanStateLabel, normalizeHeaderWeatherTimeZone, HEADER_WEATHER_LOCATION_CACHE_TTL } = deps;
     ${declarations}; return resolveHeaderWeatherLocationMeta;`)({
     normalizeHeaderWeatherLocationKey: value => value.trim().toLowerCase(), headerWeatherLocationCache: cache,
     parseHeaderWeatherCoordinates: () => null, document: { documentElement: { lang: 'ru' } }, URL,
-    HEADER_WEATHER_GEOCODE_ENDPOINT: 'https://geocoding-api.open-meteo.com/v1/search',
+    window: { location: { origin: 'https://preview.invalid' } },
+    HEADER_WEATHER_GEOCODE_ENDPOINT: '/api/weather?forecast_contract=four-day-v3&lookup=places',
     fetch: async url => {
+      assert.equal(new URL(url).origin, 'https://preview.invalid');
+      assert.equal(new URL(url).searchParams.get('lookup'), 'places');
       const language = new URL(url).searchParams.get('language'); queries.push(language);
       const result = validResponse && language === 'en'
         ? { latitude: 0, longitude: 0, name: 'Ocean point', timezone: 'Etc/GMT' }
@@ -2405,19 +2323,26 @@ test('submitting a place requires a current unique search result', async () => {
   assert.equal(find('52.005633, 23.742367', [], ''), '52.005633, 23.742367');
 });
 
-test('a point change clears astronomy, readings and region from the previous city before fetching', async () => {
-  const declarations = await solarShellDeclarations(['updateHeaderWeatherWidgetLocation', 'resetHeaderWeatherReadingsState']);
+test('a manual point change clears the previous astronomy, readings and region only when committed', async () => {
+  const declarations = await solarShellDeclarations(['selectHeaderWeatherManualLocation', 'resetHeaderWeatherReadingsState',
+    'invalidateHeaderWeatherLocationRequest', 'hasValidHeaderWeatherCoordinates']);
   const calls = [];
   const update = new Function('deps', `const { parseHeaderWeatherCoordinates, refreshHeaderWeatherWidgetData } = deps;
-    ${declarations}; return updateHeaderWeatherWidgetLocation;`)({
+    ${declarations}; return selectHeaderWeatherManualLocation;`)({
     parseHeaderWeatherCoordinates: () => ({ latitude: 0, longitude: 0 }),
-    refreshHeaderWeatherWidgetData: (host, options) => { calls.push({ host, options }); return true; },
+    refreshHeaderWeatherWidgetData: async (host, options) => {
+      calls.push({ host, options });
+      assert.equal(host.dataset.weatherRegionLabel, 'Old region');
+      assert.equal(host.__weatherPressureMmHg, 761);
+      options.commitLocation();
+      return true;
+    },
   });
   const host = { isConnected: true, dataset: { weatherMounted: 'true', weatherLocation: '0,0',
     weatherRegionLabel: 'Old region', weatherResolvedLocationLabel: 'Old city' },
     __weatherWidgetInstance: { setLocation() {} }, __weatherPressureMmHg: 761, __weatherHumidityValue: '76%',
     __weatherCurrentMeta: {}, __weatherTimeZone: 'Europe/Berlin', __weatherAstroSnapshot: {}, __weatherSolarPresentation: {} };
-  assert.equal(await update(host), true);
+  assert.equal(await update(host, '0,0'), true);
   assert.equal(calls.length, 1);
   assert.equal(host.__weatherPressureMmHg, undefined);
   assert.equal(host.__weatherHumidityValue, undefined);
@@ -3578,7 +3503,9 @@ test('a failed resynchronization retains the last valid monotonic clock instead 
   const h = await serverClockHarness(); await h.sync(true);
   h.clock.tick += 4000; h.clock.wall -= 3600000; h.respond(async () => { throw new Error('offline'); });
   await h.sync(true); assert.equal(h.now(), h.base + 4000);
-  assert.equal(h.requests.length, 4, 'all existing sources may fail without clearing a valid anchor'); assert.equal(h.timers.size, 0);
+  assert.equal(h.requests.length, 2, 'one same-origin time source per attempt');
+  for (const { url } of h.requests) assert.equal(new URL(url).origin, 'https://clock.example');
+  assert.equal(h.timers.size, 0);
 });
 
 test('source samples compensate monotonic RTT and HTTP cache Age independently of the device clock', async () => {
@@ -3892,64 +3819,21 @@ test('blocked preference storage does not stop shell setup or language navigatio
   assert.equal(window.location.href, '/en/index.html');
 });
 
-test('local weather gateways keep API requests same-origin while static previews retain their bridge', async () => {
-  const declarations = await solarShellDeclarations([
-    'isHeaderWeatherStaticLocalPreview', 'resolveHeaderWeatherPublicEndpoint', 'installHeaderWeatherLocalApiBridge',
-  ]);
-  const create = new Function('window', 'URL', 'HEADER_WEATHER_PUBLIC_API_ORIGIN', 'HEADER_WEATHER_LOCAL_API_PATHS', `
-    ${declarations}; return {
-      isStatic: isHeaderWeatherStaticLocalPreview,
-      endpoint: resolveHeaderWeatherPublicEndpoint,
-      install: installHeaderWeatherLocalApiBridge,
-    };
-  `);
-  const publicOrigin = 'https://hundesalon-nika.com';
-  const requests = [
-    '/api/weather?latitude=51.16&longitude=6.87&timezone=Europe%2FBerlin&lang=ru',
-    '/reverse-geocode?latitude=51.16&longitude=6.87&lang=ru',
-  ];
-  for (const { origin, bridge } of [
-    { origin: 'http://localhost:5502', bridge: true },
-    { origin: 'http://127.0.0.1:5500', bridge: true },
-    { origin: 'http://127.0.0.1:5514', bridge: false },
-    { origin: 'http://localhost:5514', bridge: false },
-    { origin: 'http://[::1]:5514', bridge: false },
-    { origin: 'http://127.0.0.1:8788', bridge: false },
-    { origin: 'https://preview-test.trycloudflare.com', bridge: false },
-    { origin: publicOrigin, bridge: false },
-  ]) {
-    const calls = [], result = Symbol('native-open-result');
-    class XMLHttpRequest {
-      open(...args) { calls.push({ receiver: this, args }); return result; }
-    }
-    const nativeOpen = XMLHttpRequest.prototype.open;
-    const window = { location: new URL(`${origin}/ru/`), XMLHttpRequest };
-    const api = create(window, URL, publicOrigin, new Set(['/api/weather', '/reverse-geocode']));
-    assert.equal(api.isStatic(), bridge, `${origin}: gateway and static preview must be distinguished`);
-    for (const request of requests) {
-      assert.equal(api.endpoint(request), bridge ? new URL(request, publicOrigin).href : request,
-        `${origin}: fetch endpoint and its encoded query must use the expected backend`);
-    }
-    api.install();
-    const installed = XMLHttpRequest.prototype.open;
-    if (bridge) assert.notEqual(installed, nativeOpen, origin);
-    else assert.equal(installed, nativeOpen, `${origin}: an API-capable origin must keep native XHR`);
-    assert.equal(Boolean(window.__headerWeatherLocalApiBridgeInstalled), bridge, origin);
-    api.install();
-    assert.equal(XMLHttpRequest.prototype.open, installed, `${origin}: installation must be idempotent`);
-    const xhr = new XMLHttpRequest();
-    for (const request of requests) for (const absolute of [false, true]) {
-      const url = absolute ? new URL(request, origin).href : request;
-      const args = ['GET', url, false, undefined, undefined];
-      assert.equal(xhr.open(...args), result);
-      const actual = calls.at(-1);
-      assert.equal(actual.receiver, xhr, 'the bridge must preserve the native receiver');
-      assert.deepEqual(actual.args, ['GET', bridge ? new URL(request, publicOrigin).href : url, ...args.slice(2)],
-        `${origin}: relative and absolute API requests must preserve queries and arguments`);
-    }
-    for (const url of ['/assets/js/main.js?v=qa', '/api/maps-config?check=1', 'https://outside.example/api/weather?lang=ru']) {
-      assert.equal(xhr.open('GET', url, true), result);
-      assert.deepEqual(calls.at(-1).args, ['GET', url, true], `${origin}: unrelated requests must remain untouched`);
+test('weather requests stay on the selected origin, including static previews', async () => {
+  const sources = await Promise.all(['assets/js/site-shell.js', '3d-weather-codrops-main/src/weather-service.mjs']
+    .map(file => readFile(path.join(root, file), 'utf8')));
+  for (const source of sources) {
+    assert.doesNotMatch(source, /installHeaderWeatherLocalApiBridge|geocoding-api\.open-meteo\.com|api\.met\.no/);
+    const paths = [...source.matchAll(/['"](\/api\/weather(?:\?[^'"]*)?)['"]/g)].map(match => match[1]);
+    for (const lookup of ['places', 'reverse']) {
+      const endpoint = paths.find(p => p.includes('lookup=' + lookup));
+      assert.ok(endpoint, lookup);
+      for (const origin of ['http://127.0.0.1:5500', 'http://127.0.0.1:8796', 'https://preview.invalid', 'https://hundesalon-nika.com']) {
+        const url = new URL(endpoint, origin);
+        assert.equal(url.origin, origin);
+        assert.equal(url.searchParams.get('lookup'), lookup);
+      }
     }
   }
+  assert.doesNotMatch(sources[0], /HEADER_WEATHER_PUBLIC_API_ORIGIN|__headerWeatherLocalApiBridgeInstalled/);
 });
