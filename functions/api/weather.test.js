@@ -288,7 +288,7 @@ test('GeoNames resolves the local zone before sending only coarse coordinates to
       const payload = await response.json();
       assert.equal(payload.location.tz_id, 'Europe/Berlin');
       assert.deepEqual([payload.location.lat, payload.location.lon], [51.34, 12.37]);
-      assert.ok(keys.some(key => key.includes('/v16/51.34/12.37/Europe%2FBerlin/de')));
+      assert.ok(keys.some(key => key.includes('/v17/51.34/12.37/Europe%2FBerlin/de')));
       assert.deepEqual(harness.wind.map(w => w.url), ['https://nika-gfs-wind.pages.dev/config/noaa-cloud-wind/25_6.json']);
       assert.equal(payload.weatherMeta.cloudWind, undefined, '503 must not invent an altitude profile');
       assert.equal(harness.requests.length, 2);
@@ -708,7 +708,7 @@ test('cached weather coordinates avoid upstream requests even when the rate limi
     default: {
       match: async request => {
         assert.equal(new URL(request.url).hostname, 'weather-cache.hundesalon-nika.internal');
-        assert.match(new URL(request.url).pathname, /^\/v16\//);
+        assert.match(new URL(request.url).pathname, /^\/v17\//);
         return Response.json(cachedWeatherFixture());
       },
       put: async () => assert.fail('Cache hits must not consume a rate-limit allowance'),

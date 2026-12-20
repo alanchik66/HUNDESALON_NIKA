@@ -35,9 +35,14 @@ test('regional cloud winds use only the opted-in, fixed host and a coarse numeri
   delete ctx.env.CLOUD_WIND_ORIGIN;
   ctx.request = new Request('https://hundesalon-nika.com/api/weather?latitude=51.34&longitude=12.37');
   assert.ok(await load());
+  ctx.request = new Request('https://hundesalon-nika.pages.dev/api/weather');
+  assert.ok(await load(), 'Pages rewrites the custom domain to its production project hostname');
+  ctx.request = new Request('https://other.pages.dev/api/weather');
+  assert.equal(await load(), null);
+  ctx.request = new Request('https://hundesalon-nika.pages.dev/api/weather');
   ctx.env.ASSETS.fetch = async () => Response.json(tile);
   assert.ok(await load());
-  assert.equal(calls,2);
+  assert.equal(calls,3);
   ctx.env.ASSETS.fetch = async () => { throw Error('unavailable'); };
   assert.equal(await loadCloudWindTimeline(ctx,location,RUN+19*3600000,fetchTile),null);
   assert.equal(await loadCloudWindTimeline(ctx,location,RUN,async () => Response.redirect('https://example.test')),null);

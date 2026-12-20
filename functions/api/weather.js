@@ -1034,7 +1034,7 @@ export async function onRequest(context) {
   }
   const cache = getDefaultCache();
   const cacheKey = new Request(
-    `https://weather-cache.hundesalon-nika.internal/v16/${location.latitude.toFixed(2)}/${location.longitude.toFixed(2)}/${encodeURIComponent(timeZone)}/${language}`
+    `https://weather-cache.hundesalon-nika.internal/v17/${location.latitude.toFixed(2)}/${location.longitude.toFixed(2)}/${encodeURIComponent(timeZone)}/${language}`
   );
   const cachedPayload = await readCachedPayload(cache, cacheKey);
   const checkedAt = Date.now();

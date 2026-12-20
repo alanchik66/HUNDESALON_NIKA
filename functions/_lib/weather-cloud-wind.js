@@ -223,8 +223,10 @@ export async function loadCloudWindTimeline(context, location, nowMs = Date.now(
     } catch { /* Missing preview data can fall back to the verified regional feed. */ }
   }
   const site = new URL(context.request.url).origin;
-  const source = context.env?.CLOUD_WIND_ORIGIN ??
-    (site === 'https://hundesalon-nika.com' || site === 'https://www.hundesalon-nika.com' ? WIND_ORIGIN : null);
+  // Pages may present a custom-domain request under the project's canonical hostname.
+  const production = site === 'https://hundesalon-nika.pages.dev' ||
+    site === 'https://hundesalon-nika.com' || site === 'https://www.hundesalon-nika.com';
+  const source = context.env?.CLOUD_WIND_ORIGIN ?? (production ? WIND_ORIGIN : null);
   if (source !== WIND_ORIGIN) return null;
   try {
     // Never forward the browser's URL, cookies, headers or precise coordinates.
