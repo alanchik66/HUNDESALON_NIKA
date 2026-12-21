@@ -141,7 +141,6 @@ export function decodeCloudPixel(rows, latitude, longitude, now) {
 
 const CPP_REFRESH_SECONDS = 600;
 const KNMI_WMS = 'https://api.dataplatform.knmi.nl/wms/adaguc-server';
-const KNMI_PUBLIC_WMS = 'https://anonymous.api.dataplatform.knmi.nl/wms/adaguc-server';
 
 function cooldownSeconds(response, now) {
   const hint = response.headers.get('Retry-After')?.trim() || '';
@@ -160,9 +159,10 @@ function quotaPauseSeconds(response, now) {
 }
 
 async function loadCloudPixel(location, now, userAgent, reports, apiKey) {
-  const latitude = Number(location.latitude.toFixed(2)), longitude = Number(location.longitude.toFixed(2));
   const key = typeof apiKey === 'string' ? apiKey.trim() : '';
-  const prefix = 'https://weather-cpp.hundesalon-nika.internal/v1/' + (key ? 'registered/' : 'public/');
+  if (!key) return null;
+  const latitude = Number(location.latitude.toFixed(2)), longitude = Number(location.longitude.toFixed(2));
+  const prefix = 'https://weather-cpp.hundesalon-nika.internal/v1/registered/';
   const cell = new Request(prefix + latitude + '/' + longitude);
   const pause = new Request(prefix + 'pause');
   const [last, backoff] = reports ? await Promise.all([reports.read(cell), reports.read(pause)]) : [];
@@ -175,7 +175,7 @@ async function loadCloudPixel(location, now, userAgent, reports, apiKey) {
   const failures = backoff?.failures || 0;
   await reports?.write(pause, { until: now + 4000, failures }, 3600);
   const bbox = [latitude - .05, longitude - .05, latitude + .05, longitude + .05].map(n => n.toFixed(4)).join(',');
-  const url = new URL(key ? KNMI_WMS : KNMI_PUBLIC_WMS);
+  const url = new URL(KNMI_WMS);
   url.search = new URLSearchParams({
     DATASET: 'mtg_cpp_products_1.0', SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetFeatureInfo',
     LAYERS: CPP_LAYERS, QUERY_LAYERS: CPP_LAYERS, CRS: 'EPSG:4326', BBOX: bbox,
@@ -183,9 +183,8 @@ async function loadCloudPixel(location, now, userAgent, reports, apiKey) {
   });
   // Only the official registered endpoint receives the secret. Never retry
   // a denied request with another identity or forward the key on a redirect.
-  const headers = { Accept: 'application/json' };
+  const headers = { Accept: 'application/json', Authorization: key };
   if (userAgent) headers['User-Agent'] = userAgent;
-  if (key) headers.Authorization = key;
   let pixel = null;
   try {
     const response = await fetch(url, { signal: globalThis.AbortSignal.timeout(4300), headers,
