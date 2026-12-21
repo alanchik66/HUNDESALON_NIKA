@@ -23,6 +23,7 @@
   let bodyObserver = null;
   let finished = false;
   let deadline = null;
+  let pendingWeatherCard = null;
   let scene = null;
   let sceneReady = Promise.resolve();
   let sceneDisposed = false;
@@ -105,8 +106,22 @@
     root.classList.add('site-loading');
     root.classList.toggle('site-loading-hidden', document.hidden);
   }
+  const readWeatherState = host => {
+    try { return host?.__weatherWidgetInstance?.getState?.(); }
+    catch { return { error: true }; }
+  };
   // This is an emergency release, never an assertion that pending resources are ready.
-  deadline = window.setTimeout(() => finish('timeout'), 15000);
+  deadline = window.setTimeout(() => {
+    // On a slow first paint the data can arrive before React commits the
+    // card. Only an active request or a pending commit gets one grace period.
+    const host = pendingWeatherCard;
+    const state = readWeatherState(host);
+    if (!document.hidden && host?.isConnected && !state?.error && (state?.loading || state?.weather?.current)) {
+      deadline = window.setTimeout(() => finish('timeout'), 5000);
+      return;
+    }
+    finish('timeout');
+  }, 15000);
 
   const mount = () => {
     if (!showEntrance || !document.body || revealed || overlay) return;
@@ -231,14 +246,16 @@
   // ready event alone does not mean that observations have reached the DOM.
   const weatherCardReady = host => new Promise(resolve => {
     const observer = new MutationObserver(check);
+    pendingWeatherCard = host;
     function done() {
+      pendingWeatherCard = null;
       observer.disconnect();
       window.removeEventListener('site-shell:weather-ready', check);
       pendingCleanups.delete(done);
       resolve();
     }
     function check() {
-      const state = host.__weatherWidgetInstance?.getState?.();
+      const state = readWeatherState(host);
       if (!host.isConnected || host.dataset.weatherMounted === 'false' || state?.error) {
         failedResources.add('weather-data');
         done();

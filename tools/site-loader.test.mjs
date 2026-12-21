@@ -312,6 +312,40 @@ function weatherHarness(importAsset = async () => {}, fetch) {
   return { page, state, host, get check() { return check; } };
 }
 
+test('a detached widget API cannot break the entrance deadline', async () => {
+  const view = weatherHarness();
+  await flush();
+  view.host.__weatherWidgetInstance.getState = () => { throw new Error('dismounted'); };
+  view.page.advance(15000);
+  assert.equal((await view.page.window.NikaSiteLoader.ready).reason, 'timeout');
+  assert.equal(view.check, null);
+});
+
+test('a late first observation can finish painting, with a single bounded grace period', async () => {
+  for (const phase of ['loading', 'committing', 'stalled']) {
+    const view = weatherHarness();
+    const { page, state, host } = view;
+    host.dataset.weatherMounted = 'true';
+    state.loading = phase !== 'committing';
+    if (!state.loading) state.weather = { current: {} };
+    await flush();
+    page.advance(15000);
+    assert.equal(page.window.NikaSiteLoader.active, true);
+    page.advance(4999);
+    assert.equal(page.window.NikaSiteLoader.active, true);
+    if (phase !== 'stalled') {
+      Object.assign(state, { loading: false, weather: { current: {} }, painted: true });
+      view.check();
+      await flush();
+    }
+    page.advance(1);
+    const result = await page.window.NikaSiteLoader.ready;
+    assert.equal(result.reason, phase === 'stalled' ? 'timeout' : 'ready');
+    assert.equal(view.check, null);
+    assert.equal(page.listenerCount('window', 'site-shell:weather-ready'), 0);
+  }
+});
+
 test('first entrance waits for the real weather card and the menu modules, without opening a second panel', async () => {
   const assets = [];
   let release;
