@@ -33,6 +33,7 @@ test('forecast meteors keep the same date and have separate schedules per tile',
 async function forecastPanel(t, reduced, canPaint = true, liveWeather = false) {
   let next = 0, scroll = 0, painted = 0, advanced = 0, fallback = 0;
   const frames = new Map(), jobs = [];
+  const timers = new Map();
   const mounted = Promise.withResolvers();
   const motion = Object.assign(new globalThis.EventTarget(), { matches: reduced });
   const view = Object.assign(new globalThis.EventTarget(), {
@@ -40,11 +41,13 @@ async function forecastPanel(t, reduced, canPaint = true, liveWeather = false) {
     __nikaWeatherMotionMedia: liveWeather ? Object.freeze({ matches: false }) : undefined,
     requestAnimationFrame(fn) { frames.set(++next, fn); mounted.resolve(); return next; },
     cancelAnimationFrame(id) { frames.delete(id); },
+    setTimeout(fn) { timers.set(++next, fn); return next; },
+    clearTimeout(id) { timers.delete(id); },
     MutationObserver: class { observe() {} disconnect() {} },
   });
-  const canvas = () => ({
+  const canvas = () => Object.assign(new globalThis.EventTarget(), {
     dataset: {}, clientWidth: 156, clientHeight: 94, isConnected: true,
-    addEventListener() {}, removeAttribute() {}, toggleAttribute(name, value) { this.cloudReady = value; },
+    removeAttribute() {}, toggleAttribute(name, value) { this.cloudReady = value; },
     getContext() {
       return {
         canvas: this, save() {}, restore() {}, scale() {}, drawImage() {}, fillRect() {},
@@ -80,7 +83,7 @@ async function forecastPanel(t, reduced, canPaint = true, liveWeather = false) {
   // Wait for dynamic module loading without assuming a particular frame rate.
   await mounted.promise;
   return {
-    frames, jobs, panels, view,
+    frames, jobs, panels, view, timers, dispose,
     counts: () => ({ painted, advanced, fallback }),
     pan(offset) { scroll = offset; port.dispatchEvent(new Event('scroll')); },
     tick(now) {
@@ -90,6 +93,39 @@ async function forecastPanel(t, reduced, canPaint = true, liveWeather = false) {
     },
   };
 }
+
+test('all four tiles retry null contexts together without a busy frame loop or a remount', async t => {
+  const panel = await forecastPanel(t, false);
+  const getContext = panel.panels[0].getContext;
+  for (const canvas of panel.panels) canvas.getContext = () => null;
+  panel.tick(0);
+  assert.equal(panel.timers.size, 1);
+  assert.equal(panel.frames.size, 0);
+  for (const canvas of panel.panels) canvas.getContext = getContext;
+  const [retry] = panel.timers.values();
+  panel.timers.clear();
+  retry();
+  panel.tick(1000);
+  assert.ok(panel.panels.every(c => c.dataset.forecastScene === 'ready'));
+  assert.equal(panel.timers.size, 0);
+});
+
+test('restoring one damaged tile repaints immediately and preserves the other three', async t => {
+  const panel = await forecastPanel(t, true);
+  panel.tick(0);
+  const [canvas, ...others] = panel.panels;
+  canvas.dispatchEvent(new Event('contextlost'));
+  assert.equal(canvas.dataset.forecastScene, undefined);
+  assert.ok(others.every(c => c.dataset.forecastScene === 'ready'));
+  canvas.dispatchEvent(new Event('contextrestored'));
+  panel.tick(20);
+  assert.equal(canvas.dataset.forecastScene, 'ready');
+  assert.equal(panel.jobs.length, 5);
+  panel.dispose();
+  assert.equal(panel.timers.size, 0);
+  canvas.dispatchEvent(new Event('contextlost'));
+  assert.equal(panel.timers.size, 0);
+});
 
 test('scrolling across a visible row retains sky cadence and every display tick', async t => {
   const panel = await forecastPanel(t, false);

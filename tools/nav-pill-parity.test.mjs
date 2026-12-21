@@ -173,7 +173,18 @@ function contourEnvironment({ count = 1, contextFailure = false, assistantWidth,
   document.head = new Node('head'); document.documentElement = new Node('html');
   document.createElement = tag => {
     const node = new Node(tag);
-    if (tag === 'canvas') { node.context = makeContext(); node.getContext = () => node.context; }
+    if (tag === 'canvas') {
+      events(node);
+      node.context = makeContext(); node.requests = 0; node.sizes = [];
+      node.getContext = () => { node.requests++; return node.context; };
+      for (const key of ['width', 'height']) {
+        let value = key === 'width' ? 300 : 150;
+        Object.defineProperty(node, key, {
+          get: () => value,
+          set: next => { node.sizes.push([key, next]); value = next; },
+        });
+      }
+    }
     return node;
   };
   document.querySelector = selector => selector === 'style[data-menu-contour-styles]' ? document.head.querySelector(selector)
@@ -296,6 +307,100 @@ test('all breed buttons and the open weather shadow root bind once without chang
   h.step(1200);
   assert.equal(target.attributeWrites, writes, 'animation frames must not cause weather DOM-observer feedback');
   api.dispose();
+});
+
+test('only visible, active controls acquire a context and unchanged backing dimensions survive resize', () => {
+  const h = contourEnvironment({ count: 27, nav: true });
+  const api = initMenuContours(h.environment);
+  const targets = [...h.document.targets, ...h.shadow.targets, h.document.nav];
+  const canvases = targets.map(target => target.children[0]);
+  assert.ok(canvases.every(canvas => !canvas.requests && !canvas.sizes.length));
+  h.step(0);
+  assert.equal(canvases.filter(canvas => canvas.requests).length, 3);
+  assert.ok(canvases.slice(2, 27).every(canvas => !canvas.requests && !canvas.sizes.length));
+  assert.equal(canvases.at(-1).requests, 0, 'a closed drawer has no backing store');
+  const target = targets[26], canvas = canvases[26];
+  h.observers.intersection[0].emit([{ target, isIntersecting: true }]);
+  h.step(30);
+  assert.equal(canvas.requests, 1);
+  assert.equal(canvas.sizes.length, 2);
+  h.window.fire('resize'); h.step(60);
+  assert.equal(canvas.sizes.length, 2, 'same size does not clear or reallocate the buffer');
+  target.offsetHeight += 1;
+  h.observers.resize[0].emit([{ target }]); h.step(90);
+  assert.equal(canvas.sizes.length, 3);
+  assert.equal(canvas.sizes.at(-1)[0], 'height');
+  assert.equal(canvas.requests, 1);
+  api.dispose();
+  assert.equal(canvas.width, 0);
+});
+
+test('a missing canvas context backs off without a paint loop and disposal cancels retries', () => {
+  const h = contourEnvironment({ count: 0 });
+  const timers = new Map();
+  h.window.setTimeout = (callback, delay) => { timers.set(delay, callback); return delay; };
+  h.window.clearTimeout = id => timers.delete(id);
+  const api = initMenuContours(h.environment);
+  const toggle = h.shadow.targets[0], canvas = toggle.children[0], context = canvas.context;
+  canvas.context = null; h.step(0);
+  assert.equal(toggle.getAttribute('data-menu-contour'), 'pending');
+  assert.equal(h.frames.size, 0);
+  assert.equal(timers.size, 1);
+  api.refresh();
+  assert.equal(h.frames.size, 0);
+  const retry = timers.get(250); timers.delete(250);
+  canvas.context = context; retry(); h.step(250);
+  assert.equal(toggle.getAttribute('data-menu-contour'), 'ready');
+  assert.equal(canvas.requests, 2);
+  assert.deepEqual(canvas.sizes, [['width', 318]], 'the 150px default height is already correct');
+  canvas.fire('contextlost'); canvas.context = null; canvas.fire('contextrestored'); h.step(270);
+  assert.equal(timers.size, 1);
+  api.dispose();
+  assert.equal(timers.size, 0);
+});
+
+test('a lost canvas restores its existing rim without suppressing unrelated controls or reusing stale state', () => {
+  const h = contourEnvironment();
+  const api = initMenuContours(h.environment);
+  const target = h.document.targets[0], canvas = target.children[0], other = h.shadow.targets[0].children[0];
+  h.step(0);
+  canvas.fire('contextlost', { preventDefault() { assert.fail('2D restoration must stay enabled'); } });
+  h.step(40);
+  assert.equal(canvas.context.statistics.draws, 1);
+  assert.equal(other.context.statistics.draws, 2);
+  assert.equal(target.getAttribute('data-menu-contour'), 'pending');
+  other.fire('contextlost');
+  assert.equal(h.frames.size, 0);
+  canvas.fire('contextrestored'); h.step(2000);
+  assert.equal(target.getAttribute('data-menu-contour'), 'ready');
+  assert.equal(canvas.requests, 2);
+  assert.equal(canvas.sizes.length, 2);
+  assert.equal(canvas.context.statistics.draws, 2);
+  canvas.context.isContextLost = () => true;
+  h.step(2100);
+  assert.equal(h.frames.size, 0, 'loss detected before the browser event stops the clock');
+  api.dispose();
+  assert.ok([...canvas.listeners.values()].every(group => !group.size));
+  canvas.fire('contextrestored');
+  assert.equal(h.frames.size, 0);
+});
+
+test('contours use wall time at display divisors between 30 and 50 Hz and never replay missed frames', () => {
+  for (const hz of [20, 30, 40, 50, 55, 59, 60, 75, 90, 100, 120, 144, 165, 240]) {
+    const h = contourEnvironment({ count: 0 });
+    const api = initMenuContours(h.environment);
+    const { statistics } = h.shadow.targets[0].children[0].context;
+    for (let frame = 0; frame <= hz; frame++) h.step(frame * 1000 / hz);
+    const paints = statistics.draws - 1;
+    assert.ok(paints >= Math.min(hz, 30) && paints <= Math.min(hz, 50), hz + ' Hz produced ' + paints + ' updates/s');
+    const before = statistics.draws;
+    h.step(3200);
+    assert.equal(statistics.draws, before + 1);
+    const expected = buildContourFrame(73, 17, 3200);
+    const painted = statistics.fills.filter(fill => fill.fillStyle?.kind === 'linear').at(-2);
+    assert.deepEqual(painted.fillStyle.stops, contourGradientStops(MENU_CONTOUR_COLORS, expected.hue));
+    api.dispose();
+  }
 });
 
 test('a recovery toggle reused as the weather card loses its contour while the real DIV toggle binds normally', () => {

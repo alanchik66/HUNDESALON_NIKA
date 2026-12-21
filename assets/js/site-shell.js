@@ -4645,7 +4645,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   <div class="top-row">
     <div class="logo-wrapper">
       <div class="logo">
-        <a href="${homeHref}">
+        <a href="${homeHref}" aria-label="HUNDESALON_NIKA · ${copy.home}">
           <img src="${assetPrefix}/images/brand/logo-ui.webp" alt="HUNDESALON_NIKA" class="logo-img">
         </a>
       </div>
@@ -5372,6 +5372,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
         // A 404 can mean no locality near this point. It says nothing about the next point.
         if (proxyResponse.status === 404) return null;
+        // A different language cannot resolve an access denial or a quota limit.
+        if ([401, 403, 429].includes(proxyResponse.status)) return null;
         if (proxyResponse.status === 405) {
           headerWeatherReverseGeoProxyUnavailable = true;
           return null;
@@ -7855,7 +7857,11 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   }
 
   async function resolveHeaderWeatherCurrent(host) {
-    const weather = host?.__weatherWidgetInstance?.getState?.()?.weather;
+    const state = host?.__weatherWidgetInstance?.getState?.();
+    // Both layers use the same endpoint. Let the initial request supply the
+    // sky and never retry a denied request under another coordinate format.
+    if (state?.loading || [401, 403, 429].includes(state?.error?.response?.status)) return null;
+    const weather = state?.weather;
     if (!weather?.stale && isHeaderWeatherCoordinateSelectionApplied(host) &&
         isHeaderWeatherCurrentMetaFresh(weather?.weatherMeta)) return weather.weatherMeta;
     const locationLabel = getHeaderWeatherLocationLabel(host);
@@ -12537,6 +12543,33 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     startHeaderWeatherMeteorScenes(host);
   }
 
+  function verifyHeaderWeatherMount(host, widgetApi, pageLang, remaining = 20) {
+    if (!host.isConnected || host.dataset.weatherMounted !== 'true' || host.__weatherWidgetInstance !== widgetApi) return;
+    const state = widgetApi?.getState?.();
+    // A missing card while fetching data is not a failed mount. Unmounting
+    // here used to discard slow responses and restart the entire scene.
+    if (state?.loading) {
+      if (remaining > 0) window.setTimeout(() => verifyHeaderWeatherMount(host, widgetApi, pageLang, remaining - 1), 900);
+      return;
+    }
+    if (state?.error) {
+      emitHeaderWeatherEvent('site-shell:weather-ready', false);
+      return;
+    }
+    if (host.shadowRoot?.querySelector('.weather-header-trigger, .weather-header-card__toggle, .weather-header-card, .weather-header-preview')) {
+      host.dataset.weatherRetryCount = '0';
+      return;
+    }
+    const retries = Number(host.dataset.weatherRetryCount || '0');
+    if (retries >= 3) return;
+    host.dataset.weatherRetryCount = String(retries + 1);
+    host.dataset.weatherMounted = 'false';
+    host.classList.remove('is-mounted');
+    widgetApi?.unmount?.();
+    host.__weatherWidgetInstance = null;
+    void mountHeaderWeatherWidget(pageLang);
+  }
+
   async function mountHeaderWeatherWidget(pageLang) {
     const host = getHeaderWeatherHost();
     if (!host) {
@@ -12627,7 +12660,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       host.__weatherLocale = normalizeLangCode(host.dataset.weatherLocale || pageLang);
       host.dataset.weatherMounted = 'true';
       host.dataset.weatherMountScheduled = 'false';
-      host.dataset.weatherRetryCount = '0';
       host.classList.add('is-mounted');
       if (pendingLookup) void restoreHeaderWeatherDeviceLocation(host, pendingLookup);
       host.closest('.header-weather-shell')?.classList.remove('weather-shell-error');
@@ -12648,30 +12680,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       }, 320);
       window.setTimeout(() => scheduleHeaderWeatherReadingsSync(host), 1200);
 
-      // Verify that the widget actually rendered interactive content; if not, retry once.
-      window.setTimeout(() => {
-        if (!host.isConnected || host.dataset.weatherMounted !== 'true') {
-          return;
-        }
-
-        const trigger = host.shadowRoot?.querySelector('.weather-header-trigger, .weather-header-card__toggle');
-        const content = host.shadowRoot?.querySelector('.weather-header-card, .weather-header-preview');
-        if (trigger || content) {
-          return;
-        }
-
-        const retryCount = Number(host.dataset.weatherRetryCount || '0');
-        if (retryCount >= 3) {
-          return;
-        }
-
-        host.dataset.weatherRetryCount = String(retryCount + 1);
-        host.dataset.weatherMounted = 'false';
-        host.classList.remove('is-mounted');
-        host.__weatherWidgetInstance?.unmount?.();
-        host.__weatherWidgetInstance = null;
-        mountHeaderWeatherWidget(pageLang);
-      }, 900);
+      window.setTimeout(() => verifyHeaderWeatherMount(host, widgetApi, pageLang), 900);
 
       // On mobile: collapse the widget (non-interactive decoration)
       if (window.innerWidth <= 899) {

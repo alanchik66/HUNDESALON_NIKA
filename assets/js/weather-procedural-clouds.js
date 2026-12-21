@@ -1341,6 +1341,35 @@ export function createCloudCompositor(canvas, context, solid, skyBuffer) {
     plane.fade?.cancel();
     plane.drift = plane.fade = null;
   }
+  // A lost 2D context can silently ignore drawImage. Do not fade the last
+  // good texture into an empty buffer or disable playback for this page.
+  const usable = plane => !plane.lost && !plane.context.isContextLost?.();
+  function discard(plane) {
+    stop(plane);
+    plane.node.style.opacity = '0';
+    until = 0;
+    if (active === plane) {
+      active = planes.find(other => other !== plane && other.node.style.opacity === '1' && usable(other));
+    }
+    if (active) {
+      active.fade?.cancel();
+      active.fade = null;
+      active.node.style.opacity = '1';
+    } else {
+      delete canvas.dataset.weatherCloudPlayback;
+      last = null;
+    }
+  }
+  // Listen on the viewport. A forecast canvas can be reused by a new
+  // compositor after the old viewport is detached.
+  function contextChange(event) {
+    const plane = planes.find(item => item.node === event.target);
+    if (!plane || disabled) return;
+    plane.lost = event.type === 'contextlost';
+    if (plane.lost) discard(plane);
+  }
+  viewport.addEventListener?.('contextlost', contextChange, true);
+  viewport.addEventListener?.('contextrestored', contextChange, true);
   function reset() {
     releasePending();
     for (const plane of planes) {
@@ -1379,6 +1408,9 @@ export function createCloudCompositor(canvas, context, solid, skyBuffer) {
   }
   function upload(input, source, y, w, h, pixels, requestedAt) {
     if (disabled) return false;
+    if (active && !usable(active)) discard(active);
+    const plane = planes.find(item => item !== active && usable(item));
+    if (!plane) return true;
     const now = view.performance.now();
     const maxBlend = input.budget === 'fast' ? 700 : input.budget === 'balanced' ? 450 : input.stratus > .5 ? 420 : 265;
     const arrivalGap = last == null ? 0 : (now - last) / 1000;
@@ -1387,17 +1419,21 @@ export function createCloudCompositor(canvas, context, solid, skyBuffer) {
     // this arrival so one late sample cannot halve the following cadence.
     last = now;
     if (active && now < until) return true;
-    const plane = active === planes[0] ? planes[1] : planes[0];
     const { node, context: target } = plane;
     stop(plane);
     if (node.width !== w) node.width = w;
     if (node.height !== h) node.height = h;
-    if (pixels) {
-      target.putImageData(new view.ImageData(pixels.data, w, h), 0, 0);
-    } else {
-      if (!solid) target.clearRect(0, 0, w, h);
-      target.drawImage(source, 0, y, w, h, 0, 0, w, h);
+    try {
+      if (pixels) {
+        target.putImageData(new view.ImageData(pixels.data, w, h), 0, 0);
+      } else {
+        if (!solid) target.clearRect(0, 0, w, h);
+        target.drawImage(source, 0, y, w, h, 0, 0, w, h);
+      }
+    } catch (error) {
+      if (usable(plane)) throw error;
     }
+    if (!usable(plane)) { discard(plane); return true; }
 
     const [vx, vy] = input.rate ? transport(input, input.rate) : [0, 0];
     // Use percentages of the enlarged plane, leaving one texel for linear
@@ -1490,6 +1526,7 @@ export function createCloudCompositor(canvas, context, solid, skyBuffer) {
   }
   return {
     viewport, pause, resume, reset,
+    get suspended() { return !planes.some(usable); },
     present(input, source, y, w, h, pixels, requestedAt, transfer) {
       if (disabled) return false;
       releasePending();
@@ -1837,6 +1874,7 @@ export function getProceduralCloudPainter(document) {
         let painted;
         try { painted = paintPixels(owner, context, width, height, frame.input, options, result); }
         catch { painted = false; }
+        if (options.compositor?.suspended) return;
         if (!painted) { onFailure?.(); return; }
         context.canvas.dataset.weatherCloudEngine = result.volume ? 'volume' : 'profile';
         ready();

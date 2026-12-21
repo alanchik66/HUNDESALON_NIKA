@@ -1924,7 +1924,10 @@ test('localized burger menus expose promotions while keeping booking in the head
       assert.ok(mobileNavContent, 'all menu content scrolls inside the stationary outer panel');
       const header = markup.match(/<header class="header">([\s\S]*?)<\/header>/)[1];
       const prefix = currentRoute.startsWith('blog/') ? '../' : '';
-      assert.ok(header.includes(`<a href="${prefix || './'}">`), 'the logo uses the locale homepage');
+      const logo = header.match(/<div class="logo">\s*<a ([^>]+)>/)?.[1];
+      assert.equal(logo?.match(/\bhref="([^"]+)"/)?.[1], prefix || './', 'the logo uses the locale homepage');
+      assert.ok(copy[locale].home, 'the home label is localized');
+      assert.equal(logo.match(/\baria-label="([^"]+)"/)?.[1], `HUNDESALON_NIKA · ${copy[locale].home}`);
       assert.ok(header.includes(`src="${prefix}../assets/images/brand/logo-ui.webp"`), 'the logo asset resolves from this depth');
       const promotion = mobileNavContent.match(/<a href="([^"]*promotions\.html)"([^>]*)>([\s\S]*?)<\/a>/);
       assert.ok(promotion, `${locale}/${currentRoute}: promotions link exists`);

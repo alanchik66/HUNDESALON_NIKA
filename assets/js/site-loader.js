@@ -125,10 +125,9 @@
     document.body.prepend(overlay);
     revealTimer = window.setTimeout(() => {
       revealDue = true;
-      // On the home page the authored hero can be read even if the parser
-      // is still waiting for a footer script. Prices need their own render.
-      if (contentReady || (document.querySelector('main > .hero .hero-photo-img') &&
-          !document.querySelector('script[src*="/price-page.js"]'))) reveal();
+      // The header can still be waiting for a footer script, even when the
+      // hero is already visible to the parser. Never bypass its first render.
+      if (contentReady) reveal();
     }, 1000);
     try {
       if (!window.NikaPawScene?.mount) throw new Error('Entrance scene unavailable.');
@@ -199,6 +198,75 @@
     });
   };
 
+  // Warm the same versioned modules used by the panel, including the first
+  // rain import's retry key. Do not mount a hidden panel, WebGL or workers.
+  const prepareWeatherMenu = async shell => {
+    const entry = new URL(shell.src);
+    const names = [
+      'header-weather-sky-motion', 'header-weather-sun-scene', 'header-weather-moon-scene',
+      'header-weather-satellite-clouds', 'header-weather-rain-integration', 'header-weather-rain-layer',
+      'weather-forecast-tile-scenes', 'weather-forecast-tile-renderer', 'weather-forecast-lightning',
+      'weather-forecast-night', 'weather-procedural-clouds', 'weather-cloud-motion', 'weather-snowfield',
+    ];
+    const tasks = names.map(name => {
+      const url = new URL(name + '.js', entry);
+      url.search = entry.search;
+      if (name.startsWith('header-weather-rain-')) url.searchParams.set('rain-retry', '0');
+      return settle(import(url.href), 'weather-menu');
+    });
+    // Warm the worker's own entry without installing its message listener
+    // on window or allocating a second lunar surface during the entrance.
+    if (window.Worker && window.fetch) {
+      const worker = new URL('header-weather-moon-worker.js', entry);
+      worker.search = entry.search;
+      tasks.push(settle(window.fetch(worker.href).then(response => {
+        if (!response.ok) throw new Error('Lunar worker unavailable');
+        return response.arrayBuffer();
+      }), 'weather-menu'));
+    }
+    await Promise.all(tasks);
+  };
+
+  // React starts the initial weather request *after* mounting. The shell's
+  // ready event alone does not mean that observations have reached the DOM.
+  const weatherCardReady = host => new Promise(resolve => {
+    const observer = new MutationObserver(check);
+    function done() {
+      observer.disconnect();
+      window.removeEventListener('site-shell:weather-ready', check);
+      pendingCleanups.delete(done);
+      resolve();
+    }
+    function check() {
+      const state = host.__weatherWidgetInstance?.getState?.();
+      if (!host.isConnected || host.dataset.weatherMounted === 'false' || state?.error) {
+        failedResources.add('weather-data');
+        done();
+      } else if (state?.weather?.current && host.shadowRoot?.querySelector('.weather-header-card')) {
+        done();
+      } else if (host.shadowRoot) {
+        observer.observe(host.shadowRoot, { childList: true, subtree: true });
+      }
+    }
+    pendingCleanups.add(done);
+    window.addEventListener('site-shell:weather-ready', check);
+    check();
+  });
+
+  const prepareWeather = () => {
+    const tasks = [];
+    try { tasks.push(settle(window.SiteShell?.prepareCriticalAssets?.(), 'weather-modules')); }
+    catch { failedResources.add('weather-modules'); }
+    if (!showEntrance) return;
+    const shell = document.querySelector('script[src*="/site-shell.js"]');
+    const host = document.querySelector('.header-weather-widget[data-weather-widget]');
+    if (shell?.src && host) {
+      tasks.push(settle(prepareWeatherMenu(shell), 'weather-menu'));
+      tasks.push(settle(weatherCardReady(host), 'weather-data'));
+    }
+    return Promise.all(tasks);
+  };
+
   const preparePage = () => {
     removeLegacyPreloaders();
     mount();
@@ -215,11 +283,7 @@
       return box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 &&
         box.top < window.innerHeight && box.left < window.innerWidth;
     }).sort((first, second) => imagePriority(first) - imagePriority(second)).slice(0, 6);
-    // The widget owns its own loading state and reuses this warmup. Its
-    // scene graph is independent of page content and may finish later.
-    try { void settle(window.SiteShell?.prepareCriticalAssets?.(), 'weather-modules'); }
-    catch { failedResources.add('weather-modules'); }
-    const content = pageContentReady().then(() => {
+    const content = Promise.all([pageContentReady(), prepareWeather()]).then(() => {
       contentReady = true;
       if (revealDue) reveal();
     });

@@ -2293,9 +2293,16 @@ function nativePlanes(solid, supported = true) {
     createElement() {
       const node = {
         style: {}, dataset: {}, ownerDocument: doc, width: 750, height: 368,
+        addEventListener(name, callback, capture) { if (capture) this[name] = callback; },
         setAttribute(name) { this[name] = true; },
         append(...nodes) { this.planes = nodes; },
-        getContext: () => ({ drawImage() { draws++; }, clearRect() {} }),
+        getContext() {
+          return {
+            isContextLost: () => this.lost === true,
+            drawImage: () => { draws++; this.onDraw?.(); },
+            clearRect() {},
+          };
+        },
         animate(frames, options) {
           const track = {
             frames, node, options, playState: 'running',
@@ -2319,6 +2326,59 @@ function nativePlanes(solid, supported = true) {
   }
   return { compositor, canvas, calls, paint, draws: () => draws };
 }
+
+test('a lost cloud canvas cannot erase a healthy plane or permanently disable native motion', () => {
+  for (const solid of [true, false]) {
+    const { compositor, canvas, calls, paint, draws } = nativePlanes(solid);
+    const { viewport } = compositor;
+    const [, back] = viewport.planes;
+    function change(target, type) { viewport[type]({ type, target }); }
+    paint(0);
+    paint(300);
+    const stale = calls.at(-1);
+    change(back, 'contextlost');
+    stale.onfinish();
+    assert.equal(canvas.style.opacity, '1');
+    assert.equal(back.style.opacity, '0');
+    assert.ok(!calls[0].cancelled);
+    assert.ok(paint(700));
+    assert.equal(draws(), 2);
+    change(canvas, 'contextlost');
+    assert.ok(compositor.suspended);
+    assert.ok(paint(1100));
+    assert.equal(draws(), 2);
+    assert.equal(canvas.dataset.weatherCloudPlayback, undefined);
+    change(back, 'contextrestored');
+    assert.ok(!compositor.suspended);
+    assert.ok(paint(1500));
+    assert.equal(calls.at(-1).node, back);
+    assert.equal(back.style.opacity, '1');
+    assert.equal(canvas.dataset.weatherCloudPlayback, 'native');
+    change(canvas, 'contextrestored');
+    assert.ok(paint(2000));
+    assert.equal(draws(), 4);
+    assert.equal(calls.at(-1).node, canvas);
+  }
+});
+
+test('loss during a worker image upload leaves live wind intact even before the loss event arrives', () => {
+  for (const throws of [false, true]) {
+    const { compositor, calls, paint } = nativePlanes(false);
+    const [, back] = compositor.viewport.planes;
+    paint(0);
+    back.onDraw = () => {
+      back.lost = true;
+      if (throws) throw new Error('graphics reset');
+    };
+    assert.ok(paint(300));
+    assert.equal(calls.length, 1);
+    assert.ok(!calls[0].cancelled);
+    back.lost = false;
+    back.onDraw = null;
+    assert.ok(paint(700));
+    assert.ok(calls.some(t => t.node === back && t.frames[0].transform));
+  }
+});
 
 test('the stationary viewport lets wind continue across a stalled display callback without a canvas redraw', () => {
   const { compositor, canvas, draws, calls, paint } = nativePlanes(true);

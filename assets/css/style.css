@@ -1629,7 +1629,7 @@ html[lang='de'] .social-home a > span {
   0%,
   100% {
     transform: var(--arrow-rotate, rotate(0deg)) translateY(0) scale(1);
-    filter: drop-shadow(0 2px 4px rgb(0 0 0 / 28%)) drop-shadow(0 0 6px rgb(50 255 177 / 28%))
+    filter: drop-shadow(0 1px 6px rgb(50 255 177 / 28%))
       saturate(1.08);
     opacity: 0.92;
   }
@@ -1637,7 +1637,7 @@ html[lang='de'] .social-home a > span {
   36% {
     transform: var(--arrow-rotate, rotate(0deg)) translateY(var(--site-arrow-bounce-peak))
       scale(1.08);
-    filter: drop-shadow(0 3px 5px rgb(0 0 0 / 30%)) drop-shadow(0 0 10px rgb(50 255 177 / 58%))
+    filter: drop-shadow(0 1px 10px rgb(50 255 177 / 58%))
       saturate(1.22);
     opacity: 1;
   }
@@ -1645,7 +1645,7 @@ html[lang='de'] .social-home a > span {
   58% {
     transform: var(--arrow-rotate, rotate(0deg)) translateY(var(--site-arrow-bounce-settle))
       scale(0.985);
-    filter: drop-shadow(0 2px 4px rgb(0 0 0 / 28%)) drop-shadow(0 0 7px rgb(50 255 177 / 38%))
+    filter: drop-shadow(0 1px 7px rgb(50 255 177 / 38%))
       saturate(1.12);
     opacity: 0.96;
   }
@@ -1653,7 +1653,7 @@ html[lang='de'] .social-home a > span {
   78% {
     transform: var(--arrow-rotate, rotate(0deg)) translateY(var(--site-arrow-bounce-return))
       scale(1.025);
-    filter: drop-shadow(0 2px 5px rgb(0 0 0 / 28%)) drop-shadow(0 0 8px rgb(50 255 177 / 44%))
+    filter: drop-shadow(0 1px 8px rgb(50 255 177 / 44%))
       saturate(1.16);
     opacity: 0.98;
   }
@@ -1663,7 +1663,7 @@ html[lang='de'] .social-home a > span {
   0%,
   100% {
     transform: translate(0, 0) scale(1);
-    filter: drop-shadow(0 2px 4px rgb(0 0 0 / 28%)) drop-shadow(0 0 6px rgb(50 255 177 / 28%))
+    filter: drop-shadow(0 1px 6px rgb(50 255 177 / 28%))
       saturate(1.08);
     opacity: 0.92;
   }
@@ -1674,7 +1674,7 @@ html[lang='de'] .social-home a > span {
         var(--site-arrow-motion-peak-y, var(--site-arrow-bounce-peak))
       )
       scale(1.08);
-    filter: drop-shadow(0 3px 5px rgb(0 0 0 / 30%)) drop-shadow(0 0 10px rgb(50 255 177 / 58%))
+    filter: drop-shadow(0 1px 10px rgb(50 255 177 / 58%))
       saturate(1.22);
     opacity: 1;
   }
@@ -1685,7 +1685,7 @@ html[lang='de'] .social-home a > span {
         var(--site-arrow-motion-settle-y, var(--site-arrow-bounce-settle))
       )
       scale(0.985);
-    filter: drop-shadow(0 2px 4px rgb(0 0 0 / 28%)) drop-shadow(0 0 7px rgb(50 255 177 / 38%))
+    filter: drop-shadow(0 1px 7px rgb(50 255 177 / 38%))
       saturate(1.12);
     opacity: 0.96;
   }
@@ -1696,7 +1696,7 @@ html[lang='de'] .social-home a > span {
         var(--site-arrow-motion-return-y, var(--site-arrow-bounce-return))
       )
       scale(1.025);
-    filter: drop-shadow(0 2px 5px rgb(0 0 0 / 28%)) drop-shadow(0 0 8px rgb(50 255 177 / 44%))
+    filter: drop-shadow(0 1px 8px rgb(50 255 177 / 44%))
       saturate(1.16);
     opacity: 0.98;
   }
@@ -1706,28 +1706,28 @@ html[lang='de'] .social-home a > span {
   0%,
   100% {
     transform: translateY(-50%) var(--arrow-rotate, rotate(0deg)) translateY(0) scale(1);
-    filter: drop-shadow(0 2px 4px rgb(0 0 0 / 28%)) drop-shadow(0 0 6px rgb(50 255 177 / 28%))
+    filter: drop-shadow(0 1px 6px rgb(50 255 177 / 28%))
       saturate(1.08);
   }
 
   36% {
     transform: translateY(-50%) var(--arrow-rotate, rotate(0deg))
       translateY(var(--site-arrow-bounce-peak)) scale(1.08);
-    filter: drop-shadow(0 3px 5px rgb(0 0 0 / 30%)) drop-shadow(0 0 10px rgb(50 255 177 / 58%))
+    filter: drop-shadow(0 1px 10px rgb(50 255 177 / 58%))
       saturate(1.22);
   }
 
   58% {
     transform: translateY(-50%) var(--arrow-rotate, rotate(0deg))
       translateY(var(--site-arrow-bounce-settle)) scale(0.985);
-    filter: drop-shadow(0 2px 4px rgb(0 0 0 / 28%)) drop-shadow(0 0 7px rgb(50 255 177 / 38%))
+    filter: drop-shadow(0 1px 7px rgb(50 255 177 / 38%))
       saturate(1.12);
   }
 
   78% {
     transform: translateY(-50%) var(--arrow-rotate, rotate(0deg))
       translateY(var(--site-arrow-bounce-return)) scale(1.025);
-    filter: drop-shadow(0 2px 5px rgb(0 0 0 / 28%)) drop-shadow(0 0 8px rgb(50 255 177 / 44%))
+    filter: drop-shadow(0 1px 8px rgb(50 255 177 / 44%))
       saturate(1.16);
   }
 }
@@ -1921,17 +1921,17 @@ html[lang='de'] .social-home a > span {
 
 /* Hover — стеклянный мяч: прыжок вверх + затухающие отскоки */
 
+/* One animated halo per icon. Stacked drop shadows re-blur the result
+   of every previous filter on each tick, including the transparent margin. */
 @keyframes iconMetalShimmer {
   0%,
   100% {
-    filter: drop-shadow(0 1px 0 rgb(255 255 255 / 12%)) drop-shadow(0 7px 12px rgb(0 0 0 / 20%))
-      drop-shadow(0 0 8px rgb(255 223 171 / 16%)) contrast(1.04) brightness(0.98) saturate(1.04);
+    filter: drop-shadow(0 1px 5px rgb(255 223 171 / 19%)) contrast(1.04) brightness(0.98) saturate(1.04);
     opacity: 0.96;
   }
 
   50% {
-    filter: drop-shadow(0 1px 0 rgb(255 255 255 / 20%)) drop-shadow(0 10px 16px rgb(0 0 0 / 28%))
-      drop-shadow(0 0 14px rgb(255 234 190 / 30%)) contrast(1.08) brightness(1.14) saturate(1.18);
+    filter: drop-shadow(0 1px 9px rgb(255 234 190 / 35%)) contrast(1.08) brightness(1.14) saturate(1.18);
     opacity: 1;
   }
 }
@@ -1949,16 +1949,15 @@ html[lang='de'] .social-home a > span {
   }
 }
 
+/* Keep the glass relief constant and animate light with opacity. */
 @keyframes navLiquidMatteBreath {
   0%,
   100% {
-    opacity: 0.4;
-    filter: saturate(0.96) brightness(0.97);
+    opacity: 0.38;
   }
 
   50% {
-    opacity: 0.65;
-    filter: saturate(1.04) brightness(1.03);
+    opacity: 0.67;
   }
 }
 
@@ -1966,14 +1965,16 @@ html[lang='de'] .social-home a > span {
   0%,
   100% {
     box-shadow:
-      0 4px 20px rgb(0 0 0 / 12%),
-      inset 0 0.5px 0 rgb(255 255 255 / 4%);
+      0 5px 24px rgb(0 0 0 / 14%),
+      inset 0 0.5px 0 rgb(255 255 255 / 5%);
+    opacity: 0.965;
   }
 
   50% {
     box-shadow:
-      0 6px 28px rgb(0 0 0 / 16%),
-      inset 0 0.5px 0 rgb(255 255 255 / 7%);
+      0 5px 24px rgb(0 0 0 / 14%),
+      inset 0 0.5px 0 rgb(255 255 255 / 5%);
+    opacity: 1;
   }
 }
 

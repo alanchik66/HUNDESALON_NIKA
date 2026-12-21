@@ -1,3 +1,15 @@
+// Align expensive particle paints to display frames. At 60, 90, 120 and
+// 144 Hz this selects 30, 45, 40 and 48 paints/s. A slower display keeps
+// every callback. Physics uses the interval between actual paints.
+export function particleFrameDue(now, last, clock) {
+  // Carry the 30 Hz deadline across slightly late callbacks (e.g. 55 Hz
+  // displays), but never queue extra paints to catch up after a stall.
+  const deadline = (clock.slot ?? last) + 1000 / 30;
+  if (last != null && (now <= last || (now - last < 19.9 && now + .1 < deadline))) return false;
+  clock.slot = last == null || now - last > 50 ? now : Math.min(now, deadline);
+  return true;
+}
+
 // Rendered once by tools/render-weather-water-atlas.mjs with the original optical
 // shader. Each rain worker can decode it without creating a WebGL context.
 let material;
@@ -204,7 +216,7 @@ if (typeof document === 'undefined' && [WATER_WORKER, ICE_WORKER].includes(globa
     const atlas = ice ? null : waterHighlights(globalThis);
     if (!ice && !atlas) { globalThis.postMessage({ failed: true }); return; }
     for (const field of fields.values()) {
-      if (!field.playing || (ice && !field.paint)) continue;
+      if (!field.playing || (ice && !field.paint) || !particleFrameDue(now, field.last, field)) continue;
       if (field.last !== null) field.elapsed += Math.max(0, now - field.last) / 1000;
       if (ice) {
         field.paint(field.elapsed);
@@ -316,6 +328,7 @@ function mountLocalWater(view, layer, field, ready, fallback) {
   field.elapsed = 0;
   field.last = null;
   const draw = now => {
+    if (!particleFrameDue(now, field.last, field)) return;
     try {
       if (field.last !== null) field.elapsed += Math.max(0, now - field.last) / 1000;
       const atlas = waterHighlights(layer.ownerDocument, surface);

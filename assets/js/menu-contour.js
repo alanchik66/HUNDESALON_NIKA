@@ -11,6 +11,8 @@ export const MENU_CONTOUR_TIMING = Object.freeze({ cycleMs: 6400, hueMs: 12800 }
 export const MENU_CONTOUR_FILTER = 'drop-shadow(0 0 0.45px rgba(213, 255, 235, 0.73)) drop-shadow(0 0 1.15px rgba(0, 201, 130, 0.48)) drop-shadow(0 0 2px rgba(0, 138, 95, 0.2))';
 const TAIL = 78 / 180;
 const PAD = 16;
+const PAINT_INTERVAL = 1000 / 50;
+const MAX_INTERVAL = 1000 / 30;
 const FALLBACK_SCALE = 0.325 / 0.48;
 const RIBBON_HALF_WIDTH = 0.32;
 const FALLBACK_HALF_WIDTH = RIBBON_HALF_WIDTH * FALLBACK_SCALE;
@@ -282,6 +284,18 @@ function drawSocialEdges(record, elapsed, reference) {
   return motion;
 }
 
+function contourOutline(width, height, cornerRadius) {
+  const shape = geometry(width - 1, height - 1, cornerRadius);
+  const outline = [];
+  for (const side of [-1, 1]) {
+    for (let index = 0; index <= 48; index += 1) {
+      const { x, y } = pointOnCapsule(shape, (side < 0 ? index : 48 - index) / 48, side);
+      outline.push([x, y]);
+    }
+  }
+  return outline;
+}
+
 function draw(record, elapsed, reference) {
   if (record.social) return drawSocialEdges(record, elapsed, reference);
   const { context, width, height, ratio, pad } = record;
@@ -291,10 +305,7 @@ function draw(record, elapsed, reference) {
   context.save();
   context.globalCompositeOperation = 'source-over';
   context.translate(pad + 0.5, pad + 0.5);
-  const outline = [];
-  for (let index = 0; index <= 48; index += 1) { const point = capsulePoint(width - 1, height - 1, index / 48, -1, record.cornerRadius); outline.push([point.x, point.y]); }
-  for (let index = 48; index >= 0; index -= 1) { const point = capsulePoint(width - 1, height - 1, index / 48, 1, record.cornerRadius); outline.push([point.x, point.y]); }
-  polygon(context, outline);
+  polygon(context, record.outline);
   context.lineWidth = 0.23;
   context.strokeStyle = 'rgba(0,220,150,.04)';
   context.shadowColor = `rgba(0,220,150,${0.12 * frame.halo})`;
@@ -380,6 +391,11 @@ export function initMenuContours(environment = globalThis) {
     intersection?.unobserve(record.target);
     resize?.unobserve(record.target);
     record.stateObserver?.disconnect();
+    record.canvas.removeEventListener('contextlost', record.onLost);
+    record.canvas.removeEventListener('contextrestored', record.onRestored);
+    if (record.retry !== null) window.clearTimeout(record.retry);
+    if (record.width && record.canvas.width) record.canvas.width = 0;
+    record.context = null;
     record.canvas.remove();
     record.target.removeAttribute('data-menu-contour');
     bindings.delete(record.target);
@@ -392,6 +408,11 @@ export function initMenuContours(environment = globalThis) {
     mobileLayout = window.innerWidth <= 900;
     pixelRatio = Math.min(3, positive(window.devicePixelRatio, 1) * positive(window.visualViewport?.scale, 1));
   };
+  // Even assigning the current size resets the canvas and its drawing state.
+  const sizeBuffer = (canvas, width, height) => {
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+  };
   const measure = record => {
     const width = record.target.offsetWidth, height = record.target.offsetHeight;
     if (!(width > 1 && height > 1)) return false;
@@ -401,8 +422,7 @@ export function initMenuContours(environment = globalThis) {
     record.timing = { cycleMs: milliseconds(style.getPropertyValue('--menu-contour-cycle'), reference.cycleMs), hueMs: reference.hueMs };
     if (record.social) {
       const inset = Number.parseFloat(style.getPropertyValue('--social-divider-inset')) || 0;
-      record.canvas.width = Math.round(width * ratio);
-      record.canvas.height = Math.max(2, Math.round((height - 2 * inset) * ratio));
+      sizeBuffer(record.canvas, Math.round(width * ratio), Math.max(2, Math.round((height - 2 * inset) * ratio)));
       // One device pixel with fractional coverage instead of a snapped CSS border.
       record.canvas.style.setProperty('opacity', String(Math.min(1, 0.3 * ratio)));
       record.dirty = false;
@@ -412,11 +432,11 @@ export function initMenuContours(environment = globalThis) {
     const opening = isOpeningContour(record.target);
     if (record.target.classList.contains('opening-button-contour') || record.target.classList.contains('weather-header-card__toggle')) record.halfWidth *= 0.5;
     record.cornerRadius = record.panel || opening ? Math.max(0, (Number.parseFloat(style.borderTopLeftRadius) || 0) - 0.5) : undefined;
+    record.outline = contourOutline(width, height, record.cornerRadius);
     // The opening dialog has only 4px below the card on short phones.
     const pad = opening ? 4 : PAD;
     record.pad = pad;
-    record.canvas.width = Math.ceil((width + pad * 2) * ratio);
-    record.canvas.height = Math.ceil((height + pad * 2) * ratio);
+    sizeBuffer(record.canvas, Math.ceil((width + pad * 2) * ratio), Math.ceil((height + pad * 2) * ratio));
     record.canvas.style.setProperty('--menu-contour-filter', reference.filter);
     for (const [name, value] of Object.entries({
       left: -pad - (Number.parseFloat(style.borderLeftWidth) || 0), top: -pad - (Number.parseFloat(style.borderTopWidth) || 0),
@@ -426,6 +446,7 @@ export function initMenuContours(environment = globalThis) {
     return true;
   };
   const active = record => {
+    if (record.lost || record.retry !== null) return false;
     // IntersectionObserver still reports the underlying price buttons and
     // the translated header as visible while the mobile curtain is open.
     if (mobileLayout && document.body?.classList.contains('header-weather-expanded') &&
@@ -444,6 +465,24 @@ export function initMenuContours(environment = globalThis) {
       frameId = 0;
     } else if (!frameId) frameId = window.requestAnimationFrame(tick);
   };
+  const acquire = record => {
+    if (!record.context) {
+      record.context = record.canvas.getContext('2d');
+      if (!record.context) {
+        // A temporary resource limit may yield null with no restoration event.
+        // Leave the CSS rim intact, retrying outside the paint loop.
+        record.retry = window.setTimeout(() => {
+          record.retry = null;
+          if (records.has(record)) run();
+        }, record.delay);
+        record.delay = Math.min(5000, record.delay * 2);
+        return false;
+      }
+      record.delay = 250;
+    }
+    if (record.context.isContextLost?.()) { record.onLost(); return false; }
+    return true;
+  };
   const tick = timestamp => {
     frameId = 0;
     if (disposed || suspended || document.hidden) return;
@@ -457,14 +496,21 @@ export function initMenuContours(environment = globalThis) {
         continue;
       }
       try {
+        // Paint on display ticks (30 Hz at 60, 40 at 120, 45 at 90).
+        // A late tick can advance the next deadline, never queue extra draws.
+        if (!record.dirty && record.lastTimestamp !== null && timestamp + .1 < record.nextPaint) continue;
         if ((record.dirty || pixelRatio !== record.ratio) && !measure(record)) { record.visible = false; record.lastTimestamp = null; continue; }
-        if (record.panel) {
-          if (record.lastTimestamp !== null) record.elapsed += Math.max(0, timestamp - record.lastTimestamp);
-          record.lastTimestamp = timestamp;
-        }
-        record.frame = draw(record, record.panel ? record.elapsed : timestamp - origin, reference);
+        if (!acquire(record)) continue;
+        if (record.panel && record.lastTimestamp !== null) record.elapsed += Math.max(0, timestamp - record.lastTimestamp);
+        record.nextPaint = record.lastTimestamp === null ? timestamp + PAINT_INTERVAL
+          : clamp(record.nextPaint + MAX_INTERVAL, timestamp + 12, timestamp + PAINT_INTERVAL);
+        record.lastTimestamp = timestamp;
+        draw(record, record.panel ? record.elapsed : timestamp - origin, reference);
         if (record.target.getAttribute('data-menu-contour') !== 'ready') record.target.setAttribute('data-menu-contour', 'ready');
-      } catch { failed.add(record.target); remove(record); }
+      } catch {
+        if (record.context?.isContextLost?.()) record.onLost();
+        else { failed.add(record.target); remove(record); }
+      }
     }
     run();
   };
@@ -486,15 +532,33 @@ export function initMenuContours(environment = globalThis) {
   const bind = target => {
     if (bindings.has(target) || failed.has(target) || !target.isConnected || !isContourTarget(target)) return;
     const canvas = document.createElement('canvas');
-    let context;
-    try { context = canvas.getContext?.('2d'); } catch { failed.add(target); return; }
-    if (!context) { failed.add(target); return; }
+    if (typeof canvas.getContext !== 'function') { failed.add(target); return; }
     const social = isSocialBar(target);
     canvas.className = social ? 'social-divider-edges' : 'site-menu-contour';
     canvas.setAttribute('aria-hidden', 'true');
-    const record = { target, canvas, context, social, visible: inView(target), panel: target.id === 'mobile-nav',
+    const record = { target, canvas, context: null, social, visible: inView(target), panel: target.id === 'mobile-nav',
+      lost: false, retry: null, delay: 250,
       dirty: true, ratio: 0, width: 0, height: 0,
       elapsed: 0, lastTimestamp: null };
+    // Let the browser restore 2D contexts. Cancelling contextlost opts out.
+    record.onLost = () => {
+      if (record.lost) return;
+      record.lost = true;
+      record.context = null;
+      record.lastTimestamp = null;
+      target.setAttribute('data-menu-contour', 'pending');
+      run();
+    };
+    record.onRestored = () => {
+      if (record.retry !== null) window.clearTimeout(record.retry);
+      record.retry = null;
+      record.context = null;
+      record.lost = false;
+      record.dirty = true;
+      run();
+    };
+    canvas.addEventListener('contextlost', record.onLost);
+    canvas.addEventListener('contextrestored', record.onRestored);
     bindings.set(target, record); records.add(record);
     addStyle(target.getRootNode());
     target.setAttribute('data-menu-contour', 'pending');

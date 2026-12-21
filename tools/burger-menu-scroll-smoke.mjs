@@ -69,7 +69,11 @@ async function preparePriceConsent(page, setup) {
       new Promise((_, reject) => { readyTimer = setTimeout(() => reject(new Error('Price setup readiness timeout5000ms')), 5000); }),
     ]);
   } finally { clearTimeout(readyTimer); }
-  assert.equal(setup.ready.outcome.reason, 'ready'); assert.equal(setup.ready.active, false);
+  // This static server rejects the API. Only that specific failure is
+  // expected. A timeout, missing module or broken price page still fails.
+  assert.deepEqual(setup.weatherResponses, [403]);
+  assert.deepEqual(setup.ready.outcome, { reason: 'resource-error', failedResources: ['weather-data'] });
+  assert.equal(setup.ready.active, false);
   assert.equal(setup.ready.globalOverlay, 0); assert.equal(setup.ready.loading, false);
   await page.evaluate(() => document.fonts.ready);
   const readChoice = () => page.evaluate(() => {
@@ -207,7 +211,9 @@ async function priceNative(page, context, errors, scenario) {
   try {
     await page.waitForFunction(() => document.documentElement.dataset.siteReady === 'true' && document.documentElement.dataset.priceReady === 'true' && document.querySelectorAll('.price-card').length === 25, undefined, { timeout: 20000 });
     result.readiness = await page.evaluate(async () => ({ outcome: await window.NikaSiteLoader.ready, active: window.NikaSiteLoader.active, globalOverlay: document.querySelectorAll('#preloader').length, loading: document.documentElement.classList.contains('site-loading') }));
-    assert.equal(result.readiness.outcome.reason, 'ready'); assert.equal(result.readiness.active, false); assert.equal(result.readiness.globalOverlay, 0); assert.equal(result.readiness.loading, false);
+    assert.deepEqual(result.readiness.outcome, scenario.setup.ready.outcome);
+    assert.deepEqual(scenario.setup.weatherResponses, [403]);
+    assert.equal(result.readiness.active, false); assert.equal(result.readiness.globalOverlay, 0); assert.equal(result.readiness.loading, false);
     await page.waitForFunction(() => Boolean(document.querySelector('link[data-motion-visibility]')?.sheet) && document.querySelectorAll('.price-card[data-motion-offscreen]').length > 0, undefined, { timeout: 10000 });
     await page.evaluate(() => {
       const audit = window.__priceNativeSmoke = { cards: [...document.querySelectorAll('.price-card')], events: [], frames: [], measuring: false, phase: 'ready' };
@@ -322,6 +328,11 @@ try {
     });
     const page = await context.newPage();
     const errors = [];
+    const weatherResponses = [];
+    if (scenario.priceNative) page.on('response', response => {
+      const url = new URL(response.url());
+      if (url.pathname === '/api/weather' && url.searchParams.has('location')) weatherResponses.push(response.status());
+    });
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
@@ -331,7 +342,7 @@ try {
     try {
       await page.goto(`${server.baseUrl}${scenario.route || '/ru/social.html'}`, { waitUntil: 'domcontentloaded' });
       if (scenario.priceNative) {
-        scenario.setup = { startedAt: new Date().toISOString() };
+        scenario.setup = { startedAt: new Date().toISOString(), weatherResponses };
         try { await preparePriceConsent(page, scenario.setup); }
         catch (error) {
           results.push({ name: scenario.name, setup: scenario.setup, errors, phases: {}, functionalPass: false, error: String(error) });

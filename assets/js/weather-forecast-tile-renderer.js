@@ -992,6 +992,12 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
         !reduceEffects?.matches && lightning?.forecastLightningAt?.(seconds - scene.firstCloudFrame, scene.seed)));
     },
     cancelCloudJob,
+    resetSurface(canvas) {
+      cancelCloudJob(canvas);
+      contexts.delete(canvas);
+      scenes.delete(canvas);
+      canvas.removeAttribute('data-forecast-cloud-ready');
+    },
     render(tile, timeSeconds, gentle = false, paintSky = true, cloudSeconds = timeSeconds) {
       const { canvas, kind, period, windSpeed, windDirection, windGust, verticalWindMps, surfacePressure, temperatureC, cssHeight } = tile;
       const style = SKY_PALETTES[kind];
@@ -1004,6 +1010,7 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
         if (!context) return false;
         contexts.set(canvas, context);
       }
+      if (context.isContextLost?.()) return false;
       let scene = scenes.get(canvas);
       if (!scene || scene.kind !== kind || scene.period !== tile.period || scene.seed !== tile.seed || scene.reportedCover !== tile.cover ||
         scene.reportedLayers !== (tile.cloudLayersKey ?? tile.cloudLayers) ||
@@ -1043,6 +1050,7 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
           background.height = height;
         }
         const buffered = background.getContext('2d');
+        if (buffered?.isContextLost?.()) return false;
         if (buffered) {
           context = buffered;
           const moonChanged = night && scene.stars.length > 0 && scene.paintedLunar !== lunar;

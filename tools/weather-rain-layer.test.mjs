@@ -257,8 +257,9 @@ test('airborne drops advance at a normal display refresh with a soft interior hi
   assert.ok(f.fills.every(fill => !isWetContact(fill)), 'airborne rain never needs an external glass owner');
   const paints = f.context.paints;
   f.frame(0); f.frame(16);
-  assert.ok(f.context.paints > paints, '60 Hz refresh advances on each normal callback');
+  assert.equal(f.context.paints, paints, '60 Hz display keeps the current frame at 16 ms');
   f.frame(34);
+  assert.ok(f.context.paints > paints, 'the second callback paints the full displacement');
   const current = beadPositions(f);
   assert.ok(trackedBeads(initial, current).some(([, y, , nextY]) => nextY > y + 1), 'falling beads visibly move down');
   const beads = airBeads(f);
@@ -370,10 +371,10 @@ test('rain and hail begin independent new flights only after leaving the frame',
       : f.fills.map(({ ellipses: [[x, y, , , phase]] }) => [x, y, phase]);
     try {
       const start = positions();
-      f.frame(0); f.frame(16);
+      f.frame(0); f.frame(20);
       const moving = trackedBeads(start, positions());
       assert.ok(moving.length > 12 && moving.every(([x, y, nx, ny]) =>
-        Math.abs(nx - x) < 1 && ny > y && ny - y < 9));
+        Math.abs(nx - x) < 1.25 && ny > y && ny - y < 9 * 20 / 16));
       const columns = new Set();
       for (let t = 32; t <= 2600; t += 16) {
         f.frame(t);
@@ -541,17 +542,17 @@ test('liquid showers fall faster and most drops carry a narrow directional after
   } finally { layers.forEach(layer => layer.dispose()); }
 });
 
-test('rain uses each available refresh and caps only reduced motion at 30 Hz', () => {
-  for (const hz of [24, 30, 48, 60, 75, 90, 120, 144, 165, 240]) {
+test('rain selects display-aligned 30–50 Hz paints and uses all available frames below 30 Hz', () => {
+  for (const hz of [24, 30, 48, 50, 51, 52, 55, 58, 59, 60, 75, 90, 120, 144, 165, 240]) {
     for (const reduced of [false, true]) {
       const f = fixture({ reduced }), layer = createAirLayer(f);
       try {
         f.frame(0);
         const start = f.context.clears;
-        const expected = reduced ? Math.min(hz, 30) : hz;
+        const expected = reduced || hz < 30 ? Math.min(hz, 30) : Math.max(30, Math.floor(hz / Math.ceil(hz / 50)));
         for (let tick = 1; tick <= hz; tick++) {
           const previous = f.context.clears;
-          f.frame(Math.round(1000 * tick / hz));
+          f.frame(1000 * tick / hz);
           if (hz <= expected) assert.equal(f.context.clears, previous + 1);
         }
         assert.equal(f.context.clears - start, expected, `${hz} Hz, reduced=${reduced}`);
@@ -565,28 +566,53 @@ test('rain follows refresh changes without double painting duplicate timestamps'
   try {
     let time = 0;
     f.frame(time);
-    let count = f.context.clears;
+    let count = f.context.clears, last = time;
     for (const hz of [60, 144, 90, 30, 240, 120, 48]) {
       for (let i = 0; i < 10; i++) {
         time += 1000 / hz;
         f.frame(time);
         f.frame(time);
-        assert.equal(f.context.clears, ++count);
+        if (time - last >= 19.9) { count++; last = time; }
+        assert.equal(f.context.clears, count);
       }
     }
   } finally { layer.dispose(); }
 });
 
-test('early and late 120 Hz callbacks do not cause alternate rain frames to be skipped', () => {
+test('early and late 120 Hz callbacks maintain an even 40 Hz rain cadence', () => {
   const f = fixture(), layer = createAirLayer(f);
   try {
     f.frame(0);
     const start = f.context.clears;
     for (let tick = 1; tick <= 120; tick++) {
       f.frame(1000 * tick / 120 + (tick % 2 ? -1.5 : 1.5));
-      assert.equal(f.context.clears, start + tick);
+      assert.equal(f.context.clears, start + Math.floor(tick / 3));
     }
   } finally { layer.dispose(); }
+});
+
+test('a lost local 2D context resumes with its original transform and one animation clock', () => {
+  const f = fixture(), handlers = new Map(), scales = [];
+  f.canvas.addEventListener = (name, fn) => handlers.set(name, fn);
+  f.canvas.removeEventListener = (name, fn) => { if (handlers.get(name) === fn) handlers.delete(name); };
+  f.context.setTransform = (...matrix) => scales.push(matrix);
+  const layer = createAirLayer(f);
+  try {
+    f.frame(0); f.frame(34);
+    const before = f.context.paints;
+    handlers.get('contextlost')();
+    f.visible(false); f.visible(true);
+    assert.equal(f.queue.size, 0);
+    assert.equal(f.context.paints, before);
+    handlers.get('contextrestored')(); handlers.get('contextrestored')();
+    assert.deepEqual(scales.at(-1), scales[0]);
+    assert.equal(scales.length, 2);
+    assert.equal(f.queue.size, 1);
+    f.frame(4000); f.frame(4034);
+    assert.ok(f.context.paints > before);
+  } finally { layer.dispose(); }
+  assert.equal(handlers.size, 0);
+  assert.equal(f.queue.size, 0);
 });
 
 test('airborne rain bounds resumed displacement and discards time spent hidden', () => {
@@ -642,7 +668,10 @@ test('rain travels the same distance at low and high refresh rates', () => {
     const [expected, ...others] = displays.map((f, index) => {
       assert.deepEqual(beadPositions(f), initial);
       const hz = rates[index];
-      for (let frame = 0; frame <= hz / 5; frame++) f.frame(frame * 1000 / hz);
+      // Sample all displays at exactly 200 ms, including displays for
+      // which that instant falls between two ordinary particle paints.
+      for (let frame = 0; frame * 1000 / hz <= 180; frame++) f.frame(frame * 1000 / hz);
+      f.frame(200);
       return beadPositions(f).find(([, , shape]) => shape === first[2])[1] - first[1];
     });
     assert.ok(Math.abs(expected - referenceFall(.2)) < .02, 'projection applies the shared terminal velocity once');
@@ -881,7 +910,7 @@ test('the mobile curtain pauses only the covered preview and resumes one rain lo
   }
   const layers = [createAirLayer(preview), createAirLayer(panel)];
   try {
-    preview.frame(0); preview.frame(16);
+    preview.frame(0); preview.frame(34);
     const before = beadPositions(preview);
     open = true; listener();
     assert.equal(preview.queue.size, 0);
@@ -895,7 +924,7 @@ test('the mobile curtain pauses only the covered preview and resumes one rain lo
     assert.equal(preview.queue.size, 1);
     preview.frame(6000);
     assert.deepEqual(beadPositions(preview), before);
-    preview.frame(6016);
+    preview.frame(6034);
     assert.notDeepEqual(beadPositions(preview), before);
   } finally { layers.forEach(layer => layer.dispose()); }
   assert.equal(disconnected, true);

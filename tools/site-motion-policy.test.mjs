@@ -13,6 +13,22 @@ const rulesFor = (root, selector) => {
 };
 const declaration = (rule, property) => rule?.nodes.find(node => node.type === 'decl' && node.prop === property)?.value;
 
+test('moving icons retain a single halo and glass controls animate without resizing their shadow', async () => {
+  const root = await stylesheet('style.css');
+  const frames = name => root.nodes.find(node => node.name === 'keyframes' && node.params === name).nodes;
+  for (const name of ['siteArrowDirectionalBounce', 'siteArrowAxisBounce', 'siteSelectArrowDirectionalBounce', 'iconMetalShimmer']) {
+    const filters = frames(name).map(rule => declaration(rule, 'filter')).filter(Boolean);
+    assert.ok(filters.length >= 2, name);
+    for (const filter of filters) assert.equal(filter.match(/drop-shadow\(/g)?.length, 1, name);
+  }
+  for (const name of ['navPillBreath', 'navLiquidMatteBreath']) {
+    const values = property => new Set(frames(name).map(rule => declaration(rule, property)).filter(Boolean));
+    assert.ok(values('opacity').size >= 2, name);
+    assert.ok(values('box-shadow').size <= 1, name);
+    assert.equal(values('filter').size, 0, name);
+  }
+});
+
 test('authored page and component styles do not cancel motion through OS or performance preferences', async () => {
   for (const filename of filenames) {
     const root = await stylesheet(filename);

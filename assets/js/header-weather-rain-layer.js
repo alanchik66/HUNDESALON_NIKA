@@ -3,7 +3,7 @@ const assetVersion = new URL(import.meta.url).search;
 motionUrl.search = assetVersion;
 const waterUrl = new URL('./weather-water-optics.js', import.meta.url);
 waterUrl.search = new URL(import.meta.url).search;
-const [{ CELL, paintRainAfterimage, paintAirborneDrop, waterHighlights }, { drawHailstone, hailParticleDiameter, hailScreenDiameter, hailSizeMm, normalizePrecipitationWind,
+const [{ CELL, paintRainAfterimage, paintAirborneDrop, particleFrameDue, waterHighlights }, { drawHailstone, hailParticleDiameter, hailScreenDiameter, hailSizeMm, normalizePrecipitationWind,
   rainDensityTier, rainExposureSeconds, reducedRainSpeedRatio, samplePrecipitationVelocity, snowSize, snowTumble }] =
   await Promise.all([import(waterUrl.href), import(motionUrl.href)]);
 
@@ -95,6 +95,7 @@ function createRainField(document, canvas, panelScene, state) {
   if (!context) throw new Error('Native rain canvas unavailable.');
   let width = 0, height = 0, scaleX = 1, scaleY = 1;
   let elapsed = 0, lastSlot = 0, lastPaint = null;
+  const cadence = {};
   let gentle = false;
   const visual = { intensity: state.intensity, densityGain: state.densityGain, lightGain: state.lightGain, wind: { ...state.wind } };
   // Independent streams keep the menu and the header out of sync.
@@ -282,17 +283,17 @@ function createRainField(document, canvas, panelScene, state) {
   function advanceFrame(timestamp) {
     if (lastPaint === null) {
       lastSlot = lastPaint = timestamp;
+      cadence.slot = timestamp;
       return false;
     }
     if (timestamp <= lastPaint) return false;
-    // Use each browser callback, including refresh changes mid-flight. Only
-    // reduced motion has a deadline, independent of the integration clock.
+    // Keep the display clock separate from the velocity of each drop.
     if (gentle) {
       const interval = 1000 / 30;
       const due = lastSlot + interval;
       if (timestamp + .75 < due) return false;
       lastSlot = timestamp >= due + interval ? timestamp : due;
-    } else lastSlot = timestamp;
+    } else if (!particleFrameDue(timestamp, lastPaint, cadence)) return false;
     const elapsedMs = Math.max(0, timestamp - lastPaint);
     // A dropped display frame does not slow the falling water. Bound only
     // the recovery after a longer stall, and reset the clock on pause.
@@ -312,6 +313,10 @@ function createRainField(document, canvas, panelScene, state) {
   return {
     advanceFrame,
     pause() { lastPaint = null; },
+    restore() {
+      lastPaint = null;
+      context.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    },
     configure(next, redraw) {
       state = next.state;
       gentle = next.gentle;
@@ -393,7 +398,7 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
   canvas.style.cssText = 'position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;pointer-events:none!important;z-index:200!important;transform:none!important;filter:none!important;mix-blend-mode:normal!important;background:transparent!important;';
   let resizeObserver, intersectionObserver, curtainObserver, media, field;
   let disposed = false, raf = 0, width = 0, height = 0, dpr = 1, intersecting = true;
-  let worker, plane, deadline, pending, presented = false, failed = false;
+  let worker, plane, deadline, pending, presented = false, failed = false, localLost = false;
   let state = appearance(options), visibilityAttached = false, viewportAttached = false, mediaAttached = false;
   const request = callback => view.requestAnimationFrame(callback);
   const cancel = id => view.cancelAnimationFrame(id);
@@ -475,6 +480,9 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
           canvas.replaceWith(plane);
           presented = true;
           stop();
+          // Retain the fallback field but release its unused full-size buffer.
+          if (canvas.width > 1) canvas.width = 1;
+          if (canvas.height > 1) canvas.height = 1;
         }
         if (data === 'paint') watchWorker(shouldAnimate(), true);
         view.__nikaWeatherFrame?.(plane);
@@ -521,6 +529,7 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
       plane.style.setProperty('display', visible ? 'block' : 'none', 'important');
       return;
     }
+    if (localLost) { stop(); return; }
     field.configure(config, redraw || wasPresented);
     if (!config.playing) { stop(); return; }
     if (!raf) raf = request(frame);
@@ -542,6 +551,16 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
   }
 
   const onVisibility = () => sync(true);
+  const onLocalLost = () => {
+    localLost = true;
+    stop();
+  };
+  const onLocalRestored = () => {
+    if (disposed || !localLost) return;
+    localLost = false;
+    field.restore();
+    if (!presented) sync(true);
+  };
   const onMotion = () => sync(true);
   const onViewport = () => {
     const rect = container.getBoundingClientRect();
@@ -552,6 +571,8 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true; stop(); retireWorker();
+    canvas.removeEventListener?.('contextlost', onLocalLost);
+    canvas.removeEventListener?.('contextrestored', onLocalRestored);
     resizeObserver?.disconnect(); intersectionObserver?.disconnect(); curtainObserver?.disconnect();
     if (visibilityAttached) document.removeEventListener('visibilitychange', onVisibility);
     if (viewportAttached) { view.removeEventListener('resize', onViewport); view.removeEventListener('scroll', onViewport, true); }
@@ -561,6 +582,8 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
 
   try {
     field = createRainField(document, canvas, panelScene, state);
+    canvas.addEventListener?.('contextlost', onLocalLost);
+    canvas.addEventListener?.('contextrestored', onLocalRestored);
     container.appendChild(canvas);
     media = view.__nikaWeatherMotionMedia || view.matchMedia?.('(prefers-reduced-motion: reduce)');
     if (media?.addEventListener) { media.addEventListener('change', onMotion); mediaAttached = true; }

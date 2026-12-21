@@ -308,6 +308,7 @@ export function mountForecastTileScenes(list) {
   const viewport = view.visualViewport;
   const reducedMotion = motionMedia(view);
   let pageHidden = false;
+  let retryTimer = 0;
   let renderer, disposed = false, frame = 0, visibilityFrame = 0, lastTick = null, lastSkyPaint = null;
   let elapsed = 0, needsPaint = true, pendingFirstPaint = false, visibilityDirty = true;
 
@@ -331,6 +332,38 @@ export function mountForecastTileScenes(list) {
     frame = 0;
     lastTick = lastSkyPaint = null;
     for (const tile of tiles.values()) tile.lastCloudTick = null;
+  }
+
+  // A transient null context need not emit contextrestored. Share one slow
+  // retry across failed surfaces, even if all four stopped the frame loop.
+  function retrySurfaces() {
+    retryTimer = 0;
+    if (disposed || pageHidden || document.hidden || !list.isConnected) return;
+    for (const tile of tiles.values()) {
+      if (!tile.visible || !tile.paintFailed) continue;
+      tile.paintFailed = false;
+      needsPaint = true;
+    }
+    schedule();
+  }
+
+  function invalidateSurface(tile, restored = false) {
+    renderer?.resetSurface(tile.canvas);
+    delete tile.canvas.dataset.forecastScene;
+    tile.paintFailed = !restored;
+    tile.resize = true;
+    if (restored) {
+      needsPaint = true;
+      schedule();
+    } else if (!retryTimer && tile.visible && !pageHidden && !document.hidden) {
+      retryTimer = view.setTimeout(retrySurfaces, 1000);
+    }
+  }
+
+  function onSurfaceChange(event) {
+    for (const tile of tiles.values()) {
+      if (tile.canvas === event.target) invalidateSurface(tile, event.type === 'contextrestored');
+    }
   }
 
   function paint(now) {
@@ -392,8 +425,7 @@ export function mountForecastTileScenes(list) {
           continue;
         }
       } catch { /* A damaged canvas must not freeze the other forecast days. */ }
-      tile.paintFailed = true;
-      delete tile.canvas.dataset.forecastScene;
+      invalidateSurface(tile);
     }
     schedule();
   }
@@ -404,6 +436,8 @@ export function mountForecastTileScenes(list) {
       if (!active) {
         tile.lastCloudTick = null;
         renderer?.cancelCloudJob?.(tile.canvas);
+      } else if (tile.paintFailed && !retryTimer) {
+        tile.paintFailed = false;
       }
       setRainPlaying(tile.rain, active);
       setRainPlaying(tile.retiringRain, active);
@@ -474,6 +508,8 @@ export function mountForecastTileScenes(list) {
       if (active.get(card) === tile.canvas) continue;
       visibility?.unobserve(card);
       resize?.unobserve(card);
+      tile.canvas.removeEventListener?.('contextlost', onSurfaceChange);
+      tile.canvas.removeEventListener?.('contextrestored', onSurfaceChange);
       renderer?.cancelCloudJob?.(tile.canvas);
       delete tile.canvas.dataset.forecastScene;
       removeRain(tile.rain);
@@ -486,6 +522,8 @@ export function mountForecastTileScenes(list) {
       if (!tile) {
         tile = { canvas, visible: false, resize: true, cloudSeconds: 0, lastCloudTick: null };
         tiles.set(card, tile);
+        canvas.addEventListener('contextlost', onSurfaceChange);
+        canvas.addEventListener('contextrestored', onSurfaceChange);
         visibility?.observe(card);
         resize?.observe(card);
       }
@@ -576,6 +614,7 @@ export function mountForecastTileScenes(list) {
   return () => {
     disposed = true;
     pause();
+    if (retryTimer) view.clearTimeout(retryTimer);
     changes.disconnect();
     visibility?.disconnect();
     resize?.disconnect();
@@ -593,6 +632,8 @@ export function mountForecastTileScenes(list) {
     else reducedMotion.removeListener?.(onMotionChange);
     renderer?.dispose();
     for (const tile of tiles.values()) {
+      tile.canvas.removeEventListener?.('contextlost', onSurfaceChange);
+      tile.canvas.removeEventListener?.('contextrestored', onSurfaceChange);
       renderer?.cancelCloudJob?.(tile.canvas);
       removeRain(tile.rain);
       removeRetiringRain(tile, view);
