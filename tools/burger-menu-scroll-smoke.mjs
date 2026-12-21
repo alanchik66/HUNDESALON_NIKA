@@ -76,7 +76,7 @@ async function preparePriceConsent(page, setup) {
   setup.choiceBefore = await readChoice();
   const consent = page.locator('[data-cookie-choice="necessary"]'), banner = page.locator('.cookie-consent');
   if (setup.choiceBefore) {
-    assert.deepEqual(setup.choiceBefore, { essential: true, analytics: false, version: 1 }, 'existing consent must already be necessary-only; never substitute storage');
+    assert.deepEqual(setup.choiceBefore, { essential: true, analytics: false, version: 2 }, 'existing consent must already be necessary-only; never substitute storage');
     setup.consentAction = 'existing necessary choice';
   } else {
     await consent.waitFor({ state: 'visible', timeout: 10000 });
@@ -86,7 +86,7 @@ async function preparePriceConsent(page, setup) {
   }
   await banner.waitFor({ state: 'detached', timeout: 5000 });
   setup.choiceAfter = await readChoice();
-  assert.deepEqual(setup.choiceAfter, { essential: true, analytics: false, version: 1 });
+  assert.deepEqual(setup.choiceAfter, { essential: true, analytics: false, version: 2 });
   setup.cookieDOMBeforeFirstTouch = await page.evaluate(() => ({ bannerCount: document.querySelectorAll('.cookie-consent').length, necessaryControlCount: document.querySelectorAll('[data-cookie-choice="necessary"]').length }));
   assert.equal(setup.cookieDOMBeforeFirstTouch.bannerCount, 0); assert.equal(setup.cookieDOMBeforeFirstTouch.necessaryControlCount, 0);
   setup.completedAt = new Date().toISOString();

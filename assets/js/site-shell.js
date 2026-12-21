@@ -698,8 +698,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
    so only the 3D animation is visible. */
 :host([data-weather-variant='header']) .weather-app,
 :host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *),
-:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back, .weather-header-dropdown__forecast-pill, .weather-header-dropdown__detail-card, .weather-forecast-card__rim-segment, .weather-header-dropdown-frame)::before,
-:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back, .weather-header-dropdown-frame)::after {
+:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-attribution__toggle, .weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back, .weather-header-dropdown__forecast-pill, .weather-header-dropdown__detail-card, .weather-forecast-card__rim-segment, .weather-header-dropdown-frame)::before,
+:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-attribution__toggle, .weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back, .weather-header-dropdown-frame)::after {
   background: transparent !important;
   background-color: transparent !important;
   background-image: none !important;
@@ -1791,35 +1791,124 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 .weather-city-save { border-color: #99ffcf66; color: #e6fff1; }
 .weather-city-controls button:focus-visible { outline: 2px solid #ffe39d; outline-offset: 2px; }
 .weather-header-attribution {
-  display: flex !important;
-  flex-wrap: wrap !important;
-  justify-content: flex-end !important;
-  gap: 4px 10px !important;
-  margin: 8px 4px 16px !important;
-  padding: 9px 12px !important;
-  background: rgb(3 17 20 / 72%) !important;
-  border-radius: 15px !important;
-  color: #fff0cd !important;
-  font-size: clamp(11px, 1.2vw, 13px) !important;
-  line-height: 1.35 !important;
-  letter-spacing: 0.04em !important;
+  flex: none;
+  min-width: 0;
+  margin: 2px 0 10px;
+  color: #fff3d8;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.weather-header-attribution > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 44px;
+  margin-inline: auto;
+  padding: 8px 18px 8px 14px;
+  list-style: none;
+  border: 1px solid rgb(233 199 128 / 48%);
+  border-radius: 24px;
+  background: linear-gradient(115deg, rgb(29 53 52 / 92%), rgb(7 22 26 / 92%));
+  box-shadow: inset 0 1px rgb(255 249 216 / 8%), 0 3px 10px rgb(0 8 13 / 16%);
+  color: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.weather-header-attribution > summary::-webkit-details-marker {
+  display: none;
+}
+
+.weather-header-attribution > summary::before {
+  content: 'i' / '';
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font: bold 13px/16px Georgia, serif;
+  color: #f0d093;
+}
+
+.weather-header-attribution > summary::after {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: solid #f0d093;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.weather-header-attribution[open] > summary::after {
+  transform: translateY(2px) rotate(225deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .weather-header-attribution > summary::after {
+    transition: transform 180ms ease;
+  }
+}
+
+.weather-header-attribution > summary:hover,
+.weather-header-attribution[open] > summary {
+  border-color: #e8c887;
+  background-color: #244440;
+}
+
+.weather-header-attribution > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  gap: 2px 12px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 16px;
+  background: rgb(5 20 24 / 90%);
 }
 
 .weather-header-attribution a {
-  color: inherit !important;
-  text-decoration: underline !important;
-  text-decoration-color: #ffe8ad80 !important;
-  text-underline-offset: 3px;
-  min-height: 24px;
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  color: inherit;
+  font-weight: 450;
   overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: rgb(240 208 147 / 36%);
+  text-underline-offset: 3px;
 }
 
-.weather-header-attribution a:hover,
-.weather-header-attribution a:focus-visible {
-  color: rgb(255 239 209 / 88%) !important;
-  text-decoration: underline !important;
+.weather-header-attribution a::after {
+  content: '↗' / '';
+  color: #f0d093;
+}
+
+.weather-header-attribution a:last-child {
+  grid-column: 1 / -1;
+  color: #f0d093;
+}
+
+.weather-header-attribution a:hover {
+  background: rgb(255 237 190 / 9%);
+}
+
+.weather-header-attribution :is(summary, a):focus-visible {
+  outline: 2px solid #ffdf97;
+  outline-offset: 1px;
 }
 
 .weather-header-dropdown__hero {
@@ -8078,18 +8167,63 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     dialog.showModal();
   }
 
+  function syncWeatherSourceDisclosure(body, lang, sources) {
+    const titles = {
+      de: 'Quellen und Lizenzen',
+      en: 'Sources and licenses',
+      ru: 'Источники и лицензии',
+      uk: 'Джерела та ліцензії',
+    };
+    let details = body.querySelector('.weather-header-attribution');
+    if (!details) {
+      details = document.createElement('details');
+      details.className = 'weather-header-attribution';
+      const toggle = document.createElement('summary');
+      toggle.className = 'weather-header-attribution__toggle';
+      details.append(toggle, document.createElement('div'));
+      details.addEventListener('toggle', () => {
+        if (!details.open) return;
+        // Reveal the links inside the weather panel without scrolling the page behind it.
+        const panel = getHeaderWeatherScrollableDropdownContainer(details);
+        if (!panel) return;
+        const viewport = panel.getBoundingClientRect();
+        const box = details.getBoundingClientRect();
+        const offset = Math.min(box.bottom - viewport.bottom + 14, box.top - viewport.top - 14);
+        if (offset > 0) panel.scrollTop += offset;
+      });
+      body.appendChild(details);
+    }
+    const summary = details.firstElementChild;
+    const list = details.lastElementChild;
+    const title = titles[lang] || titles.en;
+    if (summary.textContent !== title) summary.textContent = title;
+
+    // Updates can arrive while a visitor is reading or tabbing through the sources.
+    const existing = list.children;
+    const focused = details.getRootNode().activeElement;
+    const hadFocus = list.contains(focused);
+    for (const [index, { label, url }] of sources.entries()) {
+      let link = existing[index];
+      if (link?.getAttribute('href') !== url) {
+        link = Array.from(existing).find(item => item.getAttribute('href') === url) || document.createElement('a');
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        list.insertBefore(link, existing[index] || null);
+      }
+      if (link.textContent !== label) link.textContent = label;
+    }
+    while (existing.length > sources.length) list.lastElementChild.remove();
+    if (hadFocus && details.getRootNode().activeElement !== focused) {
+      (list.contains(focused) ? focused : summary).focus({ preventScroll: true });
+    }
+  }
+
   function syncHeaderWeatherAttribution(host) {
     const root = host?.shadowRoot;
     const body = root?.querySelector('.weather-header-dropdown__body');
     if (!body) {
       return;
-    }
-
-    let container = body.querySelector('.weather-header-attribution');
-    if (!container) {
-      container = document.createElement('div');
-      container.className = 'weather-header-attribution';
-      body.appendChild(container);
     }
 
     const active = host.__weatherWidgetInstance?.getState?.()?.weather;
@@ -8175,21 +8309,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     addSource('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/');
     addSource(copy[2] + ' NIKA · ' + copy[3], '/' + lang + '/datenschutz#weather-sources');
 
-    const existing = container.children;
-    if (existing?.length === sources.length && sources.every(({ label, url }, index) => {
-      const link = existing[index];
-      return link.tagName === 'A' && link.textContent === label && link.getAttribute('href') === url &&
-        link.target === '_blank' && link.rel === 'noopener noreferrer';
-    })) return;
-    const links = sources.map(source => {
-      const link = document.createElement('a');
-      link.href = source.url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = source.label;
-      return link;
-    });
-    container.replaceChildren(...links);
+    syncWeatherSourceDisclosure(body, lang, sources);
   }
 
   function ensureHeaderWeatherToggleArrowBase(host) {

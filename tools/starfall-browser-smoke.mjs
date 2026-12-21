@@ -145,7 +145,7 @@ async function prepareContext(browser, viewport, options = {}, routeOrigin = ori
       };
     }
     try {
-      localStorage.setItem('hundesalon_cookie_consent', JSON.stringify({ essential: true, analytics: false, version: 1, decidedAt: new Date().toISOString() }));
+      localStorage.setItem('hundesalon_cookie_consent', JSON.stringify({ essential: true, analytics: false, version: 2, decidedAt: new Date().toISOString() }));
       localStorage.setItem('preferred_lang', location.pathname.split('/')[1]);
     } catch {}
     Object.defineProperty(navigator, 'geolocation', { value: {

@@ -401,6 +401,73 @@ test('weather atmosphere reads one live widget snapshot before stale header meta
   assert.deepEqual(read(host), [0, 0], 'the original metadata fallback remains available before a weather snapshot exists');
 });
 
+test('weather sources remain one native disclosure across locale and observation updates', async () => {
+  const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
+  const code = source.slice(source.indexOf('  function syncWeatherSourceDisclosure('),
+    source.indexOf('  function syncHeaderWeatherAttribution('));
+  const tree = { activeElement: null };
+  class Element {
+    constructor(tag) { this.tag = tag; this.children = []; }
+    get firstElementChild() { return this.children[0]; }
+    get lastElementChild() { return this.children.at(-1); }
+    getRootNode() { return tree; }
+    getAttribute(name) { return this[name]; }
+    append(...items) { items.forEach(item => this.appendChild(item)); }
+    appendChild(item) { this.insertBefore(item, null); }
+    insertBefore(item, before) {
+      item.remove();
+      item.parent = this;
+      this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, item);
+    }
+    remove() {
+      if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+      if (tree.activeElement === this) tree.activeElement = null;
+    }
+    contains(node) { return this.children.includes(node); }
+    focus() { tree.activeElement = this; }
+    addEventListener(name, callback) { this[name] = callback; }
+  }
+  const body = new Element('div');
+  body.querySelector = selector => body.children.find(item => '.' + item.className === selector);
+  const render = runInNewContext(code + '\nsyncWeatherSourceDisclosure', {
+    document: { createElement: tag => new Element(tag) },
+    getHeaderWeatherScrollableDropdownContainer: node => node.parent,
+  });
+  const a = { label: 'DWD', url: 'https://www.dwd.de/copyright' };
+  const b = { label: 'GeoNames', url: 'https://www.geonames.org/' };
+  render(body, 'ru', [a, b]);
+  const details = body.firstElementChild;
+  const summary = details.firstElementChild;
+  const list = details.lastElementChild;
+  assert.equal(details.tag, 'details');
+  assert.equal(summary.tag, 'summary');
+  assert.equal(summary.textContent, 'Источники и лицензии');
+  assert.ok(!details.open);
+  body.scrollTop = 0;
+  body.getBoundingClientRect = () => ({ top: 200, bottom: 600 });
+  details.getBoundingClientRect = () => ({ top: 550, bottom: 950 });
+  details.open = true;
+  details.toggle();
+  assert.ok(body.scrollTop > 0 && body.scrollTop <= 350, 'opening reveals links and keeps the button visible');
+  const focused = list.lastElementChild;
+  focused.focus();
+  for (const [locale, title] of [['de', 'Quellen und Lizenzen'], ['en', 'Sources and licenses'], ['uk', 'Джерела та ліцензії']]) {
+    render(body, locale, [{ ...a, label: 'DWD Radar · 12:15' }, b]);
+    assert.equal(body.children.length, 1);
+    assert.equal(details.open, true);
+    assert.equal(summary.textContent, title);
+    assert.equal(list.firstElementChild.textContent, 'DWD Radar · 12:15');
+    assert.equal(list.lastElementChild, focused);
+    assert.equal(focused.rel, 'noopener noreferrer');
+    assert.equal(focused.target, '_blank');
+  }
+  render(body, 'ru', [b]);
+  assert.equal(list.children.length, 1);
+  assert.equal(tree.activeElement, focused);
+  render(body, 'ru', [a]);
+  assert.equal(tree.activeElement, summary);
+});
+
 test('header stars respond to cloud breaks, twilight, Moon glare and selected forecasts', async t => {
   const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
   const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'script' });
@@ -2650,66 +2717,273 @@ test('express deshedding is an add-on for every non-wire dog coat', async () => 
   assert.match(pricePage, /if \(category\.coatType === 'wire'\) allowedIndexes\.delete\(DESHEDDING_ADDITIONAL_SERVICE_INDEX\);/);
 });
 
-test('cookie choices remain usable when browser storage rejects writes', async () => {
+async function cookieHarness({ stored = null, blocked = false, loadEnv, navigator = {}, lang = 'de' } = {}) {
   const [cookieSource, analyticsSource] = await Promise.all([
     readFile(path.join(root, 'assets/js/cookie-consent.js'), 'utf8'),
     readFile(path.join(root, 'assets/js/analytics.js'), 'utf8'),
   ]);
-
-  for (const choice of ['accept', 'necessary']) {
-    const listeners = new Map();
-    const trackingScripts = [];
-    let click;
-    let removed = false;
-    class Element {}
-    class ConsentEvent {
-      constructor(type, options) {
-        this.type = type;
-        this.detail = options.detail;
-      }
-    }
-    const banner = {
-      setAttribute() {},
-      addEventListener(type, handler) { click = handler; },
-      classList: { add() {} },
-      remove() { removed = true; },
-    };
-    const document = {
-      currentScript: null,
-      documentElement: { lang: 'de' },
-      readyState: 'complete',
-      querySelector: () => null,
-      createElement: tag => tag === 'section' ? banner : {},
-      body: { appendChild() {} },
-      head: { appendChild: script => trackingScripts.push(script) },
-    };
-    const window = {
-      location: { origin: 'https://hundesalon-nika.com' },
-      addEventListener: (type, handler) => listeners.set(type, handler),
-      dispatchEvent: event => listeners.get(event.type)?.(event),
-      setTimeout: handler => handler(),
-    };
-    const context = {
-      document, window, URL, HTMLElement: Element, CustomEvent: ConsentEvent,
-      localStorage: {
-        getItem: () => null,
-        setItem() { throw new Error('Storage is unavailable'); },
+  const listeners = new Map();
+  const trackingScripts = [];
+  let banner;
+  let settings;
+  let onMutation;
+  let footer = null;
+  let shopFooter = null;
+  let writes = 0;
+  let timeOffset = 0;
+  const createElement = () => ({
+    events: {},
+    setAttribute() {},
+    addEventListener(type, handler) { this.events[type] = handler; },
+    querySelector() { return this; },
+    focus() { document.activeElement = this; },
+    contains(node) { return node === this; },
+    remove() { if (banner === this) banner = null; },
+  });
+  const document = {
+    documentElement: { lang },
+    readyState: 'complete',
+    cookie: '',
+    addEventListener() {},
+    querySelector: selector => selector === '.footer-legal' ? footer : selector === '.shop-footer' ? shopFooter : null,
+    createElement,
+    body: { appendChild(element) { banner = element; } },
+    head: { appendChild: script => trackingScripts.push(script) },
+  };
+  const window = {
+    navigator,
+    location: new URL('https://hundesalon-nika.com'),
+    addEventListener: (type, handler) => listeners.set(type, handler),
+    dispatchEvent: event => listeners.get(event.type)?.(event),
+    setTimeout() {},
+    clearTimeout() {},
+    loadEnv,
+  };
+  const context = {
+    document, window, URL,
+    Date: class extends Date { static now() { return Date.now() + timeOffset; } },
+    MutationObserver: class { constructor(cb) { onMutation = cb; } observe() {} },
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+    localStorage: {
+      getItem: () => stored,
+      setItem(key, value) {
+        writes++;
+        if (blocked) throw new Error('Storage is unavailable');
+        stored = value;
       },
-    };
+      removeItem() { writes++; stored = null; },
+    },
+  };
+  // The VM cannot import the site's browser module. Exercise both fallback and delayed config.
+  const source = loadEnv ? analyticsSource.replace('await import(envUrl)', 'await window.loadEnv(envUrl)') : analyticsSource;
+  runInNewContext(source, context);
+  runInNewContext(cookieSource, context);
+  return {
+    document, window, trackingScripts,
+    get banner() { return banner; },
+    get writes() { return writes; },
+    mountFooter() {
+      footer = { after(button) { settings = button; } };
+      onMutation();
+    },
+    mountShop() {
+      shopFooter = { appendChild(button) { settings = button; } };
+      onMutation();
+      return settings;
+    },
+    reopen() { settings.events.click(); },
+    choose(cookieChoice) { banner.events.click({ target: { dataset: { cookieChoice } } }); },
+    sync(value) {
+      stored = value;
+      listeners.get('storage')({ key: value === null ? null : 'hundesalon_cookie_consent' });
+    },
+    advance(days) {
+      timeOffset += days * 86400000;
+      listeners.get('pageshow')();
+    },
+  };
+}
 
-    runInNewContext(analyticsSource, context);
-    runInNewContext(cookieSource, context);
+test('cookie settings regain focus only when the visitor opened them', async () => {
+  const page = await cookieHarness();
+  const opener = page.mountShop();
+  page.banner.focus();
+  page.choose('necessary');
+  assert.notEqual(page.document.activeElement, opener);
+  page.reopen();
+  page.choose('necessary');
+  assert.equal(page.document.activeElement, opener);
+});
+
+test('cookie choices remain usable when browser storage rejects writes', async () => {
+  for (const choice of ['accept', 'necessary']) {
+    const actions = await cookieHarness({ blocked: true });
+    const { window, trackingScripts } = actions;
     assert.equal(trackingScripts.length, 0, 'tracking must wait for consent');
-    const target = new Element();
-    target.dataset = { cookieChoice: choice };
-    assert.doesNotThrow(() => click({ target }));
+    assert.doesNotThrow(() => actions.choose(choice));
     await new Promise(resolve => setImmediate(resolve));
-
-    assert.equal(removed, true, `${choice} must dismiss the banner`);
+    assert.equal(actions.banner, null, `${choice} must dismiss the banner`);
     assert.equal(window.__hundesalonCookieConsent.analytics, choice === 'accept');
     assert.equal(trackingScripts.length, choice === 'accept' ? 1 : 0);
     if (choice === 'accept') assert.match(trackingScripts[0].src, /googletagmanager\.com/);
+    actions.mountFooter();
+    actions.reopen();
+    actions.choose('necessary');
+    assert.equal(window.hundesalonTrackAdsConversion(), false);
   }
+});
+
+test('cookie consent rejects malformed, old and expired records and syncs storage clearing', async () => {
+  const page = await cookieHarness();
+  const valid = { essential: true, analytics: true, decidedAt: new Date().toISOString(), version: 2 };
+  for (const stored of ['{', ...[
+    { ...valid, version: 1 }, { ...valid, analytics: 1 }, { ...valid, essential: false },
+    { ...valid, decidedAt: '2021-01-01' }, { ...valid, decidedAt: '2999-01-01T00:00:00.000Z' },
+  ].map(value => JSON.stringify(value))]) {
+    page.sync(stored);
+    assert.ok(page.banner);
+    assert.equal(page.window.__hundesalonCanMeasure(), false);
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.trackingScripts.length, 0);
+  page.sync(JSON.stringify(valid));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.banner, null);
+  assert.equal(page.window.hundesalonTrackAdsConversion(), true);
+  page.sync(null);
+  assert.equal(page.window.hundesalonTrackAdsConversion(), false);
+  assert.ok(page.banner);
+  page.sync(JSON.stringify(valid));
+  page.advance(179);
+  assert.equal(page.window.__hundesalonCanMeasure(), true);
+  page.advance(2);
+  assert.equal(page.window.__hundesalonCanMeasure(), false);
+  assert.ok(page.banner);
+});
+
+test('cookie withdrawal during environment loading prevents tag injection', async () => {
+  let release;
+  const page = await cookieHarness({ loadEnv: () => new Promise(resolve => { release = resolve; }) });
+  page.choose('accept');
+  assert.equal(page.banner, null);
+  page.mountFooter();
+  page.reopen();
+  page.choose('necessary');
+  release({ MS_CLARITY_ID: 'test123' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.trackingScripts.length, 0);
+  assert.equal(page.window.hundesalonTrackAdsConversion(), false);
+});
+
+test('cookie withdrawal stops queued and loaded trackers, and reuses tags on renewed consent', async () => {
+  const page = await cookieHarness({ loadEnv: () => ({ MS_CLARITY_ID: 'test123', GA_MEASUREMENT_ID: 'G-TEST' }) });
+  const { window, trackingScripts } = page;
+  page.mountFooter();
+  page.choose('accept');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(trackingScripts.length, 2);
+  assert.equal(window.hundesalonTrackAdsConversion(), true);
+  const gtag = window.gtag;
+  page.reopen();
+  page.choose('necessary');
+  gtag('event', 'conversion');
+  assert.equal(window.hundesalonTrackAdsConversion(), false);
+  assert.equal(window['ga-disable-G-TEST'], true);
+  assert.equal(window.dataLayer.length, 1);
+  assert.equal(window.dataLayer[0][2].analytics_storage, 'denied');
+  assert.equal(window.clarity.q.at(-1)[0], 'stop');
+  trackingScripts[0].onload();
+  const clarity = [];
+  window.clarity = (...args) => clarity.push(args);
+  page.reopen();
+  page.choose('accept');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(trackingScripts.length, 2);
+  assert.equal(window['ga-disable-G-TEST'], false);
+  assert.equal(window.dataLayer.filter(args => args[0] === 'js').length, 1);
+  assert.equal(window.hundesalonTrackAdsConversion(), true);
+  page.sync(JSON.stringify({ ...window.__hundesalonCookieConsent, analytics: false }));
+  assert.equal(clarity.at(-2)[1].analytics_Storage, 'denied');
+  assert.equal(clarity.at(-1)[0], 'stop');
+  assert.equal(window.dataLayer.at(-1)[2].ad_storage, 'denied');
+  assert.equal(window.hundesalonTrackAdsConversion(), false);
+});
+
+test('cookie settings reopen inside the standalone shop footer in all locales', async () => {
+  for (const lang of ['de', 'en', 'ru', 'uk']) {
+    const page = await cookieHarness({ lang });
+    page.choose('necessary');
+    const settings = page.mountShop();
+    assert.equal(settings.type, 'button');
+    page.reopen();
+    assert.match(page.banner.innerHTML, /data-cookie-choice="accept"/);
+    page.choose('necessary');
+    assert.equal(page.banner, null);
+    page.reopen();
+    assert.match(page.banner.innerHTML, /data-cookie-choice="necessary"/);
+  }
+});
+
+test('cookie consent honors GPC and DNT without persisting or accepting an override', async () => {
+  const grant = JSON.stringify({ essential: true, analytics: true, decidedAt: new Date().toISOString(), version: 2 });
+  for (const [lang, navigator, stored, close] of [
+    ['de', { globalPrivacyControl: true }, null, 'Schließen'],
+    ['en', { doNotTrack: '1' }, grant, 'Close'],
+    ['ru', { globalPrivacyControl: true }, grant, 'Закрыть'],
+    ['uk', { doNotTrack: '1' }, null, 'Закрити'],
+  ]) {
+    const page = await cookieHarness({ lang, navigator, stored });
+    assert.ok(!page.banner);
+    assert.equal(page.window.__hundesalonCookieConsent.analytics, false);
+    page.mountFooter();
+    page.reopen();
+    assert.match(page.banner.innerHTML, /GPC.*DNT/);
+    assert.ok(page.banner.innerHTML.includes(close));
+    assert.doesNotMatch(page.banner.innerHTML, /data-cookie-choice="accept"/);
+    page.choose('accept');
+    page.choose('close');
+    page.sync(grant);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.writes, 0);
+    assert.equal(page.trackingScripts.length, 0);
+    assert.equal(page.window.hundesalonTrackAdsConversion(), false);
+  }
+});
+
+test('cookie consent releases only the failed tracker queue and retries after a new grant', async () => {
+  const page = await cookieHarness({ loadEnv: () => ({ MS_CLARITY_ID: 'test123', GA_MEASUREMENT_ID: 'G-TEST' }) });
+  const { window, trackingScripts } = page;
+  const other = { event: 'unrelated' };
+  window.dataLayer = [other];
+  page.mountFooter();
+  page.choose('accept');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(window.hundesalonTrackAdsConversion(), true);
+  const queue = window.clarity.q;
+  trackingScripts[0].onerror();
+  assert.deepEqual(window.dataLayer, [other]);
+  assert.equal(window.hundesalonTrackAdsConversion(), false);
+  assert.equal(window.__hundesalonAnalyticsReady, false);
+  assert.equal(window.__hundesalonClarityReady, true);
+  assert.ok(queue.length > 0);
+  trackingScripts[1].onerror();
+  assert.equal(queue.length, 0);
+  assert.equal(window.__hundesalonClarityReady, false);
+  page.reopen();
+  page.choose('necessary');
+  page.reopen();
+  page.choose('accept');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(trackingScripts.length, 4);
+  assert.equal(trackingScripts[0].src, trackingScripts[2].src);
+  assert.equal(trackingScripts[1].src, trackingScripts[3].src);
+  trackingScripts[0].onerror();
+  trackingScripts[1].onerror();
+  assert.equal(window.__hundesalonClarityReady, true);
+  assert.equal(window.hundesalonTrackAdsConversion(), true);
+  trackingScripts[3].onerror();
+  assert.equal(window.__hundesalonClarityReady, false);
+  assert.equal(window.hundesalonTrackAdsConversion(), true);
 });
 
 test('opening up the weather scene leaves the private lunar buffer untouched', async () => {

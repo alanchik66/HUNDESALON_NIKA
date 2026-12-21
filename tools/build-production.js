@@ -15,6 +15,7 @@ import { stripLocalDevRefreshBootstrap } from './lib/production-dev-refresh.mjs'
 import { stripOwnedSiteLoaderMarkup } from './lib/production-site-loader.mjs';
 import { stampWeatherRuntimeVersions } from './lib/weather-asset-versions.mjs';
 import { annotateLocalizedPages } from './lib/page-copy-build.mjs';
+import { inspectSiteMap } from './lib/localized-metadata.mjs';
 import { COPY_ENTRIES } from './lib/production-build-inputs.mjs';
 import { PREVIEW_BUILD_REFRESH_PATH, PREVIEW_BUILD_REFRESH_SCRIPT, PREVIEW_BUILD_VERSION } from './lib/preview-build-refresh.js';
 
@@ -237,6 +238,9 @@ if (skippedProductionPaths.size > 0) {
   console.log(`Skipped ${skippedProductionPaths.size} local/source-only production asset(s).`);
 }
 
+const metadata = inspectSiteMap(dist, { build: true });
+console.log(`Sitemap metadata checked for ${metadata.pages} pages, supplemented ${metadata.supplemented}.`);
+
 function minifyProductionAssets(directory) {
   for (const relativePath of PRODUCTION_MINIFY_ASSETS) {
     const target = path.join(directory, relativePath);
@@ -245,6 +249,7 @@ function minifyProductionAssets(directory) {
     let source = fs.readFileSync(target, 'utf8');
     if (relativePath === 'assets/js/site-shell.js') {
       source = minifyHeaderWeatherStyleTemplate(source).code;
+      source = minifyHeaderWeatherStyleTemplate(source, { target: 'HEADER_WEATHER_SKY_BACKDROP_STYLES' }).code;
     }
     const result = transformSync(source, {
       loader,

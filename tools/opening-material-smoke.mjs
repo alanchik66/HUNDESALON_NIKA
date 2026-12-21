@@ -301,7 +301,7 @@ try {
     await page.setViewportSize({ width, height: 844 });
     for (const locale of locales) {
       await page.goto(origin + '/' + locale + '/onlayn-bronirovanie');
-      const consent = page.locator('.cookie-consent button:visible').last();
+      const consent = page.locator('[data-cookie-choice="necessary"]:visible');
       if (await consent.count()) await consent.click();
       await page.locator('#open-booking-btn').click();
       await page.locator('#booking-modal[aria-hidden="false"]').waitFor();

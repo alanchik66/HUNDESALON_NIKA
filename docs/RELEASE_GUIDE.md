@@ -13,11 +13,19 @@ The requests “полный deploy”, “полный деплой” and “�
 6. Stage reviewed paths explicitly, inspect the staged diff, commit and push. Use the single deployment authority described below, then verify its exact commit and the served production assets.
 7. Save a dated release report with the commit, deployment URL, cleanup manifest, checks, actual review coverage and remaining external actions. Never present a successful build as proof of delivery, account setup or legal compliance.
 
+### Evidence required for every full deploy
+
+For every full deploy, apply the relevant methods from every repository in the current catalog. Compare the pinned sources with the implementation and [coverage map](RELEASE_METHODS.md). Review new, changed or missing projects before proceeding. Use the existing stack and preserve independent admin settings.
+
+For each source, record the method applied, the command or manual check performed, the observed result and a link to evidence from this run. Explain exclusions and label skipped tests, unavailable external checks and their impact separately. Matching revisions and the `adapted` flag establish scope only.
+
+Fix confirmed defects and rerun affected checks. Resolve required failures before publishing. Retain the `qa:max` results and browser evidence. After publication, verify the exact CI artifact on the main domain and inspect the watcher's public checks. Mark the release incomplete if required evidence is missing. Include unresolved items in the dated report and verify a single Nika journal entry.
+
 ### Reference methods
 
 The [haraldalder-vibemogger profile](https://github.com/haraldalder-vibemogger) supplies development methods, not runtime website dependencies. Apply them through the site's existing tools:
 
-The dated, commit-pinned review and integration boundaries are in [release-reference-methods.json](../config/release-reference-methods.json). The 2026-11-04 review covers all seven currently public projects. `npm run check:release-references` validates this local manifest during every quality gate; the profile-triggered discovery separately verifies that its catalog and HEADs are still current. A method marked `adapted` records a reviewed integration decision, not a claim that a particular release has passed its checks. Save actual command results and deployment evidence in the dated release report.
+See the [pinned sources](../config/release-reference-methods.json) and the [coverage map](RELEASE_METHODS.md). `npm run release:references` checks upstream revisions and then runs local controls. `npm run check:release-references` runs the offline controls and regression tests inside `validate`. Save the current command results separately. The production watcher checks the canonical artifact and then runs public SEO and security header checks. Inspect `output/release-references/public.json` for unknown account settings and indexing status. Record any missing external evidence in the release report. A matched revision alone cannot certify any of these results.
 
 | Project                                                                      | Application in this repository                                                                                                                                                             |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
