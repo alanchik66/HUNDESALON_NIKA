@@ -12,7 +12,7 @@
       "source": "src/scene.mjs",
       "output": "Scene3D-Cdhk74W6.mjs",
       "baselineSha256": "2bd48be805f56933124942a8164d7708543dccb268b5eccbd6525601e6fae09d",
-      "canonicalSha256": "e4f100a240cdf01b14609a0de20328acfcc63a9e5a13156510e152eb318a583f",
+      "canonicalSha256": "a333a625014fcd0b541b96fa0c0350bef86e664fc25be15ae27f71f416a32497",
       "recoveredNames": {
         "e": "toInteropDefault",
         "t": "getJsxRuntime",

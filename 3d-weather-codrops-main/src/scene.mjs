@@ -402,23 +402,44 @@ function ExternalPanelReady({ weatherData, onSceneReady, recoveryVersion }) {
   return null;
 }
 
-function useHeaderNativeRain(ref, enabled, returnMode = false) {
+function useHeaderNativeRain(ref, enabled, returnMode = false, expectRain = false) {
   const [ready, setReady] = React.useState(returnMode && enabled ? null : false);
   React.useEffect(() => {
     const region = enabled && ref.current?.closest('.weather-header-preview,.weather-header-dropdown > .weather-header-dropdown__scene');
-    if (!region) { setReady(false); return; }
+    // The host imports its rain controller after the first React commit. An
+    // absent attribute at that point is not a failed renderer. Keep the
+    // recovery layer until the controller responds or the deadline expires.
+    const report = value => setReady(expectRain ? { value } : value);
+    if (!region) { report(false); return; }
+    let waiting = expectRain;
+    let deadline;
+    const finish = value => {
+      waiting = false;
+      if (deadline !== undefined) clearTimeout(deadline);
+      deadline = undefined;
+      report(value);
+    };
     const sync = () => {
       const state = region.getAttribute('data-weather-native-rain');
-      if (returnMode && state === 'loading') { setReady(null); return; }
+      if (waiting && (!state || state === 'loading')) {
+        if (deadline === undefined) deadline = setTimeout(() => finish(false), 4000);
+        report(null);
+        return;
+      }
+      if (!expectRain && returnMode && state === 'loading') { report(null); return; }
       const ready = state === 'ready';
-      setReady(ready && (!returnMode || region.getAttribute('data-weather-native-precipitation') || 'rain'));
+      finish(ready && (!returnMode || region.getAttribute('data-weather-native-precipitation') || 'rain'));
     };
     sync();
     const observer = new MutationObserver(sync);
     observer.observe(region, { attributes: true, attributeFilter: ['data-weather-native-rain', 'data-weather-native-precipitation'] });
-    return () => observer.disconnect();
-  }, [ref, enabled, returnMode]);
-  return ready;
+    return () => {
+      observer.disconnect();
+      if (deadline !== undefined) clearTimeout(deadline);
+    };
+  }, [ref, enabled, returnMode, expectRain]);
+  // A dry-to-wet transition must not reuse the previous dry frame's false.
+  return expectRain ? ready?.value ?? null : typeof ready === 'object' ? null : ready;
 }
 
 // The rendered sky uses the solar clock, independently of the observation age.
@@ -2364,7 +2385,6 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
     let s = n && r === `header`,
       c = n && r === `header-panel`,
       rainRoot = React.useRef(null),
-      nativePrecipitation = useHeaderNativeRain(rainRoot, s || c, true),
       [l, u] = React.useState(!1),
       [d, p] = React.useState(null),
       h = React.useCallback(() => {
@@ -2394,6 +2414,8 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
     const appearance = s || c ? cloudMotion.resolveCloudAppearance(e) : undefined;
     const text = e?.current?.condition?.text;
     const kind = appearance && e ? weatherConditionType(text, e, appearance) : null;
+    const nativePrecipitation = useHeaderNativeRain(rainRoot, s || c, true,
+      Boolean(c && externalClouds && kind === 'rainy' && !t && e?.current));
     const weatherMotion = Boolean(!t && e && appearance && !appearance.clearSky &&
       (appearance.condition !== 'overcast' || kind === 'snowy') && (!externalClouds || kind === 'stormy' ||
         (kind === 'rainy' && !nativePrecipitation) || (kind === 'snowy' && nativePrecipitation !== 'mixed' && nativePrecipitation !== 'hail')));

@@ -251,6 +251,37 @@ test('the real React readiness hook defaults to legacy and restores it after a n
   hook({current:null},false);assert.equal(updates.at(-1),false);
 });
 
+test('managed rain waits for first handoff and still falls back on a stalled or failed layer',async()=>{
+  const h=regionFixture(),timers=new Map();
+  let state=false,cleanup,sync,id=0;
+  const React={useState:()=>[state,value=>{state=value;}],useEffect:callback=>{cleanup??=callback();}};
+  class Observer{constructor(callback){sync=callback;}observe(){}disconnect(){sync=null;}}
+  const hook=new Function('React','MutationObserver','setTimeout','clearTimeout',
+    `${declaration(await scene,'useHeaderNativeRain')};return useHeaderNativeRain;`)(
+    React,Observer,(fn,ms)=>{assert.equal(ms,4000);timers.set(++id,fn);return id;},key=>timers.delete(key)
+  );
+  const ref={current:{closest:()=>h.region}};
+  const render=()=>hook(ref,true,true,true);
+  assert.equal(render(),null,'a dry frame cannot start a second renderer');
+  h.attrs.set('data-weather-native-rain','loading');sync();
+  assert.equal(render(),null);
+  assert.equal(timers.size,1);
+  h.attrs.set('data-weather-native-rain','ready');sync();
+  assert.equal(render(),'rain');
+  assert.equal(timers.size,0);
+  h.attrs.delete('data-weather-native-rain');sync();
+  assert.equal(render(),false,'a failed working layer immediately uses the fallback');
+  cleanup();cleanup=null;state=null;
+  render();timers.values().next().value();
+  assert.equal(render(),false,'missing controller cannot leave the scene pending');
+  h.attrs.set('data-weather-native-rain','ready');sync();
+  assert.equal(render(),'rain','a late native handoff still works');
+  cleanup();cleanup=null;state=false;
+  h.attrs.clear();render();cleanup();
+  assert.equal(timers.size,0);
+  assert.equal(sync,null);
+});
+
 test('actual rainy and lightning React branches suppress only legacy rain after native readiness',async()=>{
   const text=await scene,WeatherRain=()=>{},WeatherClouds=()=>{},WeatherSnow=()=>{},WeatherLightning=()=>{};
   const jsxRuntime={jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};
