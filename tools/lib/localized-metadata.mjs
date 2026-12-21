@@ -1,20 +1,44 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import htmlhint from 'htmlhint';
 
 const origin = 'https://hundesalon-nika.com';
 const languages = ['de', 'en', 'ru', 'uk'];
 const brandImage = origin + '/assets/images/brand/social-preview-1200x630.png';
 
-// Inspect only the static document head, without running scripts or following URLs.
+// Read metadata from the head and check connection targets throughout the document.
+function inspectMarkup(html) {
+  const parser = new htmlhint.HTMLParser();
+  const tags = [];
+  const connections = [];
+  let headEnd = -1;
+  let inTitle = false;
+  let hasTitle = false;
+  parser.addListener('tagstart', ({ tagName, attrs }) => {
+    const type = tagName.toLowerCase();
+    if (type === 'title' && headEnd < 0) inTitle = true;
+    if (!['html', 'link', 'meta', 'script'].includes(type)) return;
+    const attributes = Object.fromEntries(attrs.map(({ name, value }) => [name.toLowerCase(), value.trim()]));
+    if (headEnd < 0 && type !== 'script') tags.push(attributes);
+    if (type === 'link' || type === 'script') connections.push({ ...attributes, type });
+  });
+  parser.addListener('text', ({ raw }) => {
+    if (inTitle && raw.trim()) hasTitle = true;
+  });
+  parser.addListener('tagend', ({ tagName, pos }) => {
+    const type = tagName.toLowerCase();
+    if (type === 'title' || type === 'head') inTitle = false;
+    if (type === 'head' && headEnd < 0) headEnd = pos;
+  });
+  parser.parse(html);
+  return { tags, connections, headEnd, hasTitle };
+}
+
 export function pageMetadata(html, url) {
   const { pathname } = new URL(url);
   const lang = pathname.split('/')[1];
-  const markup = html.replace(/<!--[\s\S]*?-->|(<script\b[^>]*>)[\s\S]*?<\/script>/gi, '$1');
-  const head = markup.split(/<\/head>/i, 1)[0];
-  const attributes = tag => Object.fromEntries(Array.from(tag.matchAll(
-    /\s([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+))/gs),
-    ([, key, double, single, plain]) => [key.toLowerCase(), (double ?? single ?? plain).trim()]));
-  const tags = Array.from(head.matchAll(/<(?:html|link|meta)\b[^>]*>/gi), ([tag]) => attributes(tag));
+  const { tags, connections, headEnd, hasTitle } = inspectMarkup(html);
+  if (headEnd < 0) throw Error('Missing head end in ' + pathname);
   const errors = [];
   function requireOne(name, matches, value) {
     if (matches.length !== 1 || matches[0] !== value) errors.push(name);
@@ -26,11 +50,10 @@ export function pageMetadata(html, url) {
     requireOne('hreflang ' + locale, tags.filter(t => t.rel === 'alternate' && t.hreflang === locale).map(t => t.href),
       origin + '/' + target + pathname.slice(3));
   }
-  if (!/<title>\s*[^<\s]/i.test(head) || !tags.some(t => t.name === 'description' && t.content)) errors.push('title or description');
+  if (!hasTitle || !tags.some(t => t.name === 'description' && t.content)) errors.push('title or description');
   if (tags.some(t => t.name === 'robots' && /\b(noindex|none)\b/i.test(t.content))) errors.push('noindex');
-  for (const [tag, type] of markup.matchAll(/<(link|script)\b[^>]*>/gi)) {
-    const { rel, href, src } = attributes(tag);
-    const script = type.toLowerCase() === 'script';
+  for (const { type, rel, href, src } of connections) {
+    const script = type === 'script';
     if (!script && !/^(?:preconnect|dns-prefetch|preload|modulepreload|prefetch)$/i.test(rel)) continue;
     const target = script ? src : href;
     if (target && /(^|\.)open-meteo\.com\.?$/i.test(new URL(target, url).hostname)) {
@@ -50,8 +73,7 @@ export function pageMetadata(html, url) {
   if (!meta('twitter:card')) additions.push('<meta name="twitter:card" content="summary_large_image">');
   if (!tags.some(t => t.rel === 'manifest')) additions.push('<link rel="manifest" href="/site.webmanifest">');
   if (!additions.length) return html;
-  if (!/<\/head>/i.test(html)) throw Error('Missing head end in ' + pathname);
-  return html.replace(/<\/head>/i, () => additions.join('\n    ') + '\n  </head>');
+  return html.slice(0, headEnd) + additions.join('\n    ') + '\n  ' + html.slice(headEnd);
 }
 
 export function inspectSiteMap(directory, { build = false } = {}) {

@@ -85,6 +85,20 @@ test('site metadata preserves manual cards, tolerates wrapped attributes and is 
   assert.equal(pageMetadata(read('ru/index.html'), home), read('ru/index.html'));
 });
 
+test('metadata insertion ignores head delimiters and links inside comments and script text', () => {
+  const url = home + 'prays-list';
+  const example = '<link rel="preconnect" href="https://api.open-meteo.com">';
+  const fixture = '<!-- </head> ' + example + ' -->\r\n<script>const sample = \'' + example + '\';</script >';
+  const source = read('ru/prays-list.html').replace('<head>', '<head>' + fixture);
+  const enriched = pageMetadata(source, url);
+  assert.ok(enriched.includes('<head>' + fixture));
+  assert.ok(enriched.indexOf('property="og:image"') > enriched.indexOf(fixture));
+  assert.equal(pageMetadata(enriched, url), enriched);
+  assert.throws(() => pageMetadata(source.replace('</body>',
+    '<script type="module" src="//www.clarity.ms/tag/probe"></script></body>'), url), /before choice/);
+  assert.throws(() => pageMetadata(read('ru/prays-list.html').replace('</head>', ''), url), /Missing head end/);
+});
+
 test('wrong canonicals, language links, noindex and early tracking connections block a release', () => {
   const source = read('ru/index.html');
   assert.throws(() => pageMetadata(source, home + 'other'), /canonical/);
