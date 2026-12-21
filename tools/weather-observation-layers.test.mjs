@@ -76,6 +76,7 @@ test('the weather endpoint cross-checks the station and satellite before changin
   const stamp = new Date(now).toISOString();
   const report = gzipSync(JSON.stringify({ type: 'Feature', properties: station(10550, 11400) }, null, 2) + '\n');
   let top, tau, client, cover = 100;
+  const secret = 'fixture-only-not-a-real-credential';
   t.mock.method(globalThis, 'fetch', async (href, options) => {
     const url = new URL(href);
     if (url.hostname === 'api.brightsky.dev' && url.pathname === '/current_weather') {
@@ -91,14 +92,15 @@ test('the weather endpoint cross-checks the station and satellite before changin
         : new Response('<a href="' + name('202612161303') + '">obs</a> 5000');
     }
     if (url.hostname === 'view.eumetsat.int') return satelliteSample(url, stamp, '', top);
-    if (url.hostname === 'anonymous.api.dataplatform.knmi.nl' && tau) {
+    if (url.hostname === 'api.dataplatform.knmi.nl' && tau) {
+      assert.equal(options.headers.Authorization, secret);
       client = options.headers['User-Agent'];
       return Response.json(cppSample({ tau }));
     }
     return new Response(null, { status: 503 });
   });
   const request = async () => {
-    const response = await onRequest({ request: new Request(
+    const response = await onRequest({ env: { KNMI_WMS_API_KEY: secret }, request: new Request(
       'https://hundesalon-nika.com/api/weather?latitude=51.68&longitude=7.82&timezone=Europe/Berlin') });
     assert.equal(response.status, 200);
     return response.json();
@@ -275,6 +277,27 @@ test('night uses simultaneous MSG mask and height, never daylight optics or a su
   assert.equal(empty.top, null);
 });
 
+test('absent or blank WMS key skips KNMI without disabling EUMETSAT', async t => {
+  const requests = [];
+  const stamp = new Date(now).toISOString();
+  t.mock.method(globalThis, 'fetch', async href => {
+    const url = new URL(href);
+    requests.push(url.hostname);
+    return satelliteSample(url, stamp);
+  });
+  const cacheCalls = [];
+  const reports = { read: key => cacheCalls.push(key), write: key => cacheCalls.push(key) };
+  for (const key of [undefined, '', '  ']) {
+    const result = await loadCloudSatellite(coords, true, now, 'Weather', reports, key);
+    assert.ok(result.top.topKm > 9);
+    assert.ok(result.type);
+    assert.equal(result.pixel, undefined);
+  }
+  assert.ok(requests.length > 0);
+  assert.ok(requests.every(host => host === 'view.eumetsat.int'));
+  assert.equal(cacheCalls.length, 0);
+});
+
 test('registered WMS uses one private header only and the same cell for nearby places', async t => {
   const values = new Map(), requests = [];
   const reports = {
@@ -359,7 +382,7 @@ test('KNMI respects the longer delay and bounds malformed reset times', async t 
     } });
   });
   const point = minutes => loadCloudSatellite({ ...coords, longitude: 8 + minutes * .01 }, true,
-    now + minutes * 60_000, 'Weather', reports);
+    now + minutes * 60_000, 'Weather', reports, 'fixture-only');
   await point(0);
   await point(14);
   assert.equal(requests, 1);
@@ -379,7 +402,7 @@ test('KNMI backs off across new locations during successive server outages', asy
     return new Response(null, { status: 502 });
   });
   const point = (index, seconds) => loadCloudSatellite({ ...coords, longitude: 7.8 + index * .02 }, true,
-    now + seconds * 1000, 'Weather', reports);
+    now + seconds * 1000, 'Weather', reports, 'fixture-only');
   await point(0, 0);
   await point(1, 59);
   assert.equal(requests, 1);
