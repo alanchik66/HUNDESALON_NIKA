@@ -205,8 +205,12 @@
     const next = document.createElement('button');
     const counter = document.createElement('output');
     previous.type = next.type = 'button';
-    previous.textContent = '‹';
-    next.textContent = '›';
+    for (const [button, direction] of [[previous, 'left'], [next, 'right']]) {
+      const arrow = document.createElement('span');
+      arrow.className = 'site-icon-arrow site-icon-arrow-' + direction;
+      arrow.setAttribute('aria-hidden', 'true');
+      button.appendChild(arrow);
+    }
     previous.setAttribute('aria-label', navigationCopy[0]);
     next.setAttribute('aria-label', navigationCopy[1]);
     counter.setAttribute('aria-live', 'polite');

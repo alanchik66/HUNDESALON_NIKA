@@ -7,6 +7,9 @@ const smooth = value => { const t = clamp(value, 0, 1); return t * t * t * (t * 
 const WIND_RESPONSE_SECONDS = 6;
 const SKY_ELEVATION = Math.PI / 4;
 const SKY_VERTICAL_PROJECTION = Math.sin(SKY_ELEVATION);
+// A shallow view towards the horizon foreshortens travel along the line of
+// sight. Keep the 45° lighting, lateral scale and physical wind unchanged.
+const HORIZON_DEPTH_SCALE = .25;
 const CLOUD_HEIGHTS_METRES = [850, 3000, 7000];
 // Representative heights above ground in MET Norway's low/mid/high bands.
 // The virtual view is tilted 45° with a 46° horizontal field of view.
@@ -309,7 +312,8 @@ function cloudLayerVelocity(report, band) {
   if (!Number.isFinite(span) || span <= 0) return null;
   const angle = bearing * Math.PI / 180;
   const metresPerSecond = speed / 3.6;
-  return { cross: -metresPerSecond * Math.sin(angle), depth: metresPerSecond * Math.cos(angle), span };
+  const depth = metresPerSecond * Math.cos(angle);
+  return { cross: -metresPerSecond * Math.sin(angle), depth, span, depthProjected: depth / span * HORIZON_DEPTH_SCALE };
 }
 
 function visibleCloudWind(report, index, appearance, velocity) {
@@ -339,7 +343,7 @@ export function cloudProjectionScale() {
 /** Low, middle and high model wind reports, each at its supplied altitude above ground. */
 export function advanceCloudLayerFlow(flow, now, reports, { continuous = false, surfaceSpeed, appearance } = {}) {
   const tracks = flow.windTracks ??= Array.from({ length: 3 }, () => ({
-    crossMetres: 0, depthMetres: 0, crossProjected: 0, depthProjected: 0,
+    crossMetres: 0, depthMetres: 0, crossProjected: 0, depthProjected: 0, perspective: 0,
   }));
   const dt = cloudTimeStep(flow, now, continuous);
   const layers = Array.isArray(reports) && reports.length === tracks.length ? reports : null;
@@ -352,7 +356,7 @@ export function advanceCloudLayerFlow(flow, now, reports, { continuous = false, 
     // per second, even when no simulation time has elapsed yet.
     track.rate = velocity ? {
       crossMps: velocity.cross,
-      crossProjected: velocity.cross / velocity.span, depthProjected: velocity.depth / velocity.span,
+      crossProjected: velocity.cross / velocity.span, depthProjected: velocity.depthProjected,
     } : null;
     if (!dt || !velocity) continue;
     const { span } = velocity;
@@ -361,7 +365,8 @@ export function advanceCloudLayerFlow(flow, now, reports, { continuous = false, 
     track.depthMetres += depth;
     // Integrate the projection at the height of each report. Height updates do not rescale old travel.
     track.crossProjected += cross / span;
-    track.depthProjected += depth / span;
+    track.depthProjected += velocity.depthProjected * dt;
+    track.perspective += depth / span;
   }
   // With no usable wind for the visible clouds, surface wind can only
   // modulate local deformation. It never sets a layer's direction or speed.
@@ -390,11 +395,102 @@ export function sampleCloudAdvection(flow, center, margin, depth = 1, band = 0) 
 
 export function sampleCloudVerticalAdvection(flow, center, margin, heightToWidth, depth = 1, band = 0) {
   if (!(heightToWidth > 0)) return center;
-  // Project along-view travel onto the tilted camera plane. Use the same
-  // focal length and width scale for both axes before normalizing by height.
-  const alongView = flow.windTracks ? flow.windTracks[band]?.depthProjected ?? 0 : cloudScreenDistance(flow.depthMetres ?? 0, band);
+  // The layered flow already includes horizon foreshortening. Single-wind
+  // fallback scenes have only metres, so apply it here for those scenes.
+  const alongView = flow.windTracks ? flow.windTracks[band]?.depthProjected ?? 0
+    : cloudScreenDistance(flow.depthMetres ?? 0, band) * HORIZON_DEPTH_SCALE;
   const offset = -alongView * SKY_VERTICAL_PROJECTION * depth / heightToWidth;
   return wrapCloudTrack(center, margin, offset);
+}
+
+// A full middle deck can transmit diffuse daylight. A cloud-type RGB is
+// qualitative evidence only, never a measurement of optical thickness.
+export function cloudVeilLight(weather, appearance, sun, time) {
+  const meta = weather?.weatherMeta;
+  const station = meta?.cloudObservation;
+  if (appearance?.stratus !== 1 || appearance.profile !== 'layered' || appearance.bandCoverage?.[0] !== 0 ||
+      !Number.isFinite(sun?.azimuthDeg) || !(sun.elevationDeg > 4) || !Number.isFinite(time) ||
+      Number.isFinite(meta?.appearanceTimeMs) || !(meta?.weatherCode >= 1 && meta.weatherCode <= 3) ||
+      !(station?.baseMeters >= 2000 && station.baseMeters < 6000) || weather.current?.precip_mm > 0) return null;
+  const { type, top, mask, pixel } = meta.satelliteClouds || {};
+  const fresh = sample => {
+    const t = Date.parse(sample?.time);
+    return time >= t && time - t <= 30 * 60000 && Math.abs(t - meta.observedAt) <= 20 * 60000;
+  };
+  if (!Number.isFinite(meta.observedAt) || Math.abs(time - meta.observedAt) > 60 * 60000 ||
+      (fresh(top) && top.topKm < 5) || (fresh(pixel) && Number.isFinite(pixel.topMeters) && pixel.topMeters < 5000)) return null;
+  const low = meta.cloudLayers?.low;
+  if (Number.isFinite(low) && low > 20) return null;
+  const measured = fresh(pixel) && pixel.source === 'knmi-mtg-cpp' && pixel.cloudy === true &&
+    Number.isFinite(pixel.opticalThickness) && pixel.opticalThickness > 0 &&
+    Number.isFinite(pixel.solarZenithDeg) && pixel.solarZenithDeg >= 0 && pixel.solarZenithDeg < 84;
+  const evidence = measured ? pixel : type;
+  if (!measured && !(fresh(type) && type.source === 'eumetsat-fci-cloudtype' && type.thinIceSignal === true &&
+      Number.isFinite(low) && low <= 10 && Math.abs(time - Date.parse(meta.cloudLayers.validTime)) <= 3600000)) return null;
+  if ([pixel, mask].some(sample => fresh(sample) && sample.cloudy === false &&
+      Date.parse(sample.time) >= Date.parse(evidence.time))) return null;
+  const height = sun.elevationDeg;
+  const path = Math.max(.12, Math.sin(height * Math.PI / 180));
+  // Approximate the slant path, then compress contrast for display. The
+  // RGB-only case has no measured transmission and uses a visual weight.
+  const transmission = measured ? Math.exp(-pixel.opticalThickness / path) : null;
+  const clarity = Number.isFinite(weather.current?.vis_km) ? smooth((weather.current.vis_km - 2) / 10) : 1;
+  const strength = smooth((height - 4) / 8) * clarity * (measured ? Math.sqrt(transmission) : .74);
+  if (!(strength > .01)) return null;
+  return {
+    x: .5 - .24 * Math.sin(sun.azimuthDeg * Math.PI / 180),
+    y: .68 - .0048 * height,
+    strength,
+  };
+}
+
+// A restored document can keep an old IntersectionObserver result while
+// WebKit has suspended the frame callbacks. Recheck the visible weather frame,
+// not the oversized artwork, and let the observer refine ancestor clipping.
+function watchCloudFrame(document, target, setVisible) {
+  const view = document.defaultView;
+  let pageHidden = false;
+  const observer = view.IntersectionObserver && new view.IntersectionObserver(entries => {
+    if (pageHidden || document.hidden) return;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      if (entries[i].target !== target) continue;
+      setVisible(entries[i].isIntersecting);
+      break;
+    }
+  });
+  const visibility = () => {
+    if (pageHidden || document.hidden) return setVisible(false);
+    if (!observer) return setVisible(true);
+    observer.takeRecords?.();
+    observer.unobserve?.(target);
+    observer.observe(target);
+    const rect = target.getBoundingClientRect();
+    const viewport = view.visualViewport;
+    const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0;
+    const right = left + (viewport?.width ?? view.innerWidth ?? Infinity);
+    const bottom = top + (viewport?.height ?? view.innerHeight ?? Infinity);
+    const x = rect.left ?? 0, y = rect.top ?? 0;
+    setVisible(rect.width > 0 && rect.height > 0 && x < right && x + rect.width > left && y < bottom && y + rect.height > top);
+  };
+  const hide = () => { pageHidden = true; setVisible(false); };
+  const show = event => {
+    if (!pageHidden && !event?.persisted) return;
+    // A cached document can retain the frame handle without its callback.
+    // Drop that handle without integrating the time spent in the cache.
+    if (!pageHidden) setVisible(false, true);
+    pageHidden = false;
+    visibility();
+  };
+  observer?.observe(target);
+  document.addEventListener('visibilitychange', visibility);
+  view.addEventListener('pagehide', hide);
+  view.addEventListener('pageshow', show);
+  return () => {
+    observer?.disconnect();
+    document.removeEventListener('visibilitychange', visibility);
+    view.removeEventListener('pagehide', hide);
+    view.removeEventListener('pageshow', show);
+  };
 }
 
 /** Keep the same wind integration for the live compact widget and forecast hero. */
@@ -422,9 +518,10 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
   const variant = panel ? 'menu' : compact ? 'compact' : 'scene';
   const seed = cloudSeed([latitude, longitude, cloudCompositionDay(weather), panel ? 13 : 7]);
   const flow = sharedCloudFlow(scope, cloudMotionNow(view));
-  const reduced = view.matchMedia?.('(prefers-reduced-motion: reduce)') || { matches: false };
+  const reduced = view.__nikaWeatherMotionMedia || view.matchMedia?.('(prefers-reduced-motion: reduce)') || { matches: false };
   let visible = true, paused = true, disposed = false, failed = false, painted = false;
   let raf = 0, last = null, light, litAt, projectionScale, paintCost = 0, bitmapFallback;
+  let skyFraction = 1, skyLeft = 0, skyWidth = 1;
   canvas.setAttribute('data-weather-procedural-cloud', variant);
   canvas.setAttribute('aria-hidden', 'true');
   canvas.style.cssText = 'position:absolute!important;pointer-events:none;display:block';
@@ -474,21 +571,34 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
     const time = Number.isFinite(forecastTime) ? forecastTime : now();
     const lightMoment = Math.floor(time / 20000);
     if (!light || lightMoment !== litAt) {
+      const solar = astronomy?.solarPosition(time, latitude, longitude);
+      const timeline = Number.isFinite(forecastTime) ? null : host?.__weatherSolarPresentation?.sun?.timeline;
+      const lighting = astronomy?.solarLightingPosition?.(solar, time, latitude, longitude, timeline) ?? solar;
+      const layers = Number.isFinite(forecastTime) ? weather.weatherMeta.forecastCloudLayers : weather?.weatherMeta?.cloudLayers;
+      const twilight = astronomy?.solarTwilight?.(lighting, {
+        mode: appearance.condition, starCloudCover: appearance.coverage / 100,
+        lowCloudCover: appearance.bandCoverage?.[0] ?? layers?.low,
+        visibilityKm: weather?.current?.vis_km,
+        columnOpticalThickness: Number.isFinite(forecastTime) ? null : weather?.weatherMeta?.skyOpticalThickness,
+      });
       light = renderer.proceduralCloudLight(
-        astronomy?.solarPosition(time, latitude, longitude),
+        solar,
         astronomy?.moonPosition(time, latitude, longitude),
         weather?.current?.is_day === 0,
+        twilight,
       );
+      const veil = cloudVeilLight(weather, appearance, solar, time);
+      if (veil) light.veil = { ...veil, x: skyLeft + veil.x * skyWidth };
       litAt = lightMoment;
     }
     const started = cloudMotionNow(view);
     try {
       const options = {
         appearance, seed, time: flow.elapsed - flow.origin, tracks: flow.windTracks, light, variant,
-        projectionScale, extraMixing: flow.extraMixing, preview: !painted, replace: true,
+        projectionScale, skyFraction, extraMixing: flow.extraMixing, preview: !painted, replace: true,
         compositor, requestedAt: view.performance?.now(), budget: host?.dataset?.weatherPerformance,
       };
-      if (!painted && painter.prepare?.(canvas, context, canvas.width, canvas.height, options, revealClouds)) return;
+      if (!painted && painter.prepare?.(canvas, context, canvas.width, canvas.height, options, revealClouds, useFallback)) return;
       if (!painter.paint(context, canvas.width, canvas.height, options)) { useFallback(); return; }
     } catch { useFallback(); return; }
     paintCost += ((cloudMotionNow(view) - started) * 1000 - paintCost) * 0.25;
@@ -522,6 +632,10 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
     let redraw = !painted;
     if (show) {
       projectionScale = cloudProjectionScale(appearance);
+      // The solid ceiling extends behind the scrolling panel. Keep its sunlit
+      // horizon in the visible sky above the search and forecast controls.
+      const heroHeight = ceiling && panel?.querySelector('.weather-header-dropdown__hero')?.getBoundingClientRect?.().height;
+      skyFraction = headerCeiling ? .68 : heroHeight > 0 ? Math.min(1, heroHeight / height) : 1;
       // Resolve the menu at display density including fine cloud edges on high-DPI phones.
       // Portrait ceilings need height, wide headers need width. Bound total
       // work rather than forcing a tall sky into a landscape texture.
@@ -544,8 +658,18 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
       // The curtain translates the preview, but not its host. Measure each
       // offset inside its own frame so closing mid-transition never bakes
       // the curtain's travel into the canvas position.
+      // In a wide header the sky spans the navigation, but the solar lane
+      // belongs to the widget. Use its stationary host, never its animated offset.
+      const hostRect = headerCeiling && host.getBoundingClientRect();
+      if (hostRect?.width && visibleBounds.width) {
+        const left = (hostRect.left - visibleBounds.left) / width;
+        const span = hostRect.width / width;
+        if (skyLeft !== left || skyWidth !== span) litAt = undefined;
+        skyLeft = left;
+        skyWidth = span;
+      }
       const top = headerCeiling
-        ? (visibleBounds.top - host.getBoundingClientRect().top) + (compact.getBoundingClientRect().top - bounds.top)
+        ? (visibleBounds.top - hostRect.top) + (compact.getBoundingClientRect().top - bounds.top)
         : visibleBounds.top - bounds.top;
       surface.style.setProperty('top', `${top}px`, 'important');
       surface.style.setProperty('height', `${height}px`, 'important');
@@ -555,6 +679,7 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
         paused = false;
         last = null;
         flow.time = cloudMotionNow(view);
+        compositor?.resume?.();
       }
       if (!raf) raf = view.requestAnimationFrame(tick);
       if (redraw) painter.schedule(canvas, paint, { firstFrame: !painted });
@@ -575,17 +700,16 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
   const resize = view.ResizeObserver && new view.ResizeObserver(sync);
   resize?.observe(container);
   if (frame !== container) resize?.observe(frame);
-  const intersection = view.IntersectionObserver && new view.IntersectionObserver(entries => {
-    // One callback may include both hiding and reopening the same frame.
-    if (!entries.length) return;
-    visible = entries[entries.length - 1].isIntersecting;
+  // The collapsed header keeps its reveal strip on screen. Size the sky to
+  // the full header, but stop its motion when the preview leaves the viewport.
+  const unwatch = watchCloudFrame(document, headerCeiling ? compact : frame, (shown, staleClock) => {
+    if (staleClock) paused = true;
+    visible = shown;
     sync();
   });
-  intersection?.observe(frame);
   const curtain = compact && host && view.MutationObserver ? new view.MutationObserver(sync) : null;
   curtain?.observe(host, { attributes: true, attributeFilter: ['data-weather-curtain-open'] });
   if (reduced.addEventListener) reduced.addEventListener('change', sync); else reduced.addListener?.(sync);
-  document.addEventListener('visibilitychange', sync);
   view.addEventListener('resize', sync, { passive: true });
   sync();
   return {
@@ -594,10 +718,9 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
       painter.cancel(canvas);
       if (raf) view.cancelAnimationFrame(raf);
       resize?.disconnect();
-      intersection?.disconnect();
+      unwatch();
       curtain?.disconnect();
       if (reduced.removeEventListener) reduced.removeEventListener('change', sync); else reduced.removeListener?.(sync);
-      document.removeEventListener('visibilitychange', sync);
       view.removeEventListener('resize', sync);
       clearReady();
       bitmapFallback?.dispose();
@@ -663,7 +786,8 @@ function moveCloudRegions(bank, elapsed) {
 
 export function sampleCloudLayer(flow, seed, _margin = .35, output = {}, band = 0) {
   const time = flow.elapsed - (flow.origin ?? 0);
-  const alongView = flow.windTracks ? flow.windTracks[band]?.depthProjected ?? 0 : cloudScreenDistance(flow.depthMetres ?? 0, band);
+  // Apparent size still responds to the full change in distance.
+  const alongView = flow.windTracks ? flow.windTracks[band]?.perspective ?? 0 : cloudScreenDistance(flow.depthMetres ?? 0, band);
   const perspective = Math.tanh(alongView);
   // Bound the depth and volume change independently of the continuous screen track.
   output.x = 0;
@@ -811,9 +935,9 @@ export function createFallbackCloudMotion(container, weather) {
     };
   });
   const bandStates = flow.bands ||= [];
-  const motion = view.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const motion = view.__nikaWeatherMotionMedia || view.matchMedia?.('(prefers-reduced-motion: reduce)');
   let disposed = false, raf = 0, width = 0, viewportWidth = 0, height = 0, frameOffset = 0, visible = true;
-  let resizeObserver, intersectionObserver;
+  let resizeObserver, unwatch;
   const textures = new Map(), decoded = new Map();
   const urlValue = texture => `url("${texture.src}")`;
   const hidden = () => document.hidden || container.isConnected === false;
@@ -839,8 +963,9 @@ export function createFallbackCloudMotion(container, weather) {
     const start = cloudTransform(left, top, bank.mirror, volume);
     node.style.setProperty('transform', start);
     if (!bank.velocity || typeof node.animate !== 'function' || !visible || motion?.matches) return;
-    const { cross, depth, span } = bank.velocity;
-    const speedX = cross / span * viewportWidth * scale, speedY = -depth / span * SKY_VERTICAL_PROJECTION * viewportWidth * scale;
+    const { cross, depthProjected, span } = bank.velocity;
+    const speedX = cross / span * viewportWidth * scale;
+    const speedY = -depthProjected * SKY_VERTICAL_PROJECTION * viewportWidth * scale;
     // End the compositor track before the sprite wraps, beyond the visible sky.
     const duration = Math.min(CLOUD_TRACK_SECONDS,
       secondsToCloudEdge(drift, horizontalMargin, speedX / width),
@@ -908,12 +1033,12 @@ export function createFallbackCloudMotion(container, weather) {
   }
   function dispose() {
     if (disposed) return;
-    disposed = true; stop(); resizeObserver?.disconnect(); intersectionObserver?.disconnect();
+    disposed = true; stop(); resizeObserver?.disconnect(); unwatch?.();
     for (const bank of profiles) {
       for (const region of bank.regions) region.animation?.cancel();
     }
     for (const texture of textures.values()) texture.onload = texture.onerror = null;
-    document.removeEventListener('visibilitychange', sync); view.removeEventListener('resize', sync);
+    view.removeEventListener('resize', sync);
     if (motion?.removeEventListener) motion.removeEventListener('change', sync); else motion?.removeListener?.(sync);
   }
   try {
@@ -969,18 +1094,10 @@ export function createFallbackCloudMotion(container, weather) {
       resizeObserver.observe(container);
       if (visibleFrame) resizeObserver.observe(visibleFrame);
     }
-    if (view.IntersectionObserver) {
-      // The oversized decorative layer is clipped and masked independently of the visible weather frame.
-      const sightline = visibleFrame ?? container;
-      intersectionObserver = new view.IntersectionObserver(entries => {
-        const entry = entries.find(item => item.target === sightline);
-        if (!entry) return;
-        visible = entry.isIntersecting;
-        sync();
-      });
-      intersectionObserver.observe(sightline);
-    }
-    document.addEventListener('visibilitychange', sync);
+    unwatch = watchCloudFrame(document, visibleFrame ?? container, shown => {
+      visible = shown;
+      sync();
+    });
     view.addEventListener('resize', sync, { passive: true });
     if (motion?.addEventListener) motion.addEventListener('change', sync); else motion?.addListener?.(sync);
     sync();

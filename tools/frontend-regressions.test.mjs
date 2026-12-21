@@ -504,7 +504,11 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
       const properties = new Map(), classes = new Set();
       return {
         properties, classes, isConnected: false,
-        style: { setProperty: (name, value) => properties.set(name, value), removeProperty: name => properties.delete(name) },
+        style: {
+          getPropertyValue: name => properties.get(name) ?? '',
+          setProperty: (name, value) => properties.set(name, value),
+          removeProperty: name => properties.delete(name),
+        },
         classList: {
           toggle(name, active) { if (active) classes.add(name); else classes.delete(name); },
           remove(...names) { names.forEach(name => classes.delete(name)); },
@@ -520,6 +524,7 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
     const timeline = { nightProgress: 0.4, videoDurationSec: 458.233333 };
     const presentation = { starOpacity, dominantKind: 'moon', moon: { active: true, timeline, dropdownLayout: { variant: 'dropdown' } } };
     const host = {
+      ...element(),
       isConnected: true,
       dataset: { weatherMounted: 'true', weatherExpanded: 'true', weatherCloud: String(cloud), weatherCode: String(code) },
       presentation, selectedForecast,
@@ -1989,6 +1994,7 @@ test('burger menu restores its invoker after pointer or keyboard Escape without 
       }
       setAttribute(name, value) { this.attributes.set(name, String(value)); }
       getAttribute(name) { return this.attributes.get(name); }
+      appendChild(child) { this.children.push(child); return child; }
       querySelectorAll() { return this.children; }
       querySelector() { return this.children[0] || null; }
       closest(selector) { return selector === 'a[href]' && this.attributes.has('href') ? this : null; }
@@ -2004,6 +2010,7 @@ test('burger menu restores its invoker after pointer or keyboard Escape without 
         if (value && this.contains(document.activeElement)) document.activeElement = document.body;
       }
     }
+    document.createElement = tag => new MenuElement(tag);
     document.body = new MenuElement('body');
     document.activeElement = document.body;
     document.documentElement = { scrollTop: 0 };
@@ -2609,7 +2616,9 @@ test('home pages render one testimonial section with three localized cards', asy
 });
 
 test('price sections follow content height without empty viewport reserves', async () => {
-  const styles = await readFile(path.join(root, 'assets/css/page-modules.css'), 'utf8');
+  const styles = (await Promise.all(['page-modules', 'price-booking-flow'].map(name =>
+    readFile(path.join(root, 'assets/css', name + '.css'), 'utf8')
+  ))).join('\n');
 
   assert.match(
     styles,
@@ -2653,7 +2662,9 @@ test('every localized price page keeps selection and booking inside one modal', 
 });
 
 test('price cards equalize within responsive content grids', async () => {
-  const styles = await readFile(path.join(root, 'assets/css/page-modules.css'), 'utf8');
+  const styles = (await Promise.all(['page-modules', 'price-booking-flow'].map(name =>
+    readFile(path.join(root, 'assets/css', name + '.css'), 'utf8')
+  ))).join('\n');
   const source = await readFile(path.join(root, 'assets/js/price-page.js'), 'utf8');
 
   assert.match(

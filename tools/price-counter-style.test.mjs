@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 test('breed counter uses compact supporting typography at every breakpoint', () => {
-  const css = readFileSync(new URL('../assets/css/style.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../assets/css/price-booking-flow.css', import.meta.url), 'utf8');
   const blocks = [...css.matchAll(/body\.price-page \.price-page-hero\[data-price-hero\] \.price-breed-search__result-count\s*\{([^}]+)\}/g)].map(match => match[1]);
   assert.equal(blocks.length, 3);
   assert.match(blocks[0], /font-family:\s*var\(--font-body\)/);

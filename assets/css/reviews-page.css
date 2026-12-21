@@ -473,3 +473,57 @@
     transform: translateX(130%);
   }
 }
+
+/* Keep the QR image on its own white backing in both themes. */
+body.light.reviews-page {
+  --reviews-gold: var(--soft-link);
+  --reviews-gold-bright: var(--soft-link);
+  --reviews-text: var(--soft-ink);
+  --reviews-border: transparent;
+  --reviews-shadow: var(--soft-raised);
+  --reviews-surface: var(--soft-surface);
+}
+
+body.light .reviews-shell :is(.reviews-hero__steps, .reviews-hero__lead, .reviews-form__lead, .reviews-qr-card__caption,
+  .reviews-qr-card__hint, .reviews-note__text, .review-rating__summary, .reviews-followup__text, .review-channel-card__text, .reviews-note__list) {
+  color: var(--soft-muted);
+}
+
+body.light .reviews-shell :is(.reviews-qr-card__badge, .reviews-link--secondary, .review-channel-card__icon) {
+  background: var(--soft-surface);
+  color: var(--soft-ink);
+  border-color: transparent;
+  box-shadow: var(--soft-control);
+}
+
+body.light .reviews-shell :is(.btn-google, button[type='submit']) {
+  background: var(--soft-fill);
+  color: var(--soft-ink);
+  border-radius: 999px;
+  box-shadow: var(--soft-glow);
+}
+
+body.light .reviews-form :is(input:not([type='radio']), textarea) {
+  background: var(--soft-surface);
+  border-color: transparent;
+  box-shadow: var(--soft-inset);
+  color: var(--soft-ink);
+  font-family: var(--soft-font);
+}
+
+body.light .review-rating__label {
+  color: #64746c;
+}
+
+body.light .review-rating__label:hover,
+body.light .review-rating__label:hover ~ .review-rating__label,
+body.light .review-rating__input:checked + .review-rating__label,
+body.light .review-rating__input:checked + .review-rating__label ~ .review-rating__label {
+  color: var(--soft-link);
+  background: var(--soft-surface);
+  box-shadow: var(--soft-inset);
+}
+
+body.light .review-rating__input:focus-visible + .review-rating__label {
+  outline: 2px solid var(--soft-link);
+}

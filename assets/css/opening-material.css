@@ -33,11 +33,14 @@ html.booking-opening-notice-open :is(body, .site-scroll-root) {
 }
 
 body.light .booking-opening-notice {
-  --booking-notice-gold: #684b19;
-  --booking-notice-border: rgb(110 79 31 / 34%);
-  --booking-notice-control: rgb(80 117 91 / 12%);
-  background: linear-gradient(145deg, rgb(249 250 235 / 99%), rgb(224 237 221 / 99%));
-  color: #20372a;
+  --booking-notice-gold: var(--soft-ink);
+  --booking-notice-border: transparent;
+  --booking-notice-control: var(--soft-surface);
+
+  background: var(--soft-surface);
+  box-shadow: var(--soft-raised);
+  color: var(--soft-ink);
+  font-family: var(--soft-font);
 }
 
 .booking-opening-notice::backdrop {
@@ -504,4 +507,33 @@ dialog.booking-opening-notice.opening-portrait { font: 1rem/1.5 system-ui, sans-
     --notice-gap: clamp(4px, 4dvh - 9px, 10px);
     grid-template-columns: minmax(0, 1fr) clamp(324px, 65vw, 450px);
   }
+}
+
+body.light dialog.booking-opening-notice.opening-portrait[open] {
+  background: var(--soft-surface);
+  color: var(--soft-ink);
+}
+
+body.light :is(.services-grid[data-service-glass] > .service-card, .opening-card, #material-preview)[data-opening-material] {
+  --opening-fill: var(--soft-surface);
+  --opening-blur: none;
+
+  background: var(--soft-surface);
+}
+
+body.light .opening-portrait .opening-card {
+  box-shadow: var(--soft-raised);
+}
+
+body.light .opening-portrait .opening-content > p {
+  background: none;
+  color: var(--soft-muted);
+  -webkit-text-fill-color: currentcolor;
+}
+
+body.light .opening-portrait .opening-button-contour .nav-main > a {
+  color: var(--soft-ink);
+  background: var(--soft-surface);
+  box-shadow: var(--soft-control);
+  border-radius: 999px;
 }

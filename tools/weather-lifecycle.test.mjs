@@ -1263,6 +1263,34 @@ test('the widget starts its meteor loader with a silent busy marker', () => {
   assert.match(container.innerHTML, /aria-busy="true"/);
 });
 
+test('ordinary URLs keep the weather scene live without changing the user motion preference', () => {
+  const context = vm.createContext({ startHeaderWeatherMeteorScenes() {} });
+  vm.runInContext(declaration('prepareHeaderWeatherLoadingState'), context);
+  for (const [hostname, search] of [
+    ['preview.hundesalon-nika.com', ''],
+    ['127.0.0.1', ''],
+    ['hundesalon-nika.com', ''],
+    ['preview.hundesalon-nika.com', '?scroll-fps=2'],
+    ['preview.hundesalon-nika.com', '?weather-motion=full'],
+  ]) {
+    const system = { matches: true };
+    const matchMedia = () => system;
+    const view = { location: { hostname, search }, matchMedia };
+    const existing = { querySelector: () => existing };
+    const host = { ownerDocument: { defaultView: view }, dataset: {}, shadowRoot: existing };
+    context.prepareHeaderWeatherLoadingState(host);
+    const policy = view.__nikaWeatherMotionMedia;
+    assert.equal('weatherFullMotion' in host.dataset, true);
+    assert.equal(policy.matches, false);
+    assert.equal(view.matchMedia, matchMedia);
+    assert.equal(system.matches, true);
+    system.matches = false;
+    context.prepareHeaderWeatherLoadingState(host);
+    assert.equal(view.__nikaWeatherMotionMedia, policy);
+    assert.equal(policy.matches, false);
+  }
+});
+
 test('weather startup begins during the sonar without waiting for page load, idle time or device coordinates', async () => {
   let started = 0;
   const h = harness(['syncHeaderWeatherWidget'], { normalizeLangCode: value => value, unmountHeaderWeatherWidget() {} });

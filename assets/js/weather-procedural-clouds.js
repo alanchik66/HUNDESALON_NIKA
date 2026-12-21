@@ -23,7 +23,7 @@ function skyDirection(position) {
 }
 
 /** Project actual sky directions into the north-facing view. Ambient twilight is independent of the direct beam. */
-export function proceduralCloudLight(sun, moon, night = false) {
+export function proceduralCloudLight(sun, moon, night = false, twilight = null) {
   const hasDirection = body => Number.isFinite(body?.elevationDeg) && Number.isFinite(body?.azimuthDeg);
   const hasSun = hasDirection(sun);
   const hasMoon = hasDirection(moon) && moon.elevationDeg > 0;
@@ -44,6 +44,7 @@ export function proceduralCloudLight(sun, moon, night = false) {
     direction: magnitude > 0.001 ? beam.map(value => value / magnitude) : solar,
     daylight,
     intensity: Math.min(1, key),
+    twilight,
     warmth,
     tint: [mix(1, 0.54, lunarShare), mix(mix(0.97, 0.66, warmth), 0.67, lunarShare),
       mix(mix(0.91, 0.42, warmth), 0.91, lunarShare)],
@@ -113,9 +114,9 @@ function frameOptions(options, width, height) {
     // positions and their derivatives into coordinates of the overscanned
     // plane. Otherwise CSS enlargement accelerates the entire cloud field.
     const [x, y] = frame.rate ? transport(frame, frame.rate) : [0, 0];
-    // A tall, opaque ceiling can need a full worker timeout (5 s) plus a
-    // crossfade on mobile. Reserve travel past that without changing speed.
-    const travelSeconds = frame.budget === 'fast' ? 12 : frame.stratus === 1 || options.preview ? 8 : 4;
+    // Keep the same framing on the first paint and across performance tiers.
+    // Varying the travel reserve rescales the clouds during a handoff.
+    const travelSeconds = 12;
     const margin = [
       clamp(Math.abs(x) * travelSeconds, .018, .12),
       clamp(Math.abs(y) * travelSeconds, .024, .12),
@@ -131,6 +132,12 @@ function frameOptions(options, width, height) {
   // have a separate, at most 5% per-side, canvas playback margin.
   const padY = frame.margin?.[1] ?? (options.replace ? .05 : 0);
   frame.rim = icon ? 0 : (2 * padY + .025) / (1 + 2 * padY);
+  const veil = frame.stratus === 1 && frame.light.veil;
+  if (veil) frame.veil = [veil.x, veil.y * (options.skyFraction || 1), veil.strength, 1 / (options.skyFraction || 1)];
+  const glow = !icon && frame.light.twilight;
+  if (glow?.strength > 0) {
+    frame.twilight = [glow.strength, glow.x, glow.evening, 1 / (options.skyFraction || 1)];
+  }
   return frame;
 }
 
@@ -500,6 +507,8 @@ vec4 ray(float band, float cover, vec2 drift) {
 uniform sampler2D uDiffuse;
 uniform float uSheet, uStratus;
 uniform vec4 uFold;
+uniform vec4 uTwilight, uVeil;
+uniform vec2 uSkyScale;
 
 float noiseAt(vec2 p) {
   return texture2D(uDiffuse, (p + 0.5) / 256.0).r - 0.5;
@@ -525,12 +534,51 @@ vec3 cloudSheet() {
   float relief = smoothstep(0.0, 1.0, 0.43 - density * 2.55 + beam * 0.18);
   vec3 day = vec3(98.0, 149.0, 201.0) + scatter + beam * vec3(25.0, 22.0, 16.0) * uTint;
   vec3 night = vec3(14.0, 25.0, 39.0) + vec3(52.0, 62.0, 70.0) * relief;
-  return mix(night, day, uDay) * (uSheet / 255.0);
+  vec3 color = mix(night, day, uDay) * uSheet;
+  if (uVeil.z > 0.0) {
+    vec2 delta = ((vPoint - 0.5) * uSkyScale + 0.5 - uVeil.xy) * vec2(uAspect, 1.0) * uVeil.w;
+    float rr = dot(delta, delta);
+    float opening = clamp(0.82 - 1.8 * density - roll * 0.46, 0.20, 1.0);
+    float scatterLight = opening / (1.0 + rr * 14.0);
+    float core = opening * (1.0 - smoothstep(0.0007, 0.0040, rr));
+    float above = 1.0 - smoothstep(0.5, 1.7, delta.y);
+    color += uVeil.z * above * (vec3(57.0, 37.0, 16.0) + vec3(120.0, 89.0, 55.0) * scatterLight + vec3(140.0, 123.0, 92.0) * core);
+  }
+  return color / 255.0;
+}
+
+// Indirect light through the far cloud bank. Its folds advect with the
+// middle deck while the colour field stays centred on the solar azimuth.
+vec4 twilight(vec4 color) {
+  if (uTwilight.x <= 0.0 || color.a < 0.001) return color;
+  vec2 p = (vPoint - 0.5) * uSkyScale + 0.5;
+  float y = p.y * uTwilight.w;
+  if (y > 1.24) return color;
+  float dx = p.x - uTwilight.y;
+  float evening = uTwilight.z;
+  vec2 bank = (vPoint - uDrift[1]) * vec2(160.0, 294.0 * uTwilight.w) + uSeed;
+  float fold = noiseAt(bank);
+  float fibres = noiseAt(bank * vec2(2.4, 3.8) + fold * 3.0);
+  vec3 base = color.rgb * (255.0 / color.a);
+  float opening = clamp(0.53 + (base.g - 64.0) * 0.009 - fold * 2.4 - fibres, 0.0, 1.0);
+  float reach = max(0.0, 1.0 - dx * dx * 1.55);
+  float core = max(0.0, 1.0 - dx * dx * 9.0);
+  float h = y + fold * 0.15 + fibres * 0.032;
+  float rim = max(0.0, 1.0 - abs(h - 0.83) * 9.0);
+  float gap = max(0.0, 1.0 - abs(h - 0.65) * 3.7);
+  float rose = max(0.0, 1.0 - abs(h - 0.14) * 3.5);
+  float soft = reach * (0.25 + 0.75 * opening);
+  vec3 light = vec3(19.0, 17.0, 18.0) + opening * 38.0 + vec3(59.0, 22.0, 20.0) * (rose * soft);
+  light += vec3(175.0, 164.0, 128.0) * (gap * gap * soft * (0.22 + 0.78 * core));
+  light += vec3(274.0, 101.0 - evening * 54.0, -16.0) * (rim * reach * (0.24 + 0.76 * opening));
+  light += vec3(191.0, 199.0, 25.0) * (rim * rim * core * opening);
+  float weight = uTwilight.x * (1.0 - smoothstep(0.94, 1.24, y));
+  return vec4(min(vec3(255.0), base + light * weight) * (color.a / 255.0), color.a);
 }
 
 void main() {
   if (uStratus >= 1.0) {
-    gl_FragColor = vec4(cloudSheet(), 1.0);
+    gl_FragColor = twilight(vec4(cloudSheet(), 1.0));
     return;
   }
   vec4 color = ray(0.0, uCover.x, uDrift[0]);
@@ -539,7 +587,7 @@ void main() {
   // ray() returns premultiplied colour. Match renderStratus even where
   // the banks are translucent and the continuous deck is only partial.
   if (uStratus > 0.0) color = mix(color, vec4(cloudSheet(), 1.0), uStratus);
-  gl_FragColor = color;
+  gl_FragColor = twilight(color);
 }`;
 
 function compile(gl, kind, source) {
@@ -615,7 +663,7 @@ function createVolumeRenderer(canvas) {
   gl.uniform1i(gl.getUniformLocation(program, 'uColumns'), 1);
   const locations = Object.fromEntries([
     'uCover', 'uDrift[0]', 'uPixelSize', 'uTime', 'uSeed', 'uAspect', 'uDeck', 'uStorm', 'uLight', 'uTint',
-    'uDay', 'uKey', 'uIcon', 'uIceGain', 'uStride', 'uRim', 'uEdge', 'uSheet', 'uStratus', 'uFold',
+    'uDay', 'uKey', 'uIcon', 'uIceGain', 'uStride', 'uRim', 'uEdge', 'uSheet', 'uStratus', 'uFold', 'uTwilight', 'uVeil', 'uSkyScale',
   ].map(name => [name, gl.getUniformLocation(program, name)]));
   return (width, height, input) => {
     const pad = Math.ceil(height * 0.23) + 2;
@@ -643,6 +691,9 @@ function createVolumeRenderer(canvas) {
     gl.uniform1f(locations.uStride, stride);
     gl.uniform1f(locations.uRim, input.rim);
     gl.uniform1f(locations.uStratus, input.stratus);
+    gl.uniform4fv(locations.uTwilight, input.twilight || [0, 0, 0, 1]);
+    gl.uniform4fv(locations.uVeil, input.veil || [0, 0, 0, 1]);
+    if (input.twilight || input.veil) gl.uniform2f(locations.uSkyScale, 1 + 2 * (input.margin?.[0] || 0), 1 + 2 * (input.margin?.[1] || 0));
     gl.uniform1f(locations.uSheet, input.stratus > 0 ? sheetExposure(input) : 0);
     if (input.stratus > 0) gl.uniform4fv(locations.uFold, sheetFold(input));
     if (input.stratus < 1) {
@@ -672,7 +723,8 @@ function sheetFold({ seed, time: seconds, extraMixing = 0 }) {
 // adding the domes used for cumulus. Use the same light and wind as the banks.
 function renderStratus(pixels, input, start, end) {
   const { data, width, height } = pixels;
-  const { seed, drift, cover, light, stratus } = input;
+  const { seed, drift, cover, light, stratus, veil, aspect } = input;
+  const stretchX = 1 + 2 * (input.margin?.[0] || 0), stretchY = 1 + 2 * (input.margin?.[1] || 0);
   const [eddyX, eddyY, bendX, bendY] = sheetFold(input);
   const [lx, ly] = light.direction;
   const day = light.daylight, beam = light.intensity;
@@ -693,6 +745,8 @@ function renderStratus(pixels, input, start, end) {
   for (let y = start; y < end; y++) {
     const sy = (y + 0.5) / height;
     const v = sy * vertical;
+    const lightY = veil ? ((sy - .5) * stretchY + .5 - veil[1]) * veil[3] : 0;
+    const strength = veil ? veil[2] * (1 - smooth((lightY - .5) / 1.2)) : 0;
     const b = v + yLow, d = v + yMid, fy = v + yDeck;
     for (let x = 0; x < width; x++) {
       const sx = (x + 0.5) / width;
@@ -709,9 +763,19 @@ function renderStratus(pixels, input, start, end) {
       const transmitted = beam * clamp(0.52 + diffuse * 0.34 - density, 0, 1);
       const scatter = (1 - sy) * 24 - density * 102;
       const relief = smooth(0.43 - density * 2.55 + transmitted * 0.18);
-      const red = (98 + scatter + transmitted * 25 * tint[0]) * radiance + (14 + 52 * relief) * dusk;
-      const green = (149 + scatter + transmitted * 22 * tint[1]) * radiance + (25 + 62 * relief) * dusk;
-      const blue = (201 + scatter + transmitted * 16 * tint[2]) * radiance + (39 + 70 * relief) * dusk;
+      let red = (98 + scatter + transmitted * 25 * tint[0]) * radiance + (14 + 52 * relief) * dusk;
+      let green = (149 + scatter + transmitted * 22 * tint[1]) * radiance + (25 + 62 * relief) * dusk;
+      let blue = (201 + scatter + transmitted * 16 * tint[2]) * radiance + (39 + 70 * relief) * dusk;
+      if (strength) {
+        const lightX = ((sx - .5) * stretchX + .5 - veil[0]) * aspect * veil[3];
+        const rr = lightX * lightX + lightY * lightY;
+        const opening = clamp(.82 - 1.8 * density - roll * .46, .2, 1);
+        const scatterLight = opening / (1 + rr * 14);
+        const core = opening * (1 - smooth((rr - .0007) / .0033));
+        red += strength * (57 + 120 * scatterLight + 140 * core);
+        green += strength * (37 + 89 * scatterLight + 123 * core);
+        blue += strength * (16 + 55 * scatterLight + 92 * core);
+      }
       // Preserve coverage when blending from a broken sky. The thickest
       // layers hide the solar/lunar disc, including at the frame edges.
       const i = (y * width + x) * 4;
@@ -733,6 +797,44 @@ function renderStratus(pixels, input, start, end) {
   }
 }
 
+// Canvas fallback for twilight(). Work only on the visible sky rows.
+// Straight RGB here corresponds to the shader's unpremultiplied base.
+function tintTwilight({ data, width, height }, input, start, end) {
+  const [strength, center, evening, scale] = input.twilight;
+  const [mx, my] = input.margin || [0, 0];
+  const { drift, seed } = input;
+  for (let y = start; y < end; y++) {
+    const sy = (y + .5) / height;
+    const v = (sy * (1 + 2 * my) - my) * scale;
+    if (v > 1.24) break;
+    const weight = strength * (1 - smooth((v - .94) / .30));
+    const by = (sy - drift[3]) * 294 * scale + seed;
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (!data[i + 3]) continue;
+      const sx = (x + .5) / width;
+      const dx = sx * (1 + 2 * mx) - mx - center;
+      const bx = (sx - drift[2]) * 160 + seed;
+      const fold = vapor(bx, by, diffuseTaps);
+      const fibres = vapor(bx * 2.4 + fold * 3, by * 3.8 + fold * 3, diffuseTaps);
+      const opening = clamp(.53 + (data[i + 1] - 64) * .009 - fold * 2.4 - fibres, 0, 1);
+      const reach = Math.max(0, 1 - dx * dx * 1.55);
+      const core = Math.max(0, 1 - dx * dx * 9);
+      const h = v + fold * .15 + fibres * .032;
+      const rim = Math.max(0, 1 - Math.abs(h - .83) * 9);
+      const gap = Math.max(0, 1 - Math.abs(h - .65) * 3.7);
+      const soft = reach * (.25 + .75 * opening);
+      const rose = Math.max(0, 1 - Math.abs(h - .14) * 3.5) * soft;
+      const pearl = gap * gap * soft * (.22 + .78 * core);
+      const amber = rim * reach * (.24 + .76 * opening);
+      const gold = rim * rim * core * opening;
+      data[i] += (19 + opening * 38 + 59 * rose + 175 * pearl + 274 * amber + 191 * gold) * weight;
+      data[i + 1] += (17 + opening * 38 + 22 * rose + 164 * pearl + (101 - evening * 54) * amber + 199 * gold) * weight;
+      data[i + 2] += (18 + opening * 38 + 20 * rose + 128 * pearl - 16 * amber + 25 * gold) * weight;
+    }
+  }
+}
+
 // Trace a short ray front-to-back. The coverage is independent of the light.
 // Changing the light can reveal a crest, but must never move its outline.
 function renderProfile(frame, start = 0, end = frame.height) {
@@ -743,6 +845,7 @@ function renderProfile(frame, start = 0, end = frame.height) {
   if (input.stratus === 1) {
     makeTurbulence();
     renderStratus(pixels, input, start, end);
+    if (input.twilight) tintTwilight(pixels, input, start, end);
     return { pixels };
   }
   const columns = frame.columns ??= cloudColumns(input, width, pad);
@@ -878,6 +981,7 @@ function renderProfile(frame, start = 0, end = frame.height) {
     }
   }
   if (input.stratus > 0) renderStratus(pixels, input, start, end);
+  if (input.twilight) tintTwilight(pixels, input, start, end);
   return { pixels };
 }
 
@@ -1195,7 +1299,7 @@ function transport(input, vector) {
 // Keep the glass on the stationary viewport. Only new density samples are
 // uploaded to the two planes. Wind and the crossfade run on the browser's
 // animation timeline even while the next sample is still being calculated.
-export function createCloudCompositor(canvas, context, solid) {
+export function createCloudCompositor(canvas, context, solid, skyBuffer) {
   const document = canvas.ownerDocument, view = document?.defaultView;
   if (!canvas.animate || !document?.timeline || !view?.performance?.now ||
       (!solid && !view.CSS?.supports?.('mix-blend-mode', 'plus-lighter'))) return null;
@@ -1213,7 +1317,16 @@ export function createCloudCompositor(canvas, context, solid) {
   canvas.setAttribute('data-weather-cloud-buffer', '');
   back.setAttribute('data-weather-cloud-buffer', '');
   back.style.cssText = 'position:absolute!important;pointer-events:none;opacity:0';
-  viewport.append(canvas, back);
+  // Only the two cloud samples belong in the additive blend. A tile also
+  // carries the sky and meteors, which must be composited once, underneath.
+  let blend = viewport;
+  if (!solid && skyBuffer) {
+    blend = document.createElement('div');
+    blend.style.cssText = 'position:absolute;inset:0;isolation:isolate;z-index:1;pointer-events:none';
+    skyBuffer.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+    viewport.append(skyBuffer, blend);
+  }
+  blend.append(canvas, back);
 
   const planes = [{ node: canvas, context }, { node: back, context: other }];
   let active, last, pending, until = 0, disabled = false;
@@ -1243,11 +1356,20 @@ export function createCloudCompositor(canvas, context, solid) {
     releasePending();
     for (const plane of planes) {
       plane.clock = null;
-      plane.drift?.pause();
-      plane.fade?.pause();
+      for (const animation of [plane.drift, plane.fade]) {
+        if (animation?.playState === 'running') animation.pause();
+      }
     }
     last = null;
     until = 0;
+  }
+  function resume() {
+    // Keep the last visible textures moving while the worker repaints.
+    for (const plane of planes) {
+      for (const animation of [plane.drift, plane.fade]) {
+        if (animation?.playState === 'paused') animation.play();
+      }
+    }
   }
   function animate(node, frames, duration, now) {
     const animation = node.animate(frames, { duration, fill: 'both', easing: 'linear' });
@@ -1367,7 +1489,7 @@ export function createCloudCompositor(canvas, context, solid) {
     return true;
   }
   return {
-    viewport, pause, reset,
+    viewport, pause, resume, reset,
     present(input, source, y, w, h, pixels, requestedAt, transfer) {
       if (disabled) return false;
       releasePending();
@@ -1626,14 +1748,21 @@ export function getProceduralCloudPainter(document) {
   const initial = new Map();
   const fallback = createCooperativeProfiles(view);
   const gpu = { retryAt: 0 };
+  function failInitial(owner) {
+    const ticket = initial.get(owner);
+    if (!ticket) return;
+    initial.delete(owner);
+    const { canvas } = ticket.context;
+    if (!document.hidden && canvas.width === ticket.width && canvas.height === ticket.height) ticket.onFailure?.();
+  }
   const background = createProfileQueue(view, owner => {
-    if (owner) initial.delete(owner);
-    else initial.clear();
+    if (owner) failInitial(owner);
+    else for (const key of [...initial.keys()]) failInitial(key);
   }, fallback, gpu);
   // Hourly icons otherwise force a synchronous WebGL readback on every
   // display frame. Keep their tiny surfaces separate from the full-size sky.
   const icons = createProfileQueue(view, () => {}, fallback, gpu);
-  const reduced = view?.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const reduced = view?.__nikaWeatherMotionMedia || view?.matchMedia?.('(prefers-reduced-motion: reduce)');
   const playback = createCloudPlayback(document, reduced);
   let activeOwner;
   const queue = view?.requestAnimationFrame && createCloudPaintQueue(view, (timestamp, callback, backlog, fromTimer, owner) => {
@@ -1686,29 +1815,31 @@ export function getProceduralCloudPainter(document) {
   }
   painter = {
     advance: playback.advance,
-    // Opt-in first paint for large, animated surfaces. Until the frame is
-    // actually composited the caller keeps the existing sky and controls.
-    prepare(owner, context, width, height, options, ready) {
-      if (!background || reduced?.matches || !options.preview || options.appearance.clearSky) return false;
+    // A static first frame needs the full profile, but no playback loop.
+    prepare(owner, context, width, height, options, ready, onFailure) {
+      if (!background || !options.preview || options.appearance.clearSky) return false;
       const previous = initial.get(owner);
-      if (previous?.context === context && previous.width === width && previous.height === height) return true;
+      const still = Boolean(reduced?.matches);
+      if (previous?.context === context && previous.width === width && previous.height === height && previous.still === still) return true;
       if (previous) background.cancel(owner);
-      const ticket = { context, width, height };
+      const ticket = { context, width, height, still, onFailure };
       initial.set(owner, ticket);
       // Use the same full-resolution shader for the first visible frame.
       // A CPU-only preview previously blocked all four tiles behind the menu.
       const frame = {
         width, height, input: frameOptions(options, width, height), firstPaint: true,
-        volume: workerVolume && fitsVolume(width, height), steps: options.variant === 'tile' ? 4 : 3,
+        volume: workerVolume && fitsVolume(width, height), steps: still ? 6 : options.variant === 'tile' ? 4 : 3,
       };
       const accepted = background.schedule(owner, frame, result => {
         if (initial.get(owner) !== ticket) return;
         initial.delete(owner);
         if (document.hidden || context.canvas.width !== width || context.canvas.height !== height) return;
-        if (paintPixels(owner, context, width, height, frame.input, options, result)) {
-          context.canvas.dataset.weatherCloudEngine = result.volume ? 'volume' : 'profile';
-          ready();
-        }
+        let painted;
+        try { painted = paintPixels(owner, context, width, height, frame.input, options, result); }
+        catch { painted = false; }
+        if (!painted) { onFailure?.(); return; }
+        context.canvas.dataset.weatherCloudEngine = result.volume ? 'volume' : 'profile';
+        ready();
       });
       if (!accepted) initial.delete(owner);
       delegated = accepted;
@@ -1740,7 +1871,7 @@ export function getProceduralCloudPainter(document) {
       }
       const input = frameOptions(options, width, height);
       if (owner && options.replace && !reduced?.matches) playback.track(owner, input);
-      // First paint and reduced motion stay synchronous.
+      // Callers that did not opt into prepare() can still request a synchronous frame.
       const animated = queued && !options.preview && options.replace && !reduced?.matches;
       const worker = input.icon ? icons : background;
       const frame = { width, height, input, steps: reduced?.matches ? 6 : input.tile ? 4 : 3 };

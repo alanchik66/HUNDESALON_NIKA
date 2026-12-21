@@ -287,6 +287,7 @@ test('forecast and detail glass transmit the sky without decorative circles', as
   assert.ok(resets.some(rule => rule.selector.includes('.weather-header-dropdown__detail-card,')));
   assert.equal(lastDeclaration(normal(pane), 'pointer-events').value, 'none');
   assert.equal(lastDeclaration(normal(pane), 'z-index').value, '-1');
+  assert.equal(lastDeclaration(normal(pill + '::before'), 'background-color').value, 'rgb(224 240 250 / 10%)');
   for (const layer of [pill + '::before', pane]) {
     const rules = normal(layer);
     const reflection = lastDeclaration(rules, 'background-image').value;
@@ -588,12 +589,24 @@ test('the forecast RGB rim follows the menu clock without covering the glass or 
     selector.includes('.weather-forecast-card__rim-segment'))));
   const sweep = matchingRules(root, selector => selector === '.weather-forecast-card__rim > span::before');
   assert.match(lastDeclaration(sweep, 'background').value, /--social-rgb-stops/);
+  const diameter = lastDeclaration(sweep, '--rim-diameter');
+  assert.match(diameter.parent.parent.params, /container-type: size/);
+  assert.match(diameter.value, /hypot\(200cqw, 100cqh\)/);
+  assert.equal(lastDeclaration(sweep, 'width').value, 'var(--rim-diameter)');
+  assert.equal(lastDeclaration(sweep, 'height').value, 'var(--rim-diameter)');
+  assert.match(lastDeclaration(sweep, 'inset').value, /100% - var\(--rim-diameter\) \/ 2/);
   const animation = lastDeclaration(sweep, 'animation');
-  assert.match(animation.parent.parent.params, /prefers-reduced-motion: no-preference/);
   assert.match(animation.value, /--social-rgb-cycle/);
   assert.doesNotMatch(animation.value, /forecastRimHue/);
   assert.match(lastDeclaration(rim, 'animation').value, /forecastRimHue var\(--social-rgb-hue/);
-  assert.match(lastDeclaration(sweep, '--rim-diameter').value, /hypot\(200cqw, 100cqh\)/);
+  for (const rule of matchingRules(root, selector => selector.includes('.weather-forecast-card__rim'))) {
+    rule.walkDecls(/^animation/, declaration => {
+      for (let parent = rule.parent; parent; parent = parent.parent) {
+        if (parent.name === 'media') assert.doesNotMatch(parent.params, /prefers-reduced-motion/, rule.selector);
+      }
+      assert.doesNotMatch(declaration.value, /^(?:none|paused|0m?s)(?:\s|$)/, rule.selector);
+    });
+  }
   const daily = matchingRules(root, selector => selector === '.weather-forecast-card > .weather-forecast-card__rim > span::before');
   assert.equal(lastDeclaration(daily, '--rim-arc').value, '180deg');
   assert.equal(lastDeclaration(daily, 'animation-name').value, 'forecastRimOrbit');

@@ -39,7 +39,9 @@ export function withSkyPresentation(presentation, geoState, clock, atmosphere) {
   const moonContrast = 1 - .94 * daylight * daylight * (3 - 2 * daylight);
   const moonOpacity = moon.valid ? (moon.horizonOpacity + (1 - moon.horizonOpacity) * .72) * moonContrast : 0;
   const part = (kind, sky, opacity) => ({ ...presentation?.[kind], sky, opacity, active: opacity > .02 });
-  return { ...presentation, backdrop: astronomy.solarSkyBackdrop(solar, atmosphere), sun: part('sun', sun, sunOpacity),
+  const lighting = astronomy.solarLightingPosition(solar, timeMs, latitude, longitude,
+    forecast ? null : presentation?.sun?.timeline);
+  return { ...presentation, backdrop: astronomy.solarSkyBackdrop(lighting, atmosphere), sun: part('sun', sun, sunOpacity),
     moon: { ...part('moon', moon, moonOpacity), daylight: lunarDaylight, daylightTransmission,
       belowHorizon: moon.belowHorizon === true, isBoundaryIndicator: moon.belowHorizon === true },
     dominantKind: sunOpacity >= moonOpacity ? 'sun' : 'moon' };

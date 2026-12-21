@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'espree';
 import * as cloud from '../assets/js/weather-cloud-motion.js';
+import { solarPosition, solarTwilight } from '../assets/js/weather-solar-time.js';
 import { cloudVolumeRow, createCloudCompositor, createCloudPaintQueue, getProceduralCloudPainter, proceduralCloudLight, projectCloudDrift } from '../assets/js/weather-procedural-clouds.js';
 import { resolveForecastSceneMeta, resolveWeatherSceneFallback } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
 
@@ -346,6 +347,100 @@ function cloudProfileFixture(width, height, variant) {
   return draw;
 }
 
+test('a sunset on solid stratus leaves cloud opacity intact and stays in the visible sky of each layout', () => {
+  const width = 220, height = 128;
+  const sun = solarPosition(Date.parse('2026-12-18T15:38:00Z'), 51.68, 7.82);
+  const tint = solarTwilight(sun, { lowCloudCover: 0 });
+  const appearance = { stratus: 1, coverage: 100, condition: 'overcast', bandCoverage: [0, 100, 0] };
+  for (const [variant, skyFraction] of [['compact', .68], ['menu', .35], ['tile', 1]]) {
+    const draw = cloudProfileFixture(width, height, variant);
+    const render = glow => draw(sun.azimuthDeg, 0, { appearance, skyFraction, light: proceduralCloudLight(sun, null, true, glow) });
+    const base = render(null).slice(), pixels = render(tint);
+    let warm = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      assert.equal(pixels[i + 3], base[i + 3]);
+      const y = Math.floor(i / (width * 4)) / (height * skyFraction);
+      if (y > 1.25) assert.equal(pixels[i], base[i]);
+      if (y > .74 && y < .93 && pixels[i] - pixels[i + 2] > 45) warm++;
+    }
+    assert.ok(warm > width * height * skyFraction * .015, variant);
+  }
+});
+
+test('a middle deck scatters sunlight only with recent optical evidence, independent of total cover', () => {
+  const time = Date.parse('2026-12-18T11:00:00Z');
+  const sun = solarPosition(time, 51.68, 7.82);
+  const stamp = new Date(time - 8 * 60000).toISOString();
+  const current = { cloud: 100, vis_km: 40, condition: { code: 1009 } };
+  const satellite = { type: { source: 'eumetsat-fci-cloudtype', time: stamp, thinIceSignal: true } };
+  const layers = { low: .8, mid: 83.6, high: 75, validTime: stamp };
+  const weatherMeta = {
+    weatherCode: 3, observedAt: time, cloudLayers: layers,
+    cloudObservation: { source: 'dwd-synop', baseMeters: 2640, layers: [{ baseMeters: 4220, oktas: 8 }] },
+  };
+  function sample(frames = satellite, meta = {}, at = time, position = sun) {
+    const data = { current, weatherMeta: { ...weatherMeta, satelliteClouds: frames, ...meta } };
+    return cloud.cloudVeilLight(data, cloud.resolveCloudAppearance(data), position, at);
+  }
+  const veil = sample();
+  assert.ok(veil.strength > 0 && veil.strength < 1);
+  const pixel = { source: 'knmi-mtg-cpp', cloudy: true, opticalThickness: .1, solarZenithDeg: 75, time: stamp };
+  assert.ok(sample({ pixel }).strength > veil.strength);
+  assert.equal(sample({ ...satellite, pixel: { ...pixel, opticalThickness: 15 } }), null);
+  assert.equal(sample({ ...satellite, mask: { cloudy: false, time: stamp } }), null);
+  assert.equal(sample({ ...satellite, top: { topKm: 3, time: stamp } }), null);
+  assert.equal(sample({ pixel: { ...pixel, solarZenithDeg: 85 } }), null);
+  assert.equal(sample({}), null);
+  assert.equal(sample(satellite, { cloudLayers: { ...layers, low: 60 } }), null);
+  assert.equal(sample(satellite, { appearanceTimeMs: time }), null);
+  assert.equal(sample(satellite, {}, time + 23 * 60000), null);
+  assert.equal(sample(satellite, {}, time, { ...sun, elevationDeg: -1 }), null);
+  const appearance = cloud.resolveCloudAppearance({ current, weatherMeta });
+  assert.equal(appearance.stratus, 1);
+  assert.equal(appearance.coverage, 100);
+  const width = 300, height = 180, skyFraction = .68;
+  const draw = cloudProfileFixture(width, height, 'compact');
+  const light = proceduralCloudLight(sun);
+  const original = draw(sun.azimuthDeg, 0, { appearance, light, skyFraction }).slice();
+  const sky = draw(sun.azimuthDeg, 0, { appearance, light: { ...light, veil }, skyFraction });
+  const i = (Math.floor(veil.y * skyFraction * height) * width + Math.floor(veil.x * width)) * 4;
+  assert.ok(sky[i] - original[i] > 70);
+  assert.ok(sky[i] - original[i] > sky[0] - original[0]);
+  assert.ok(sky.every((value, index) => index % 4 !== 3 || value === 255));
+});
+
+test('static skies delegate one high-detail frame, drop cancelled work and handle a lost canvas', () => {
+  let worker, ready = 0, errors = 0;
+  const view = {
+    matchMedia: () => ({ matches: true }),
+    Worker: class {
+      constructor() { worker = this; }
+      postMessage(frame) { this.frame = frame; }
+    },
+    setTimeout() {}, clearTimeout() {},
+  };
+  const painter = getProceduralCloudPainter({ defaultView: view, createElement: () => ({ addEventListener() {} }) });
+  const canvas = { width: 340, height: 170, dataset: {} };
+  const context = { canvas, drawImage() { ready++; } };
+  const options = { variant: 'menu', preview: true, time: 0, appearance: { coverage: 98, stratus: 1 } };
+  const start = () => painter.prepare(canvas, context, 340, 170, options, () => ready++, () => errors++);
+  const complete = () => worker.onmessage({ data: { result: { bitmap: { height: 170, close() {} } } } });
+  assert.ok(start());
+  assert.equal(worker.frame.steps, 6);
+  assert.equal(ready, 0);
+  painter.cancel(canvas);
+  complete();
+  assert.equal(ready + errors, 0);
+  assert.ok(start());
+  complete();
+  assert.equal(ready, 2);
+  assert.equal(canvas.dataset.weatherCloudPlayback, undefined);
+  context.drawImage = () => { throw new Error('lost surface'); };
+  assert.ok(start());
+  complete();
+  assert.equal(errors, 1);
+});
+
 test('compact cloud relief travels with its layer and reacts to light without moving the silhouette', () => {
   const width = 512, height = 48;
   const draw = cloudProfileFixture(width, height, 'compact');
@@ -511,10 +606,14 @@ test('dense clouds keep broad light and shadow without speckled interiors', () =
   }
 });
 
-test('calm broken clouds evolve continuously with a distinct outline for each forecast', () => {
-  for (const [width, height, variant] of [[450, 237, 'tile'], [96, 96, 'icon'], [480, 200, 'menu']]) {
+test('clouds evolve continuously in calm air with a distinct outline for each forecast', () => {
+  for (const [width, height, variant, condition = 'broken'] of [
+    [450, 237, 'tile'], [96, 96, 'icon'], [480, 200, 'menu'],
+    [450, 237, 'tile', 'rain'], [375, 90, 'compact', 'rain'], [375, 200, 'menu', 'rain'], [96, 96, 'icon', 'rain'],
+  ]) {
     const draw = cloudProfileFixture(width, height, variant);
-    const appearance = { condition: 'broken', coverage: 45, bandCoverage: [45, 0, 0] };
+    const coverage = condition === 'rain' ? 90 : 45;
+    const appearance = { condition, coverage, bandCoverage: [coverage, 0, 0] };
     const outline = (time, seed = 463117) =>
       draw(90, 0, { appearance, time, seed }).filter((_, i) => i % 4 === 3);
     const first = outline(23);
@@ -1477,7 +1576,31 @@ test('clouds deform independently and continuously without a short repeating spi
   }
 });
 
-test('front and back winds move the cloud across the camera elevation at the physical projection rate', () => {
+test('wind follows the horizon across layers, forecast tiles and hourly icons without changing physical distance', () => {
+  for (const degrees of [0, 90, 180, 203, 270, 315]) {
+    const flow = cloud.createCloudFlow();
+    const layers = [850, 3000, 7000].map(height => componentWind(height, 36, degrees));
+    cloud.advanceCloudLayerFlow(flow, 2, layers, { continuous: true });
+    const radians = degrees * Math.PI / 180;
+    for (const [width, height] of [[375, 115], [375, 639], [156, 94], [32, 32]]) {
+      const drift = projectCloudDrift(flow.windTracks, width, height);
+      const rate = projectCloudDrift(flow.windTracks.map(track => track.rate), width, height);
+      flow.windTracks.forEach((track, i) => {
+        const span = 2 * layers[i].heightMetres * Math.tan(23 * Math.PI / 180) / Math.SQRT1_2;
+        const x = drift[2 * i], y = drift[2 * i + 1];
+        assert.ok(Math.abs(track.crossMetres + 20 * Math.sin(radians)) < 1e-10);
+        assert.ok(Math.abs(track.depthMetres - 20 * Math.cos(radians)) < 1e-10);
+        assert.ok(Math.abs(x - track.crossMetres / span) < 1e-10);
+        assert.ok(Math.abs(y * height / width + track.depthMetres / span * Math.SQRT1_2 * .25) < 1e-10);
+        assert.ok(Math.abs(y - 2 * rate[2 * i + 1]) < 1e-10);
+        assert.ok(Math.abs(cloud.sampleCloudVerticalAdvection(flow, .5, .2, height / width, 1, i) - .5 - y) < 1e-10);
+        if (degrees === 203) assert.ok(y > 0 && x * width > 2 * y * height);
+      });
+    }
+  }
+});
+
+test('front and back winds approach or recede along the foreshortened sky', () => {
   const seed = cloud.cloudSeed([-5, 4, -2]);
   const calm = cloud.createCloudFlow();
   for (let frame = 1; frame <= 3600; frame++) {
@@ -1495,7 +1618,7 @@ test('front and back winds move the cloud across the camera elevation at the phy
   const vertical = (flow, band = 0, heightToWidth = .4) =>
     cloud.sampleCloudVerticalAdvection(flow, center, .4, heightToWidth, 1, band) - center;
   const horizontal = cloud.sampleCloudAdvection(west, center, .4) - center;
-  assert.ok(Math.abs(vertical(north) * .4 + horizontal * Math.SQRT1_2) < 1e-10);
+  assert.ok(Math.abs(vertical(north) * .4 + horizontal * Math.SQRT1_2 * .25) < 1e-10);
   assert.ok(Math.abs(vertical(south) + vertical(north)) < 1e-10);
   assert.ok(Math.abs(vertical(north, 0, .8) * 2 - vertical(north)) < 1e-10);
   assert.ok(vertical(north) < vertical(north, 2) && vertical(north, 2) < 0);
@@ -1558,13 +1681,14 @@ function makeNativeController() {
     closest: selector => selector === '.weather-header-preview' ? f.container : null,
     getRootNode: () => ({}), appendChild() {}, setAttribute() {}, removeAttribute() {},
   });
-  let running = false, paused = 0;
+  let running = false, paused = 0, resumed = 0;
   const weather = cloudy(65);
   weather.weatherMeta = { ...weather.weatherMeta, ...uniformCloudWind(36, 270).weatherMeta };
   const controller = cloud.createProceduralCloudMotion(f.container, weather, {
     createCloudCompositor: () => ({
       viewport: canvas,
       pause() { paused++; },
+      resume() { resumed++; },
       reset() { running = false; delete canvas.dataset.weatherCloudPlayback; },
     }),
     getProceduralCloudPainter: () => ({
@@ -1576,16 +1700,67 @@ function makeNativeController() {
     }),
     proceduralCloudLight,
   });
-  return { f, controller, styles, get running() { return running; }, get paused() { return paused; } };
+  return { f, controller, styles, get running() { return running; }, get paused() { return paused; }, get resumed() { return resumed; } };
 }
 
 test('batched intersection events keep the latest visibility when reopening the menu', () => {
-  const { f, controller } = makeNativeController();
+  const scene = makeNativeController();
+  const { f, controller, resumed } = scene;
   f.intersect([true, false]);
   assert.equal(f.frames.size, 0);
   f.intersect([false, true]);
   assert.equal(f.frames.size, 1);
+  assert.equal(scene.resumed, resumed + 1, 'restart the compositor before another frame arrives');
   controller.dispose();
+});
+
+test('page cache recovery rechecks the visible sky and restarts exactly one clock on both cloud paths', () => {
+  for (const native of [true, false]) {
+    const { f, controller } = native ? makeNativeController() : (() => {
+      const fixtureView = fixture();
+      fixtureView.container.closest = () => fixtureView.container;
+      return { f: fixtureView, controller: cloud.createFallbackCloudMotion(fixtureView.container, uniformCloudWind(36, 270)) };
+    })();
+    const flow = cloud.sharedCloudFlow(f.container);
+    const hide = f.listeners.get('view:pagehide'), show = f.listeners.get('view:pageshow');
+    const view = f.document.defaultView;
+    view.visualViewport = { width: 375, height: 640, offsetTop: 20 };
+    let top = 100;
+    f.container.getBoundingClientRect = () => ({ top, left: 0, width: 375, height: 100 });
+    f.tick(200);
+    hide({ persisted: true });
+    const travelled = flow.windTracks[0].crossMetres;
+    f.intersect([false, true]);
+    f.resize();
+    assert.equal(f.frames.size, 0, 'a pagehide before visibilitychange also stops the clock');
+    f.tick(30200);
+    top = -90;
+    show({ persisted: true });
+    assert.equal(f.frames.size, 0, 'do not resume a strip above the visible viewport');
+    hide({ persisted: true });
+    f.tick(40200);
+    top = 100;
+    show({ persisted: true });
+    f.listeners.get('document:visibilitychange')();
+    f.resize();
+    assert.equal(f.frames.size, 1, 'a stale hidden intersection cannot block the restored page');
+    f.tick(40250);
+    assert.ok(Math.abs(flow.windTracks[0].crossMetres - travelled - .5) < 1e-8, 'no hidden time is replayed');
+    // Simulate a lost frame callback and a missing pagehide notification.
+    f.frames.clear();
+    f.tick(90250);
+    show({ persisted: true });
+    assert.equal(f.frames.size, 1, 'replace a stale rAF handle on cache restore');
+    f.tick(90300);
+    assert.ok(Math.abs(flow.windTracks[0].crossMetres - travelled - 1) < 1e-8, 'discard a hidden gap even without pagehide');
+    f.intersect([true, false]);
+    assert.equal(f.frames.size, 0);
+    f.intersect([false, true]);
+    assert.equal(f.frames.size, 1);
+    controller.dispose();
+    assert.equal(f.frames.size, 0);
+    assert.equal(f.listeners.size, 0);
+  }
 });
 
 test('returning to the sky keeps the visible wind path without replaying it or counting hidden time', () => {
@@ -1660,6 +1835,12 @@ test('closing the header curtain never adds its travel to the cloud ceiling', ()
     const controller = cloud.createProceduralCloudMotion(f.container, cloudy(cover), renderer);
     assert.equal(flags.has('data-weather-opaque-sky'), false, 'keep the base sky until the first paint');
     reveal();
+    assert.equal(f.sightline, preview, 'the 22px header reveal strip is not the visible sky');
+    f.intersect([true, false]);
+    f.resize();
+    assert.equal(f.frames.size, 0, 'resizing the hidden header must not restart its sky');
+    f.intersect([false, true]);
+    assert.equal(f.frames.size, 1, 'resume one loop on reveal');
     for (const shift of [185, 87.25, 0]) {
       flags.add('data-weather-curtain-open');
       notify();
@@ -1709,7 +1890,7 @@ test('native cloud banks use compositor tracks at each reported speed without wa
     };
   });
   const scene = cloud.createFallbackCloudMotion(f.container, {
-    weatherMeta: { cloudWindLayers: [componentWind(850, 36, 270), componentWind(3400, 72, 90), null] },
+    weatherMeta: { cloudWindLayers: [componentWind(850, 36, 270), componentWind(3400, 72, 90), componentWind(7000, 72, 180)] },
   });
   const axes = transform => transform.match(/translate3d\(([-\d.]+)px,([-\d.]+)px/).slice(1).map(Number);
   const velocity = ({ frames, timing }) => {
@@ -1717,7 +1898,10 @@ test('native cloud banks use compositor tracks at each reported speed without wa
     return end.map((position, axis) => (position - start[axis]) * 1000 / timing.duration);
   };
   const lower = tracks.get(0), middle = tracks.get(1);
-  assert.deepEqual([...tracks.keys()], [0, 1], 'Only supported wind reports receive transport');
+  assert.deepEqual([...tracks.keys()], [0, 1, 2]);
+  const high = velocity(tracks.get(2));
+  assert.equal(high[0], 0);
+  assert.ok(Math.abs(high[1] - 375 * 20 * .25 / (4 * 7000 * Math.tan(Math.PI / 5))) < .01);
   assert.equal(velocity(lower)[1], 0);
   assert.ok(Math.abs(velocity(lower)[0] - 375 * 10 * Math.SQRT1_2 / (1700 * Math.tan(Math.PI / 5))) < .01);
   assert.ok(velocity(middle)[0] < 0);
@@ -2113,7 +2297,12 @@ function nativePlanes(solid, supported = true) {
         append(...nodes) { this.planes = nodes; },
         getContext: () => ({ drawImage() { draws++; }, clearRect() {} }),
         animate(frames, options) {
-          const track = { frames, node, options, pause() { this.paused = true; }, cancel() { this.cancelled = true; } };
+          const track = {
+            frames, node, options, playState: 'running',
+            pause() { this.playState = 'paused'; },
+            play() { this.playState = 'running'; },
+            cancel() { this.cancelled = true; },
+          };
           calls.push(track);
           return track;
         },
@@ -2165,7 +2354,12 @@ test('the stationary viewport lets wind continue across a stalled display callba
   assert.ok(paint(1670));
   assert.equal(draws(), 2, 'never overwrite a partially visible plane');
   compositor.pause();
-  assert.ok(calls.every(t => t.paused));
+  assert.ok(calls.every(t => t.playState === 'paused'));
+  calls[0].playState = 'finished';
+  compositor.resume();
+  assert.equal(calls[0].playState, 'finished');
+  assert.ok(calls.slice(1).every(t => t.playState === 'running'));
+  assert.equal(draws(), 2, 'resume does not wait for a new worker texture');
   compositor.reset();
   assert.ok(calls.every(t => t.cancelled));
   assert.equal(canvas.dataset.weatherCloudPlayback, undefined);
@@ -2362,6 +2556,21 @@ test('a late overcast menu texture keeps drifting through a worker timeout and c
   compositor.reset();
 });
 
+test('a change of render budget or first paint keeps cloud framing and wind registration stable', () => {
+  for (const variant of ['tile', 'compact', 'menu']) {
+    const draw = cloudProfileFixture(100, 60, variant);
+    const appearance = { condition: 'rain', stratus: 0, coverage: 90, bandCoverage: [90, 0, 0] };
+    const tracks = [{ crossProjected: .01, depthProjected: .02, rate: { crossProjected: .007, depthProjected: .006 } }];
+    function sample(preview, budget) {
+      let frame;
+      draw(0, 0, { appearance, tracks, preview, budget, compositor: { present(input) { frame = input; return true; } } });
+      return [frame.margin, frame.rim, frame.drift, frame.rate];
+    }
+    const first = sample(true);
+    for (const budget of [undefined, 'balanced', 'fast']) assert.deepEqual(sample(false, budget), first, variant);
+  }
+});
+
 test('native texture, drift and late handoff use a single wind clock including overscan', () => {
   const { compositor, calls, canvas } = nativePlanes(true);
   const draw = cloudProfileFixture(100, 60, 'compact');
@@ -2407,7 +2616,7 @@ test('cloud silhouettes keep their vertical direction up to the edge of the cent
       }
       if (error < minError) { minError = error; shift = dy; }
     }
-    const projected = sign * width * 100 / (4 * 1000 * Math.tan(Math.PI / 5));
+    const projected = sign * width * 100 * .25 / (4 * 1000 * Math.tan(Math.PI / 5));
     assert.ok(Math.abs(shift - projected) < 1, 'vertical travel should agree with wind within one pixel');
   }
 });

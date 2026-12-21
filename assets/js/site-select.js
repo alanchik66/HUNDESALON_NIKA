@@ -453,6 +453,8 @@ function enhanceSiteSelect(select) {
   };
 
   trigger.addEventListener('click', () => {
+    // WebKit can leave focus on the page after a tap, so Escape misses the open list.
+    if (!searchInput && document.activeElement !== trigger) focusTrigger();
     wrapper.classList.contains('is-open') ? closeMenu() : openMenu(!bookingSearch);
   });
 

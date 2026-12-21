@@ -227,7 +227,7 @@ export function createHeaderWeatherPlacement({
         meta.style.setProperty('letter-spacing', '0.01em', 'important');
         meta.style.setProperty('opacity', 'calc(0.76 + 0.24 * var(--weather-sky-daylight, 0))', 'important');
         meta.style.setProperty('color',
-          'color-mix(in srgb, rgb(229 230 226 / 0.76), #fff6e4 calc(100% * var(--weather-sky-daylight, 0)))', 'important');
+          'var(--reading-ink, color-mix(in srgb, rgb(229 230 226 / 0.76), #fff6e4 calc(100% * var(--weather-sky-daylight, 0))))', 'important');
         meta.style.setProperty('display', 'block', 'important');
         meta.style.setProperty('width', 'auto', 'important');
         meta.style.setProperty('min-width', '0', 'important');
@@ -337,7 +337,7 @@ export function createHeaderWeatherPlacement({
         eyebrow.style.setProperty('letter-spacing', '0.14em', 'important');
         eyebrow.style.setProperty('font-weight', '400', 'important');
         eyebrow.style.setProperty('text-transform', 'none', 'important');
-        eyebrow.style.setProperty('color', 'rgb(233 213 165 / 0.78)', 'important');
+        eyebrow.style.setProperty('color', 'var(--reading-ink, rgb(233 213 165 / 0.78))', 'important');
         eyebrow.style.setProperty('opacity', '0.78', 'important');
       }
 
@@ -789,7 +789,7 @@ export function createHeaderWeatherPlacement({
             pressureMetaLabelNode.style.setProperty('line-height', '6.4px', 'important');
             pressureMetaLabelNode.style.setProperty('letter-spacing', '0', 'important');
             if (locationComputed) {
-              pressureMetaLabelNode.style.setProperty('color', locationComputed.color, 'important');
+              pressureMetaLabelNode.style.setProperty('color', 'inherit', 'important');
               pressureMetaLabelNode.style.setProperty('opacity', locationComputed.opacity, 'important');
             } else {
               pressureMetaLabelNode.style.setProperty('opacity', '0.92', 'important');
@@ -973,7 +973,7 @@ export function createHeaderWeatherPlacement({
                 labelEl.style.setProperty('line-height', metaComputed.lineHeight, 'important');
               }
               if (locationComputed) {
-                labelEl.style.setProperty('color', locationComputed.color, 'important');
+                labelEl.style.setProperty('color', 'inherit', 'important');
                 labelEl.style.setProperty('opacity', locationComputed.opacity, 'important');
               }
             }
@@ -996,7 +996,7 @@ export function createHeaderWeatherPlacement({
               }
               labelEl.style.setProperty('text-transform', 'uppercase', 'important');
               if (locationComputed) {
-                labelEl.style.setProperty('color', locationComputed.color, 'important');
+                labelEl.style.setProperty('color', 'inherit', 'important');
                 labelEl.style.setProperty('opacity', locationComputed.opacity, 'important');
               }
             }
@@ -1534,7 +1534,7 @@ export function createHeaderWeatherPlacement({
         }
 
         const locationFinalComputed = window.getComputedStyle(finalLocationLabelNode);
-        finalPressureMetaLabelNode.style.setProperty('color', locationFinalComputed.color, 'important');
+        finalPressureMetaLabelNode.style.setProperty('color', 'inherit', 'important');
         finalPressureMetaLabelNode.style.setProperty('opacity', locationFinalComputed.opacity, 'important');
       };
       runHeaderWeatherPostLayoutPass(syncPressureLabelToLocationColor, 2);

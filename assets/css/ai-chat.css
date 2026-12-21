@@ -221,8 +221,166 @@ body.booking-modal-open .hn-ai-chat {
   transform: translateX(-50%);
 }
 
+/* Keep the chat opaque on top of photos and use depth for controls. */
+body.light .hn-ai-chat {
+  --hn-ai-ink: var(--soft-ink);
+  --hn-ai-muted: var(--soft-muted);
+  --hn-ai-gold: var(--soft-accent);
+  --hn-ai-gold-pale: var(--soft-ink);
+  --hn-ai-font-display: var(--soft-font);
+}
+
+body.light
+  :is(
+    .hn-ai-panel,
+    .hn-ai-menu,
+    .hn-ai-emoji-picker,
+    .hn-ai-gif-picker,
+    .hn-ai-launcher-surface,
+    .hn-ai-launcher-label
+  ) {
+  background: var(--soft-surface);
+  border-color: transparent;
+  box-shadow: var(--soft-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+body.light .hn-ai-launcher-surface {
+  opacity: 1;
+}
+
+body.light .hn-ai-launcher:is(:hover, :focus-visible) .hn-ai-launcher-surface {
+  box-shadow: var(--soft-control);
+}
+
 body.light .hn-ai-launcher-label {
-  color: var(--gold-face, #5f3504);
+  color: var(--soft-ink);
+  padding-inline: 0.4rem;
+  letter-spacing: 0.02em;
+  box-shadow: var(--soft-control);
+}
+
+body.light :is(.hn-ai-header, .hn-ai-composer, .hn-ai-registration) {
+  background: var(--soft-surface);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+body.light :is(.hn-ai-registration h3, .hn-ai-brand strong) {
+  color: var(--soft-ink);
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  font-family: var(--soft-font);
+  font-weight: 600;
+  letter-spacing: normal;
+}
+
+body.light .hn-ai-registration > p {
+  margin-block: 0.55rem 0.95rem;
+}
+
+body.light
+  :is(
+    .hn-ai-brand span,
+    .hn-ai-registration > p,
+    .hn-ai-registration-consent,
+    .hn-ai-welcome p,
+    .hn-ai-menu > p,
+    .hn-ai-status
+  ),
+body.light .hn-ai-chat :is(textarea, input)::placeholder {
+  color: var(--soft-muted);
+}
+
+body.light .hn-ai-registration-form > label:not(.hn-ai-registration-consent),
+body.light :is(.hn-ai-menu-action, .hn-ai-tool) {
+  color: var(--soft-ink);
+}
+
+body.light .hn-ai-registration-error {
+  color: #a32e20;
+}
+
+body.light .hn-ai-icon-button[aria-haspopup='menu'] .hn-ai-icon {
+  stroke-width: 3;
+}
+
+body.light .hn-ai-chat a {
+  color: var(--soft-link);
+  text-decoration-color: currentColor;
+}
+
+body.light .hn-ai-registration-form input:not([type='checkbox']),
+body.light :is(.hn-ai-input-wrap, .hn-ai-emoji-search, .hn-ai-gif-search, .hn-ai-transfer-track) {
+  background: var(--soft-surface);
+  color: var(--soft-ink);
+  border-color: transparent;
+  box-shadow: var(--soft-inset);
+}
+
+body.light
+  :is(
+    .hn-ai-brand img,
+    .hn-ai-welcome > img,
+    .hn-ai-avatar,
+    .hn-ai-bubble,
+    .hn-ai-icon-button,
+    .hn-ai-support,
+    .hn-ai-inline-support,
+    .hn-ai-recorder,
+    .hn-ai-transfer,
+    .hn-ai-recorder-action,
+    .hn-ai-transfer-cancel
+  ) {
+  color: var(--soft-ink);
+  border-color: transparent;
+  background: var(--soft-surface);
+  box-shadow: var(--soft-control);
+}
+
+body.light .hn-ai-message.is-user .hn-ai-bubble {
+  border-color: transparent;
+  background: #cdd8d2;
+  box-shadow: none;
+}
+
+body.light .hn-ai-registration-submit {
+  backdrop-filter: none;
+  border-radius: 2rem;
+  letter-spacing: normal;
+  font-weight: 600;
+}
+
+body.light
+  :is(
+    .hn-ai-registration-submit,
+    .hn-ai-send,
+    .hn-ai-icon-button[aria-expanded='true'],
+    .hn-ai-emoji-tab.is-active,
+    .hn-ai-tool.is-listening,
+    .hn-ai-recorder-action.is-primary,
+    .hn-ai-transfer-track > span
+  ) {
+  color: var(--soft-ink);
+  background: var(--soft-fill);
+  border-color: transparent;
+  box-shadow: var(--soft-control);
+}
+
+body.light .hn-ai-chat :is(button, input, a):focus-visible,
+body.light .hn-ai-input-wrap:focus-within {
+  outline: 2px solid var(--soft-link);
+  outline-offset: 2px;
+}
+
+body.light .hn-ai-chat :is(.hn-ai-tool, .hn-ai-icon-button, .hn-ai-menu-action):hover:enabled {
+  background: var(--soft-fill);
+}
+
+body.light .hn-ai-chat button:active:enabled,
+body.light .hn-ai-launcher:active .hn-ai-launcher-surface {
+  box-shadow: var(--soft-inset);
 }
 
 .hn-ai-panel {

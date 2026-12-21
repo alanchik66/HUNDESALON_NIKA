@@ -111,6 +111,49 @@ body.header-weather-expanded .cookie-consent {
   outline-color: #f7dfa2;
 }
 
+body.light .cookie-consent {
+  color: var(--soft-ink);
+  font-family: var(--soft-font);
+  background: var(--soft-surface);
+  border-color: transparent;
+  border-radius: 1.65rem;
+  box-shadow: var(--soft-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+body.light .cookie-consent__body strong {
+  color: var(--soft-ink);
+}
+
+body.light .cookie-consent__body p {
+  color: var(--soft-muted);
+}
+
+/* Give both consent choices the same visual weight. */
+body.light .cookie-consent__btn {
+  min-height: 44px;
+  color: var(--soft-ink);
+  font-family: inherit;
+  font-weight: 600;
+  background: var(--soft-surface);
+  border-color: transparent;
+  border-radius: 2rem;
+  box-shadow: var(--soft-control);
+}
+
+body.light .cookie-consent__btn:focus-visible {
+  outline-color: var(--soft-link);
+}
+
+body.light .cookie-consent__btn:is(:hover, :focus-visible) {
+  background: var(--soft-fill);
+}
+
+body.light .cookie-consent__btn:active {
+  box-shadow: var(--soft-inset);
+}
+
 @keyframes cookieConsentIn {
   from {
     opacity: 0;

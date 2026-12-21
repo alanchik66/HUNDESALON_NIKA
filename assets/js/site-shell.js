@@ -333,7 +333,7 @@
   z-index: -1;
   pointer-events: none;
   opacity: var(--weather-sky-opacity, 0);
-  background: linear-gradient(180deg, rgb(var(--weather-sky-top)) 0%, rgb(var(--weather-sky-bottom)) 100%);
+  background: var(--weather-twilight, none), linear-gradient(180deg, rgb(var(--weather-sky-top)) 0%, rgb(var(--weather-sky-bottom)) 100%);
 }
 
 /* Only weather artwork reaches the header edge. The navigation and controls
@@ -506,24 +506,8 @@ body.header-weather-expanded:has(.header-weather-widget[data-weather-performance
   will-change: auto !important;
 }
 
-/* Mobile links animate into position. Pausing their rollout makes every
-   link invisible at the share button, so only pause desktop link motion. */
-.header:has(.header-weather-widget[data-weather-performance='fast']) :is(
-  .premium-burger, .header-online-btn, .nav-item, .social-icons--desktop .social-icon
-):not(:hover, :focus-within),
-.header:has(.header-weather-widget[data-weather-performance='fast']) :is(
-  .premium-burger, .header-online-btn, .nav-item, .social-bar .social-icon
-):not(:hover, :focus-within) :is(span, i, img),
-.header:has(.header-weather-widget[data-weather-performance='fast']) .nav-item:not(:hover, :focus-within)::before,
-.header:has(.header-weather-widget[data-weather-performance='fast']) .nav-item:not(:hover, :focus-within)::after {
-  animation-play-state: paused !important;
-}
-
-body:has(.header-weather-widget[data-weather-performance='fast'])::before {
-  animation: none !important;
-  will-change: auto;
-}
-
+/* Visible controls retain their motion. Only the hidden curtain and offscreen
+   elements are paused, independently of the weather rendering budget. */
 @media (width <= 900px) {
   /* Do not affect the weather shadow tree, loader or the closing transition. */
   body.header-weather-expanded .header[data-weather-curtain-open]::before,
@@ -2218,6 +2202,18 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   box-shadow: none !important;
 }
 
+/* Inherit the light palette only for the readings, never for the forecast panel or its controls. */
+.weather-header-preview :is(.weather-header-card__title-block, .weather-header-card__condition,
+  .weather-header-card__metrics-block, .weather-header-card__temperature, .weather-header-card__bottom, .weather-header-card__chip) {
+  --reading-ink: var(--light-weather-ink);
+  --reading-shadow: var(--light-weather-shadow);
+}
+
+.weather-header-preview .weather-header-state__inner > p {
+  color: var(--light-weather-ink, #fff2d2) !important;
+  text-shadow: var(--light-weather-shadow, inherit) !important;
+}
+
 :host([data-weather-variant='header']) .weather-header-card__title-block,
 :host([data-weather-variant='header']) .weather-header-card__bottom,
 :host([data-weather-variant='header']) .weather-header-card__right-column,
@@ -2239,8 +2235,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   --weather-text-shadow-core: 0 1px 2px rgb(0 0 0 / calc(0.34 + var(--weather-readability-glow, 0) * 0.52));
   --weather-text-shadow-halo: 0 0 calc(6px + var(--weather-readability-glow, 0) * 16px)
     rgb(6 16 22 / calc(0.16 + var(--weather-readability-glow, 0) * 0.5));
-  color: rgb(255 246 228 / var(--weather-text-alpha, 0.94)) !important;
-  text-shadow: var(--weather-text-shadow-core), var(--weather-text-shadow-halo) !important;
+  color: var(--reading-ink, rgb(255 246 228 / var(--weather-text-alpha, 0.94))) !important;
+  text-shadow: var(--reading-shadow, var(--weather-text-shadow-core), var(--weather-text-shadow-halo)) !important;
   transition:
     color 360ms ease,
     text-shadow 360ms ease,
@@ -2248,7 +2244,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 }
 
 :host([data-weather-variant='header']) .weather-header-card__eyebrow {
-  color: rgb(255 231 184 / var(--weather-eyebrow-alpha, 0.78)) !important;
+  color: var(--reading-ink, rgb(255 231 184 / var(--weather-eyebrow-alpha, 0.78))) !important;
 }
 
 :host([data-weather-text-readability='medium']) .weather-header-card__title-block,
@@ -2289,9 +2285,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 :host([data-weather-text-readability='high']) .weather-header-dropdown__hero-title strong,
 :host([data-weather-text-readability='high']) .weather-header-dropdown__hero-meta,
 :host([data-weather-text-readability='high']) .weather-header-dropdown__eyebrow {
-  text-shadow:
+  text-shadow: var(--reading-shadow,
     0 1px 2px rgb(0 0 0 / calc(0.52 + var(--weather-readability-glow, 0) * 0.28)),
-    0 0 calc(10px + var(--weather-readability-glow, 0) * 12px) rgb(6 16 22 / calc(0.28 + var(--weather-readability-glow, 0) * 0.42)) !important;
+    0 0 calc(10px + var(--weather-readability-glow, 0) * 12px) rgb(6 16 22 / calc(0.28 + var(--weather-readability-glow, 0) * 0.42))) !important;
 }
 
 .weather-header-card__location,
@@ -2651,7 +2647,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   font-size: 10px !important;
   line-height: 12px !important;
   letter-spacing: 0.01em !important;
-  opacity: 0.8 !important;
+  opacity: calc(.8 + .2 * var(--weather-horizon-light, 0)) !important;
   margin: 0 !important;
   white-space: nowrap !important;
   overflow: visible !important;
@@ -2763,7 +2759,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   line-height: 5px !important;
   letter-spacing: 0.12em !important;
   font-weight: 400 !important;
-  color: rgb(255 246 228 / 0.58) !important;
+  color: var(--reading-ink, rgb(255 246 228 / 0.58)) !important;
   text-transform: uppercase !important;
   user-select: text !important;
   -webkit-user-select: text !important;
@@ -2894,7 +2890,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   letter-spacing: 0.12em !important;
   font-weight: 400 !important;
   text-transform: uppercase !important;
-  color: rgb(255 246 228 / 0.58) !important;
+  color: var(--reading-ink, rgb(255 246 228 / 0.58)) !important;
 }
 
 .weather-header-card__feels-fallback-row {
@@ -2914,7 +2910,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   font-size: 9px !important;
   line-height: 9px !important;
   font-weight: 500 !important;
-  color: rgb(255 246 228 / var(--weather-text-alpha, 0.94)) !important;
+  color: var(--reading-ink, rgb(255 246 228 / var(--weather-text-alpha, 0.94))) !important;
 }
 
 .weather-header-card__feels-fallback-temp-unit {
@@ -2975,13 +2971,13 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
 :host([data-weather-variant='header']) .weather-header-card__chip--feels-like[data-weather-feels-layout='custom'] .weather-header-card__feels-label,
 :host([data-weather-variant='header']) .weather-header-card__chip--feels-like[data-weather-feels-layout='custom'] .weather-header-card__feels-prefix {
-  color: rgb(255 246 228 / 0.55) !important;
+  color: var(--reading-ink, rgb(255 246 228 / calc(.55 + .4 * var(--weather-horizon-light, 0)))) !important;
 }
 
 :host([data-weather-variant='header']) .weather-header-card__chip--feels-like[data-weather-feels-layout='custom'] .weather-header-card__feels-temp,
 :host([data-weather-variant='header']) .weather-header-card__chip--feels-like[data-weather-feels-layout='custom'] .weather-header-card__feels-temp-number,
 :host([data-weather-variant='header']) .weather-header-card__chip--feels-like[data-weather-feels-layout='custom'] .weather-header-card__feels-temp-unit {
-  color: rgb(255 246 228 / var(--weather-text-alpha, 0.94)) !important;
+  color: var(--reading-ink, rgb(255 246 228 / var(--weather-text-alpha, 0.94))) !important;
 }
 
 .weather-header-card__temperature-unit,
@@ -4044,7 +4040,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   border-radius: inherit;
   pointer-events: none;
   overflow: hidden;
-  box-shadow: inset 0 0 0 .4px rgb(227 249 234 / 24%);
+  /* Browsers without mask composition keep a hairline colour cycle. */
+  box-shadow: inset 0 0 0 .5px rgb(68 234 183 / 68%);
+  animation: forecastRimHue var(--social-rgb-hue, 12.8s) linear infinite;
 }
 
 .weather-forecast-card__rim > span {
@@ -4109,28 +4107,22 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }
   }
 
-  @media (prefers-reduced-motion: no-preference) {
-    .weather-forecast-card__rim {
-      animation: forecastRimHue var(--social-rgb-hue, 12.8s) linear infinite;
-    }
-
-    .weather-forecast-card__rim > span::before {
-      animation: forecastRimTravel var(--social-rgb-cycle, 6.4s) ease-in-out infinite;
-    }
-
-    /* Two opposite highlights keep a tip on the edge as the previous pair
-       meets at the top. Only the four daily cards offset their travel. */
-    .weather-forecast-card:nth-of-type(2) { --forecast-rim-phase: -.25; }
-    .weather-forecast-card:nth-of-type(3) { --forecast-rim-phase: -.5; }
-    .weather-forecast-card:nth-of-type(4) { --forecast-rim-phase: -.75; }
-
-    .weather-forecast-card > .weather-forecast-card__rim > span::before {
-      --rim-arc: 180deg;
-      animation-name: forecastRimOrbit;
-      animation-timing-function: linear;
-      animation-delay: calc(var(--social-rgb-cycle, 6.4s) * var(--forecast-rim-phase, 0));
-    }
+  /* Only the clipped rim changes hue. The segments just rotate. */
+  .weather-forecast-card__rim > span::before {
+    animation: forecastRimTravel var(--social-rgb-cycle, 6.4s) ease-in-out infinite;
   }
+
+  .weather-forecast-card:nth-of-type(2) { --forecast-rim-phase: -.25; }
+  .weather-forecast-card:nth-of-type(3) { --forecast-rim-phase: -.5; }
+  .weather-forecast-card:nth-of-type(4) { --forecast-rim-phase: -.75; }
+
+  .weather-forecast-card > .weather-forecast-card__rim > span::before {
+    --rim-arc: 180deg;
+    animation-name: forecastRimOrbit;
+    animation-timing-function: linear;
+    animation-delay: calc(var(--social-rgb-cycle, 6.4s) * var(--forecast-rim-phase, 0));
+  }
+
 }
 
 @keyframes forecastRimOrbit {
@@ -4205,8 +4197,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   isolation: isolate;
 }
 
-/* Continuous edge reflections leave the center clear behind the readings. */
+/* A light matte finish beneath the rain and text, without blurring the moving sky. */
 .weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date]::before {
+  background-color: rgb(224 240 250 / 10%);
   background-image: linear-gradient(148deg, rgb(235 248 255 / 8%), transparent 36%) !important;
   box-shadow: inset 0 0 8px rgb(210 234 255 / 7%);
 }
@@ -4273,6 +4266,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
   .weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date]::before,
   .weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card::before {
+    background-color: transparent;
     background-image: none !important;
     box-shadow: none;
   }
@@ -4319,7 +4313,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 }
 
 :host([data-weather-performance='fast']) .weather-hour-ruler__arrow {
-  animation: none !important;
   filter: none !important;
 }
 
@@ -4329,7 +4322,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
 :host([data-weather-performance='fast']) .weather-header-preview .weather-header-card *,
 :host([data-weather-performance='fast']) .weather-header-dropdown :is(span, strong, button, time, h2, h3, label) {
-  text-shadow: 0 1px 0 rgb(3 14 26 / 88%) !important;
+  text-shadow: var(--reading-shadow, 0 1px 0 rgb(3 14 26 / 88%)) !important;
 }
 
 /* Preserve relief on light clouds without a solid second edge on small type. */
@@ -4607,7 +4600,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     const galleryDesktopNavMarkup = `
       <div class="dropdown nav-gallery-dropdown">
-        <a href="${pathPrefix}galereya.html" class="btn-neon${activeClass('gallery')}"${activeAria('gallery')}>${copy.gallery}</a>
+        <a href="${pathPrefix}galereya.html" class="btn-neon${activeClass('gallery')}"${activeAria('gallery')}>${copy.gallery}<span class="nav-dropdown-chevron" aria-hidden="true"></span></a>
         <div class="dropdown-menu">
           <a href="${pathPrefix}galereya.html"${submenuItemAttrs('galereya.html')}>
             <span class="dropdown-menu__item">
@@ -7592,6 +7585,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       mode,
       visibilityKm: visibilityKm > 0 ? visibilityKm : null,
       starCloudCover: lightCloudCover,
+      lowCloudCover: forecastDay ? forecastDay.cloudLayers?.low : meta?.cloudLayers?.low,
       ...(columnOpticalThickness !== null ? { columnOpticalThickness } : {}),
       sunTransmission,
       alpha: clampHeaderWeatherValue(alpha, 0, 0.5),
@@ -9515,11 +9509,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     const tempNumberNode = tempEl.querySelector('.weather-header-card__feels-temp-number');
     const tempUnitNode = tempEl.querySelector('.weather-header-card__feels-temp-unit');
-    const mutedColor = HEADER_WEATHER_FEELS_MUTED_COLOR;
-    const mainTempColor =
-      tempValueAnchor instanceof HTMLElement
-        ? window.getComputedStyle(tempValueAnchor).color
-        : tempComputed?.color || window.getComputedStyle(tempEl).color;
+    // The chip may move between rows after the theme or solar phase changes.
+    const mutedColor = `var(--reading-ink, ${HEADER_WEATHER_FEELS_MUTED_COLOR})`;
+    const mainTempColor = 'var(--reading-ink, rgb(255 246 228 / var(--weather-text-alpha, 0.94)))';
 
     tempEl.style.setProperty('display', 'inline-flex', 'important');
     tempEl.style.setProperty('flex-direction', 'row', 'important');
@@ -10341,7 +10333,15 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     if (glass.style.getPropertyValue('--weather-sky-daylight') !== daylight) {
       glass.style.setProperty('--weather-sky-daylight', daylight);
     }
+    const glow = palette.twilight;
+    const menuSky = container.classList.contains('weather-header-dropdown');
+    const horizon = menuSky ? 'min(84%, 134px)' : '57%';
+    const light = glow && `ellipse 64% ${menuSky ? '86px' : '36%'} at ${(glow.x * 100).toFixed(1)}% ${horizon}`;
+    const warmth = glow && `255 ${Math.round(155 - glow.evening * 44)} 93`;
     const values = {
+      '--weather-twilight': glow
+        ? `radial-gradient(${light}, rgb(255 230 158 / ${glow.strength.toFixed(3)}), rgb(${warmth} / ${(.74 * glow.strength).toFixed(3)}) 38%, transparent 100%)`
+        : 'none',
       '--weather-sky-top': palette.top,
       '--weather-sky-bottom': palette.bottom,
       '--weather-sky-opacity': String(palette.opacity),
@@ -11214,6 +11214,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     const mobileNav = document.getElementById('mobile-nav');
     const currentBackdrop = backdropFor(currentContext, currentSky, orbAtmosphere);
     host.__weatherCurrentBackdrop = currentBackdrop;
+    const horizonLight = (currentBackdrop?.twilight?.strength ?? 0).toFixed(3);
+    if (host.style.getPropertyValue('--weather-horizon-light') !== horizonLight) {
+      host.style.setProperty('--weather-horizon-light', horizonLight);
+    }
     if (header) applyHeaderWeatherSkyBackdrop(header, currentBackdrop);
     if (mobileNav) applyHeaderWeatherSkyBackdrop(mobileNav, currentBackdrop);
     const previewContainer = host.shadowRoot.querySelector('.weather-header-preview');
@@ -11709,7 +11713,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
   function bindWeatherPerformance(host) {
     if (host.__stopWeatherPerformance) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const reduced = window.__nikaWeatherMotionMedia || window.matchMedia('(prefers-reduced-motion: reduce)');
     let frame = null, visible = true, sample;
     const apply = mode => {
       if ((host.dataset.weatherPerformance || '') === mode) return;
@@ -12505,6 +12509,13 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   function prepareHeaderWeatherLoadingState(host) {
     const root = host.shadowRoot || host.attachShadow({ mode: 'open' });
     host.dataset.weatherVariant = 'header';
+    // Keep cloud transport, precipitation and forecast rims live on ordinary
+    // URLs, including before the first shared painter is constructed. Only
+    // weather consumers read this policy. System preferences still govern
+    // flashes, decorative transitions and the rest of the site.
+    const view = host.ownerDocument?.defaultView;
+    if (view) view.__nikaWeatherMotionMedia ??= Object.freeze({ matches: false });
+    host.dataset.weatherFullMotion = '';
     if (!root.querySelector('style[data-header-weather-transparent="true"]')) {
       const style = document.createElement('style');
       style.dataset.headerWeatherTransparent = 'true';

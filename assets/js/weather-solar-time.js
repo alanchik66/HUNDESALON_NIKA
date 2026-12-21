@@ -344,6 +344,38 @@ export function solarSkyCloudCover(atmosphere) {
   return Number.isFinite(cover) ? solarUnit(cover) : Number(atmosphere?.mode === 'overcast');
 }
 
+// Calibrate the colour clock at the local horizon event. Keep the actual
+// azimuth, disc position and phases intact. Forecasts have their own date.
+export function solarLightingPosition(position, timeMs, latitude, longitude, timeline) {
+  const event = position?.hourAngleDeg < 0 ? timeline?.dayStart : timeline?.dayEnd;
+  const distance = Math.abs(timeMs - event);
+  if (!Number.isFinite(event) || !(distance < 3 * 3600000) || !(Math.abs(position?.elevationDeg) < 10)) return position;
+  const offset = CLOCK_HORIZON_DEG - solarPosition(event, latitude, longitude).elevationDeg;
+  if (!(Math.abs(offset) <= 2)) return position;
+  const weight = (1 - solarSmooth(1, 3, distance / 3600000)) * (1 - solarSmooth(6, 10, Math.abs(position.elevationDeg)));
+  return { ...position, elevationDeg: position.elevationDeg + offset * weight };
+}
+
+// Scattered light survives after the disc sets. This is a display model:
+// total sky fraction alone cannot tell whether the distant horizon is open.
+export function solarTwilight(position, atmosphere) {
+  const { elevationDeg: elevation, azimuthDeg, hourAngleDeg } = position || {};
+  if (!Number.isFinite(azimuthDeg) || !Number.isFinite(hourAngleDeg) || !(elevation > -7 && elevation < 7)) return null;
+  atmosphere ??= {};
+  const evening = solarSmooth(-.22, .22, Math.sin(hourAngleDeg * Math.PI / 180));
+  const low = Number.isFinite(atmosphere.lowCloudCover)
+    ? solarUnit(atmosphere.lowCloudCover / 100) : solarSkyCloudCover(atmosphere) * .54;
+  const visibility = atmosphere.visibilityKm;
+  const clearAir = Number.isFinite(visibility) ? .18 + .82 * solarSmooth(.2, 8, visibility) : 1;
+  const weather = atmosphere.mode === 'fog' ? .08 : ['storm', 'blizzard'].includes(atmosphere.mode) ? .15
+    : ['precipitation', 'rain', 'snow'].includes(atmosphere.mode) ? .32 : 1;
+  const thickness = Number.isFinite(atmosphere.columnOpticalThickness) ? Math.max(0, atmosphere.columnOpticalThickness) : 0;
+  const strength = solarSmooth(-7, -2.7, elevation) * (1 - solarSmooth(.4, 7, elevation))
+    * (1 - .82 * low) * clearAir * weather / (1 + .10 * thickness);
+  const x = .5 - .24 * Math.sin(azimuthDeg * Math.PI / 180);
+  return { x, strength, evening };
+}
+
 export function solarSkyBackdrop(position, atmosphere) {
   const { elevationDeg, hourAngleDeg } = position || {};
   if (!Number.isFinite(elevationDeg) || !Number.isFinite(hourAngleDeg)) return null;
@@ -384,6 +416,7 @@ export function solarSkyBackdrop(position, atmosphere) {
   const bottom = interpolateColor(surface[1], [105, 151, 180], .10 * horizonGlow);
   return {
     phase: skyBackdropPhase(elevationDeg, hourAngleDeg),
+    twilight: solarTwilight(position, atmosphere),
     top: surface[0].map(Math.round).join(' '), bottom: bottom.map(Math.round).join(' '),
     opacity: Number(surface[2].toFixed(3)),
     horizonGlow: Number(horizonGlow.toFixed(3)),

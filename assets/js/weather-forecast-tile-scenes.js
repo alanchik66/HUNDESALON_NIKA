@@ -46,6 +46,7 @@ const RAIN_CROSSFADE_MS = 220;
 // independent starts into transform tracks instead. Travel, exposure and
 // timing still come from the same wind projection as the CSS fallback.
 const rainTracks = new WeakMap();
+const motionMedia = view => view.__nikaWeatherMotionMedia || view.matchMedia('(prefers-reduced-motion: reduce)');
 const waterFields = new WeakMap();
 
 function setRainPlaying(layer, active) {
@@ -110,7 +111,7 @@ function replaceTileRain(card, tile, layer) {
   const previous = tile.rain?.parentNode === card ? tile.rain : null;
   removeRetiringRain(tile, view);
   const smoothChange = previous?.hasAttribute('data-forecast-rain-active') &&
-    !view.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    !motionMedia(view).matches;
   if (layer) {
     if (smoothChange) {
       layer.classList.add('weather-forecast-rain--entering');
@@ -138,7 +139,7 @@ function updateRain(card, tile, fallback = false) {
   const { surfacePressure, temperatureC } = tile;
   const screenHeight = card.clientHeight || 104;
   const screenWidth = card.clientWidth;
-  const native = screenWidth > 0 && !card.ownerDocument.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const native = screenWidth > 0 && !motionMedia(card.ownerDocument.defaultView).matches;
   const key = [form, tier, windSpeed, windDirection, windGust, verticalWindMps, surfacePressure, temperatureC, screenHeight, screenWidth, native, seed].join(':');
   const previous = tile.rain?.parentNode === card ? tile.rain : null;
   if (!fallback && previous?.dataset.forecastRain === key) return;
@@ -305,18 +306,22 @@ export function mountForecastTileScenes(list) {
   const scrollport = list.closest('.weather-header-dropdown');
   const widget = list.getRootNode?.().host;
   const viewport = view.visualViewport;
-  const reducedMotion = view.matchMedia('(prefers-reduced-motion: reduce)');
+  const reducedMotion = motionMedia(view);
+  let pageHidden = false;
   let renderer, disposed = false, frame = 0, visibilityFrame = 0, lastTick = null, lastSkyPaint = null;
-  let elapsed = 0, needsPaint = true, pendingFirstPaint = false;
+  let elapsed = 0, needsPaint = true, pendingFirstPaint = false, visibilityDirty = true;
 
-  const canRender = () => !disposed && renderer && !document.hidden && list.isConnected &&
-    [...tiles.values()].some(tile => tile.visible && !tile.paintFailed);
+  function hasVisibleTile(precipitationOnly = false) {
+    for (const tile of tiles.values()) {
+      if (tile.visible && !tile.paintFailed && (!precipitationOnly || tile.rain || hasTileIce(tile))) return true;
+    }
+    return false;
+  }
 
-  const hasVisiblePrecipitation = () => [...tiles.values()].some(tile =>
-    tile.visible && !tile.paintFailed && (tile.rain || hasTileIce(tile)));
+  const canRender = () => !disposed && renderer && !pageHidden && !document.hidden && list.isConnected && hasVisibleTile();
 
   function schedule() {
-    if (!frame && canRender() && (!reducedMotion.matches || needsPaint || pendingFirstPaint || hasVisiblePrecipitation())) {
+    if (!frame && canRender() && (!reducedMotion.matches || needsPaint || pendingFirstPaint || hasVisibleTile(true))) {
       frame = view.requestAnimationFrame(paint);
     }
   }
@@ -395,15 +400,15 @@ export function mountForecastTileScenes(list) {
 
   function updateMotion() {
     for (const tile of tiles.values()) {
-      const active = tile.visible && !document.hidden;
-      if (!active || reducedMotion.matches) {
+      const active = tile.visible && !pageHidden && !document.hidden;
+      if (!active) {
         tile.lastCloudTick = null;
         renderer?.cancelCloudJob?.(tile.canvas);
       }
       setRainPlaying(tile.rain, active);
       setRainPlaying(tile.retiringRain, active);
     }
-    if (!canRender() || reducedMotion.matches && !hasVisiblePrecipitation()) pause();
+    if (!canRender() || reducedMotion.matches && !hasVisibleTile(true)) pause();
     needsPaint = true;
     schedule();
   }
@@ -419,21 +424,35 @@ export function mountForecastTileScenes(list) {
     const right = Math.min(viewportRight, clip?.right ?? viewportRight);
     const top = Math.max(viewportTop, clip?.top ?? viewportTop);
     const bottom = Math.min(viewportBottom, clip?.bottom ?? viewportBottom);
+    let changed = visibilityDirty;
+    visibilityDirty = false;
     for (const [card, tile] of tiles) {
       const rect = card.getBoundingClientRect();
-      tile.visible = Math.min(rect.right, right) - Math.max(rect.left, left) > 1 &&
+      const visible = Math.min(rect.right, right) - Math.max(rect.left, left) > 1 &&
         Math.min(rect.bottom, bottom) - Math.max(rect.top, top) > 1;
+      if (visible !== tile.visible) changed = true;
+      tile.visible = visible;
     }
-    updateMotion();
+    // Panning inside a visible row should not invalidate the sky cache on
+    // every frame. Input changes can still replace the rain layer in place.
+    if (changed) updateMotion();
   }
 
   function scheduleVisibility() {
-    if (!disposed && !visibilityFrame) visibilityFrame = view.requestAnimationFrame(measureVisibility);
+    if (!disposed && !pageHidden && !document.hidden && !visibilityFrame) visibilityFrame = view.requestAnimationFrame(measureVisibility);
   }
 
-  function onDocumentVisibility() {
-    updateMotion();
-    scheduleVisibility();
+  function onDocumentVisibility(event) {
+    if (event.type === 'pagehide') pageHidden = true;
+    if (event.type === 'pageshow') pageHidden = false;
+    // A cached page can retain request IDs whose callbacks will never run.
+    // Always start from the current clip, even on pageshow without pagehide.
+    pause();
+    if (visibilityFrame) view.cancelAnimationFrame(visibilityFrame);
+    visibilityFrame = 0;
+    visibilityDirty = true;
+    if (pageHidden || document.hidden) updateMotion();
+    else measureVisibility();
   }
 
   // Scroll and resize are sufficient even when WebKit delays intersection notifications.
@@ -444,11 +463,12 @@ export function mountForecastTileScenes(list) {
       tile.resize = true;
       if (tile.rain) updateRain(card, tile);
     }
-    needsPaint = true;
+    visibilityDirty = true;
     scheduleVisibility();
   }) : null;
 
   function updateTiles() {
+    visibilityDirty = true;
     const active = new Map([...list.querySelectorAll(CARD)].map(card => [card, card.querySelector(CANVAS)]));
     for (const [card, tile] of tiles) {
       if (active.get(card) === tile.canvas) continue;
@@ -515,6 +535,15 @@ export function mountForecastTileScenes(list) {
   });
   changes.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: INPUT_ATTRIBUTES });
   document.addEventListener('visibilitychange', onDocumentVisibility);
+  view.addEventListener('pagehide', onDocumentVisibility);
+  view.addEventListener('pageshow', onDocumentVisibility);
+  // The mobile sheet starts outside the viewport. WebKit may deliver its
+  // first intersection before the entrance transition has finished.
+  const curtain = scrollport?.closest?.('.weather-header-dropdown-frame');
+  const onCurtainEnd = event => {
+    if (event.target === curtain && event.propertyName === 'transform') scheduleVisibility();
+  };
+  curtain?.addEventListener('transitionend', onCurtainEnd);
   scrollport?.addEventListener('scroll', scheduleVisibility, { passive: true });
   view.addEventListener('scroll', scheduleVisibility, { passive: true });
   view.addEventListener('resize', scheduleVisibility);
@@ -522,7 +551,13 @@ export function mountForecastTileScenes(list) {
   viewport?.addEventListener('resize', scheduleVisibility);
   if (scrollport) resize?.observe(scrollport);
   const onMotionChange = () => {
-    for (const [card, tile] of tiles) if (tile.rain) updateRain(card, tile);
+    // Cancel once on a mode switch. A static tile finishing its first
+    // texture must not cancel the workers still drawing the other tiles.
+    for (const [card, tile] of tiles) {
+      tile.lastCloudTick = null;
+      renderer?.cancelCloudJob?.(tile.canvas);
+      if (tile.rain) updateRain(card, tile);
+    }
     updateMotion();
   };
   if (reducedMotion.addEventListener) reducedMotion.addEventListener('change', onMotionChange);
@@ -546,6 +581,9 @@ export function mountForecastTileScenes(list) {
     resize?.disconnect();
     view.cancelAnimationFrame(visibilityFrame);
     document.removeEventListener('visibilitychange', onDocumentVisibility);
+    view.removeEventListener('pagehide', onDocumentVisibility);
+    view.removeEventListener('pageshow', onDocumentVisibility);
+    curtain?.removeEventListener('transitionend', onCurtainEnd);
     scrollport?.removeEventListener('scroll', scheduleVisibility);
     view.removeEventListener('scroll', scheduleVisibility);
     view.removeEventListener('resize', scheduleVisibility);

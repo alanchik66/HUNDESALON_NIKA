@@ -90,6 +90,62 @@ test('forecast cloud tiles keep one outstanding preview and composite only chang
   renderer.dispose();
 });
 
+test('identical rain clouds retain their brightness through both halves of a tile crossfade', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 160, height: 80 }, deviceScaleFactor: 3 });
+    await page.route('http://weather.test/**', async route => {
+      const file = new URL(route.request().url()).pathname;
+      if (file === '/') return route.fulfill({ contentType: 'text/html',
+        body: '<body style="margin:0;background:#203044"><canvas style="position:absolute" width="160" height="80"></canvas></body>' });
+      if (!/^\/weather-[a-z-]+\.js$/.test(file)) return route.abort();
+      await route.fulfill({ contentType: 'text/javascript', body: await readFile(new URL('../assets/js' + file, import.meta.url)) });
+    });
+    await page.goto('http://weather.test/');
+    await page.evaluate(async () => {
+      const { getProceduralCloudPainter } = await import('/weather-procedural-clouds.js');
+      const { createForecastTileRenderer } = await import('/weather-forecast-tile-renderer.js');
+      const canvas = document.querySelector('canvas');
+      const cloud = canvas.cloneNode(false);
+      const brush = cloud.getContext('2d');
+      brush.fillStyle = 'rgba(125,155,185,.75)';
+      brush.fillRect(0, 0, cloud.width, cloud.height);
+      // Keep the real sky, geometry and compositor. Only the cloud texture is constant.
+      Object.assign(getProceduralCloudPainter(document), {
+        schedule(owner, paint) { paint(); },
+        prepare() { return false; },
+        paint(ctx, width, height, options) {
+          return options.compositor.present({ margin: [0, 0] }, cloud, 0, width, height);
+        },
+      });
+      const renderer = await createForecastTileRenderer(document);
+      const tile = { canvas, cssWidth: 160, cssHeight: 80, kind: 'rain', period: 'day', cover: 90, seed: 70 };
+      renderer.render(tile, 0);
+      renderer.render(tile, 1);
+    });
+    const colours = [];
+    for (const fraction of [0, .25, .5, .75, 1]) {
+      const weights = await page.evaluate(position => {
+        const planes = document.querySelectorAll('[data-forecast-cloud-planes] [data-weather-cloud-buffer]');
+        return Array.from(planes, plane => {
+          const [fade] = plane.getAnimations();
+          fade.pause();
+          fade.currentTime = position * fade.effect.getTiming().duration;
+          return Number(getComputedStyle(plane).opacity);
+        });
+      }, fraction);
+      assert.deepEqual(weights, [1 - fraction, fraction]);
+      const pixel = await sharp(await page.screenshot()).extract({ left: 240, top: 120, width: 1, height: 1 }).raw().toBuffer();
+      colours.push([...pixel.subarray(0, 3)]);
+    }
+    assert.ok(colours[0][0] > 65, 'cloud must be present above the sky');
+    assert.ok(colours.every(rgb => rgb.every((value, i) => Math.abs(value - colours[0][i]) <= 2)),
+      'the second cloud plane must not add the sky twice: ' + JSON.stringify(colours));
+  } finally {
+    await browser.close();
+  }
+});
+
 test('native forecast text and weather art update on a second city render with identical date keys', { timeout: 60000 }, async () => {
   const lists = {};
   for (const name of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs']) {
@@ -829,6 +885,9 @@ test('native forecast text and weather art update on a second city render with i
       const moonBelow = orbPixels();
       clearTile.period = 'day';
       renderer.render(clearTile, 0, true);
+      const midnightSun = pixel(.73, .44);
+      clearTile.lunarContext = [Date.parse('2026-12-04T11:00:00Z'), 51.68, 7.82].join(',');
+      renderer.render(clearTile, 0, true);
       const restoredSun = pixel(.73, .44);
 
       const rainTile = { ...clearTile, kind: 'rain', seed: 9, precipitation: 6 };
@@ -911,7 +970,7 @@ test('native forecast text and weather art update on a second city render with i
       const proceduralReady = initialPaint && proceduralTile.canvas.hasAttribute('data-forecast-cloud-ready');
       generated.dispose();
 
-      return { drawn, wetGlass: globalThis.wetGlass, proceduralReady, sun, nightFormerSun, restoredSun, rainDay, rainNight,
+      return { drawn, wetGlass: globalThis.wetGlass, proceduralReady, sun, nightFormerSun, midnightSun, restoredSun, rainDay, rainNight,
         moonPixels: distinctPixels(firstMoon, emptyNight), phaseChange: distinctPixels(firstMoon, secondMoon),
         belowHorizonPixels: distinctPixels(moonBelow, emptyNight), layouts, bankCounts, movedClouds, reducedCloudsStill,
         cloudSilhouettes: silhouettes.size, cloudTransport, naturalProportions, reducedShapeStill };
@@ -933,6 +992,7 @@ test('native forecast text and weather art update on a second city render with i
       'west wind carries both cloud layers to the right, with an observable lead on the near layer');
     assert.ok(optics.naturalProportions && optics.reducedShapeStill, 'morphing preserves texture proportions and freezes in reduced-motion mode');
     assert.ok(optics.nightFormerSun[0] < optics.sun[0] - 50, 'night removes the daytime solar core');
+    assert.ok(optics.midnightSun[0] < optics.sun[0] - 50, 'a stale day flag cannot raise the Sun at midnight');
     assert.deepEqual(optics.restoredSun, optics.sun, 'returning to day restores its original palette and sun');
     assert.ok(optics.rainNight[0] < optics.rainDay[0] && optics.rainNight[1] < optics.rainDay[1], 'rain darkens at night');
 

@@ -208,7 +208,7 @@ export function installScrollAnimationBudget(document, window) {
     !window.NikaSiteLoader?.active && !html.classList.contains('site-loading') && !document.getElementById('preloader');
   const criticalTarget = target => {
     for (let node = target; node; node = node.parentElement || node.getRootNode?.().host) {
-      if (node.matches?.('#preloader, [data-weather-loading-scene]')) return true;
+      if (node.matches?.('#preloader, [data-weather-loading-scene], .header-weather-widget')) return true;
     }
     return false;
   };
@@ -283,6 +283,9 @@ export function installScrollAnimationBudget(document, window) {
     const roots = [document], seen = new Set();
     for (let index = 0; index < roots.length; index += 1) {
       for (const element of roots[index].querySelectorAll('*')) {
+        // The weather controller owns visibility across header, curtain and
+        // forecast changes. A page gesture must never zero its playback rates.
+        if (element.shadowRoot && element.matches('.header-weather-widget')) continue;
         if (element.shadowRoot && !seen.has(element.shadowRoot)) { seen.add(element.shadowRoot); roots.push(element.shadowRoot); }
       }
     }
@@ -302,8 +305,7 @@ export function installScrollAnimationBudget(document, window) {
     refreshNeeded = false;
   };
   const queuePrime = () => {
-    // The page cannot scroll under a modal. Batch changes to its animation
-    // cache until close instead of scanning every weather shadow root.
+    // The page cannot scroll under a modal. Batch cache changes until close.
     if (!refreshNeeded || disposed || document.hidden || pageHidden || busy() || modalOpen() || primeTask !== null) return;
     if (typeof window.requestIdleCallback === 'function' && typeof window.cancelIdleCallback === 'function') {
       primeTask = { idle: true, id: window.requestIdleCallback(prime, { timeout: 500 }) };

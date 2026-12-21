@@ -41,12 +41,16 @@ async function nativeTouch(page, cdp, point, delta, stream = false) {
     }).finally(() => clearTimeout(timer)));
   };
   send('touchStart', 'touchStart', [{ ...point, id: 1, force: 1 }], 0);
+  const intervalMs = 40;
   for (let step = 1; step <= 8; step++) {
-    const remaining = start + step * 40 - performance.now();
+    const remaining = start + step * intervalMs - performance.now();
     if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
-    send('touchMove' + step, 'touchMove', [{ x: point.x, y: point.y - Math.sign(delta) * step * 30, id: 1, force: 1 }], step * 40);
+    send('touchMove' + step, 'touchMove', [{ x: point.x, y: point.y - Math.sign(delta) * step * 30, id: 1, force: 1 }], step * intervalMs);
   }
-  send('touchEnd', 'touchEnd', [], 320);
+  // A release in the last move's time slot can reach Chromium before that
+  // scroll is committed. Keep the stream cadence through the release.
+  await new Promise(resolve => setTimeout(resolve, intervalMs));
+  send('touchEnd', 'touchEnd', [], 9 * intervalMs);
   result.emissionMs = performance.now() - start;
   await Promise.all(pending);
   if (result.acknowledgements.some(record => !record.withinBound)) {

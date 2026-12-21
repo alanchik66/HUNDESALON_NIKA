@@ -101,13 +101,13 @@
 }
 
 .social-page :is(.social-links, .social-grid, .social-cards, .social-network-grid, .social-list)
-  :is(i, svg, img, .social-icon, [class*="icon"]),
-.social-page a[href^="https://www.facebook.com/"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]),
-.social-page a[href^="https://www.instagram.com/"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]),
-.social-page a[href^="https://www.tiktok.com/"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]),
-.social-page a[href^="https://www.youtube.com/"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]),
-.social-page a[href^="https://t.me/"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]),
-.social-page a[href^="viber://"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]) {
+  :is(i, svg, img, .social-icon, [class*="icon"]:not(:where(.site-icon-arrow))),
+.social-page a[href^="https://www.facebook.com/"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]:not(:where(.site-icon-arrow))),
+.social-page a[href^="https://www.instagram.com/"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]:not(:where(.site-icon-arrow))),
+.social-page a[href^="https://www.tiktok.com/"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]:not(:where(.site-icon-arrow))),
+.social-page a[href^="https://www.youtube.com/"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]:not(:where(.site-icon-arrow))),
+.social-page a[href^="https://t.me/"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]:not(:where(.site-icon-arrow))),
+.social-page a[href^="viber://"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]:not(:where(.site-icon-arrow))) {
   color: var(--social-gold-bright);
   filter: drop-shadow(0 0 6px rgba(255, 213, 105, 0.72)) drop-shadow(0 0 16px rgba(229, 184, 92, 0.38));
   animation: social-icon-float 3.2s ease-in-out infinite, social-icon-aura 2.9s ease-in-out infinite;
@@ -115,14 +115,14 @@
 }
 
 .social-page :is(.social-links, .social-grid, .social-cards, .social-network-grid, .social-list)
-  > :nth-child(2) :is(i, svg, img, .social-icon, [class*="icon"]),
-.social-page a[href^="https://www.instagram.com/"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]) {
+  > :nth-child(2) :is(i, svg, img, .social-icon, [class*="icon"]:not(:where(.site-icon-arrow))),
+.social-page a[href^="https://www.instagram.com/"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]:not(:where(.site-icon-arrow))) {
   animation-delay: -0.8s;
 }
 
 .social-page :is(.social-links, .social-grid, .social-cards, .social-network-grid, .social-list)
-  > :nth-child(3) :is(i, svg, img, .social-icon, [class*="icon"]),
-.social-page a[href^="viber://"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]) {
+  > :nth-child(3) :is(i, svg, img, .social-icon, [class*="icon"]:not(:where(.site-icon-arrow))),
+.social-page a[href^="viber://"]:not(.social-card__media-brand) :is(i, svg, img, .social-icon, [class*="icon"]:not(:where(.site-icon-arrow))) {
   animation-delay: -1.5s;
 }
 
@@ -424,6 +424,8 @@
 }
 
 .social-reel-controls button {
+  display: inline-grid;
+  place-items: center;
   min-width: 44px;
   min-height: 44px;
   border: 1px solid transparent;
@@ -1075,14 +1077,17 @@ body.social-reel-modal-open {
   right: 0.65rem;
 }
 
-.social-reel-modal__navigation svg {
-  inline-size: 1.35rem;
-  block-size: 1.35rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.8;
+:is(.social-reel-controls, .social-reel-modal__navigation) .site-icon-arrow {
+  --site-arrow-bounce-peak: 3px;
+  --site-arrow-bounce-settle: 0px;
+  --site-arrow-bounce-return: 1.5px;
+
+  font-size: 1.35rem;
+  pointer-events: none;
+}
+
+.social-reel-modal__navigation:disabled .site-icon-arrow {
+  animation-play-state: paused;
 }
 
 .social-reel-modal__navigation:hover,
@@ -1432,4 +1437,46 @@ body.social-reel-modal-open {
     padding: 0.82rem 0.9rem;
     font-size: 0.9rem;
   }
+}
+
+/* Keep playback overlays independent of the light surfaces around them. */
+body.light .social-page .social-card {
+  background: var(--soft-surface);
+  color: var(--soft-ink);
+  border-color: transparent;
+  box-shadow: var(--soft-raised);
+}
+
+body.light .social-page :is(.social-reel-placeholder, .social-card--youtube .social-youtube-preview, .social-card .social-icon-frame) {
+  background: var(--soft-surface);
+  box-shadow: var(--soft-inset);
+  color: var(--soft-muted);
+}
+
+body.light .social-page .social-reel-placeholder :is(h3, p),
+body.light .social-page .social-card--banner strong,
+body.light .social-page .social-card p a {
+  color: var(--soft-ink);
+}
+
+body.light .social-page .social-card > a[href]:not(.social-card__media-brand),
+body.light .social-page .btn-read,
+body.light .social-page .social-reel-connection-button {
+  background: var(--soft-surface);
+  color: var(--soft-ink);
+  border-color: transparent;
+  box-shadow: var(--soft-control);
+  text-shadow: none;
+}
+
+body.light .social-page .social-reel-controls {
+  background: var(--soft-surface);
+  color: var(--soft-ink);
+  text-shadow: none;
+  border-radius: 999px;
+  box-shadow: var(--soft-raised);
+}
+
+body.light .social-page .social-reel-controls button {
+  color: var(--soft-link);
 }

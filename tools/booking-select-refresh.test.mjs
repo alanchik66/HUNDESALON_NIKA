@@ -64,12 +64,24 @@ for (const name of selectedEngines) {
               hitTarget: hit === element || element.contains(hit),
               hitTag: hit?.tagName,
               closeTarget,
+              backTarget: element.matches('#prev-step-2, #prev-step-3'),
               ancestors,
             };
           }, scroll);
           const samples = [await sample(true)];
-          const needsStablePosition = samples[0].closeTarget;
+          const needsStablePosition = samples[0].closeTarget || samples[0].backTarget;
+          const stationary = (a, b) => Math.abs(a.bounds.x - b.bounds.x) < 0.5 && Math.abs(a.bounds.y - b.bounds.y) < 0.5;
+          if (samples[0].backTarget) {
+            // Both back buttons occupy the same slot. Start the new button's
+            // hover before measuring its final position on the restored step.
+            const { x, y, width, height } = samples[0].bounds;
+            await page.mouse.move(x + width / 2, y + height / 2);
+          }
           for (let index = 1; index < 3 && (needsStablePosition || !samples.at(-1).hitTarget); index++) {
+            await page.waitForTimeout(150);
+            samples.push(await sample(false));
+          }
+          while (samples[0].backTarget && samples.length < 8 && !stationary(samples.at(-1), samples.at(-2))) {
             await page.waitForTimeout(150);
             samples.push(await sample(false));
           }
@@ -78,10 +90,10 @@ for (const name of selectedEngines) {
           const final = samples.at(-1),
             previous = samples.at(-2);
           assert.ok(final.hitTarget, 'native pointer point belongs to target');
-          if (final.closeTarget)
+          if (needsStablePosition)
             assert.ok(
-              Math.abs(final.bounds.x - previous.bounds.x) < 0.5 && Math.abs(final.bounds.y - previous.bounds.y) < 0.5,
-              'close target remains stationary before the native pointer click'
+              stationary(final, previous),
+              'dialog navigation target remains stationary before the native pointer click'
             );
           await Promise.all([
             waitForClickResult?.(),
@@ -577,15 +589,17 @@ for (const name of selectedEngines) {
             waitUntil: 'domcontentloaded',
             timeout: 12000,
           });
-          await page.waitForFunction(
-            () => {
+          const waitForBookingEntry = step => page.waitForFunction(
+            step => {
               const dialog = document.querySelector('#booking-modal.active.is-alive[aria-hidden="false"]');
-              return dialog?.querySelector('#step-1.active')?.getBoundingClientRect().height > 0 &&
+              return !window.NikaSiteLoader?.active &&
+                dialog?.querySelector(`#step-${step}.active`)?.getBoundingClientRect().height > 0 &&
                 dialog.contains(document.activeElement);
             },
-            null,
+            step,
             { timeout: bookingEntranceTimeout, polling: 50 }
           );
+          await waitForBookingEntry(1);
           result.directEntry = await mountedSelects();
           assertMounted(result.directEntry);
           await assertBreedAtRest('direct-link', initialBreedLabel);
@@ -665,6 +679,7 @@ for (const name of selectedEngines) {
           await waitForBookingClosed();
           await nativePointer(resumeDock);
           await waitForStep(3);
+          await waitForBookingEntry(3);
           await resumeDock.waitFor({ state: 'hidden' });
           assert.equal(
             await nameInput.evaluate(input => input === document.querySelector('#booking-form [name="name"]')),
@@ -687,6 +702,9 @@ for (const name of selectedEngines) {
           assert.equal(await resumeDock.getAttribute('href'), '/ru/onlayn-bronirovanie.html#booking-draft');
           await nativePointer(resumeDock);
           await waitForStep(3, bookingEntranceTimeout);
+          // A restored step can already be visible during the entrance animation.
+          // Wait for the new document to hand focus to the dialog before checking files.
+          await waitForBookingEntry(3);
           await resumeDock.waitFor({ state: 'hidden' });
           assert.equal(new URL(page.url()).pathname, '/ru/onlayn-bronirovanie.html');
           for (const [field, value] of Object.entries(contact)) {

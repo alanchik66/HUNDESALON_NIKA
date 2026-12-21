@@ -562,7 +562,7 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
   try {
     field = createRainField(document, canvas, panelScene, state);
     container.appendChild(canvas);
-    media = view.matchMedia?.('(prefers-reduced-motion: reduce)');
+    media = view.__nikaWeatherMotionMedia || view.matchMedia?.('(prefers-reduced-motion: reduce)');
     if (media?.addEventListener) { media.addEventListener('change', onMotion); mediaAttached = true; }
     else if (media?.addListener) { media.addListener(onMotion); mediaAttached = true; }
     document.addEventListener('visibilitychange', onVisibility); visibilityAttached = true;

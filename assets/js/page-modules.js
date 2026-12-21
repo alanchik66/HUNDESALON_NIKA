@@ -2450,7 +2450,7 @@ document.addEventListener('DOMContentLoaded', () => {
       flowBackButton.hidden = true;
       const arrow = document.createElement('span');
       arrow.setAttribute('aria-hidden', 'true');
-      arrow.textContent = '←';
+      arrow.className = 'site-icon-arrow site-icon-arrow-left';
       flowBackButton.appendChild(arrow);
       closeControl?.insertAdjacentElement('beforebegin', flowBackButton);
     }

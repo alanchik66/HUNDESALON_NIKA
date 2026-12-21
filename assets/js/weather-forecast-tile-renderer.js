@@ -272,10 +272,12 @@ function atmosphere(context, frame, style, scene) {
 
 function drawSun(context, frame, sprite, scene) {
   const { width, height, time } = frame;
-  const x = width * .73;
+  const weight = scene.twilight?.strength || 0;
+  const x = width * (.73 + ((scene.twilight?.x ?? .73) - .73) * weight);
   const diffuse = scene.kind === 'cloudy';
   const clear = scene.kind === 'clear';
-  const y = height * (clear ? .44 : .49);
+  const base = clear ? .44 : .49;
+  const y = height * (base + (.79 - base) * weight);
   const radius = height * .12;
   const light = (diffuse ? .19 : clear ? .29 : .23) + Math.sin(time * .26 + scene.phase) * .018;
   const spread = radius * (diffuse ? 3.4 : 2.8);
@@ -290,7 +292,7 @@ function drawSun(context, frame, sprite, scene) {
   if (diffuse || !sprite) return;
   const size = radius * 2 / sprite.discFraction;
   context.save();
-  context.globalAlpha = clear ? .98 : .82;
+  context.globalAlpha = (clear ? .98 : .82) * scene.discOpacity;
   context.drawImage(sprite.image, x - size / 2, y - size / 2, size, size);
   context.restore();
 }
@@ -669,6 +671,9 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
     import(new URL(`./weather-precipitation-motion.js${ASSET_VERSION}`, import.meta.url).href),
   ]);
   const cloudPainter = procedural?.painter;
+  // Lightning and meteors follow the actual device preference even when
+  // the weather field keeps moving.
+  const reduceEffects = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)');
   const queuedClouds = typeof cloudPainter?.schedule === 'function' && typeof cloudPainter?.cancel === 'function';
   let disposed = false, snowfield, snowLoading;
   let sun = queuedClouds ? null : await sunArtwork;
@@ -767,8 +772,9 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
     removeMeteor(canvas);
     queuedCanvases.delete(canvas);
     cloudPainter?.cancel?.(canvas);
+    const layer = scenes.get(canvas)?.cloudLayer;
+    if (layer && !layer.ready) layer.paintedAt = undefined;
     if (nativeTiles.delete(canvas)) {
-      const layer = scenes.get(canvas).cloudLayer;
       layer.compositor.reset();
       layer.compositor.viewport.remove();
       layer.compositor = null;
@@ -789,10 +795,6 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
     }
     const { viewport } = layer.compositor;
     if (viewport.parentNode !== canvas.parentNode) {
-      if (scene.appearance.stratus !== 1) {
-        scene.skyBuffer.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
-        viewport.prepend(scene.skyBuffer);
-      }
       viewport.dataset.forecastCloudPlanes = '';
       viewport.style.cssText += ';inset:0;z-index:0;contain:strict;opacity:.8';
       canvas.before(viewport);
@@ -828,7 +830,11 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
     }
     // Pair each sample with its own rAF time, including time spent in the paint queue.
     const requestedAt = tile.lastCloudTick ?? doc.defaultView?.performance?.now();
-    const pending = queuedCanvases.get(canvas);
+    let pending = queuedCanvases.get(canvas);
+    if (pending?.gentle && (!gentle || pending.light !== light)) {
+      cancelCloudJob(canvas);
+      pending = null;
+    }
     if (pending) {
       // Retain one queue slot until the first worker result is delivered.
       // Other tiles and the visible header must not wait behind repeated polls.
@@ -836,15 +842,17 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
         Object.assign(pending, { tile, light, gentle, cloudSeconds, requestedAt });
         return;
       }
-      if (!gentle && cloudSeconds < pending.retryAt) return;
+      if (pending.gentle || cloudSeconds < pending.retryAt) return;
     }
     // Only throttle texture generation when the compositor already moves
     // the layer independently. Preserve the cadence of the Canvas fallback.
     const budget = layer.compositor && buffer.dataset.weatherCloudPlayback === 'native' && tile.performanceMode;
     const paintInterval = budget === 'fast' ? .65 : budget === 'balanced' ? .4 :
       buffer.dataset.weatherCloudEngine === 'profile' ? PROFILE_SKY_PAINT_SECONDS : PROCEDURAL_SKY_PAINT_SECONDS;
-    if (layer.ready && layer.light === light && layer.paintedAt !== undefined &&
-        (gentle || cloudSeconds - layer.paintedAt < paintInterval)) return;
+    // A settled static request includes a failed local fallback. Do not retry
+    // it on every precipitation tick or on completion of a neighbouring tile.
+    if (layer.light === light && layer.paintedAt !== undefined &&
+        (gentle || (layer.ready && cloudSeconds - layer.paintedAt < paintInterval))) return;
     const wasConnected = canvas.isConnected;
     const latest = Object.assign(pending ?? {}, { tile, light, gentle, cloudSeconds, requestedAt, retryAt: null });
     queuedCanvases.set(canvas, latest);
@@ -859,7 +867,6 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
           (latest.tile.cloudLayersKey ?? latest.tile.cloudLayers) !== scene.reportedLayers ||
           (latest.tile.cloudWindLayersKey ?? latest.tile.cloudWindLayers) !== scene.reportedWindLayers) return;
       layer.paintedAt = latest.cloudSeconds;
-      layer.light = latest.light;
       if (!latest.gentle) {
         cloud.advanceCloudLayerFlow(scene.flow, latest.cloudSeconds - scene.firstCloudFrame,
           latest.tile.cloudWindLayers, { continuous: true, surfaceSpeed: latest.tile.cloudSurfaceSpeed ?? latest.tile.windSpeed, appearance: scene.appearance });
@@ -870,27 +877,35 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
       const wasReady = layer.ready;
       try {
         if (canCompose && !latest.gentle && !layer.compositor && !layer.unsupported) {
-          layer.compositor = procedural.compositor(buffer, context, scene.appearance.stratus === 1);
+          layer.compositor = procedural.compositor(buffer, context, scene.appearance.stratus === 1, scene.skyBuffer);
           if (layer.compositor) nativeTiles.add(canvas);
           else layer.unsupported = true;
         }
         const options = {
           appearance: scene.appearance, seed: scene.cloudSeed, time: scene.flow.elapsed,
           tracks: scene.flow.windTracks, extraMixing: scene.flow.extraMixing, light: latest.light, variant: 'tile',
-          projectionScale: TILE_CLOUD_PROJECTION, preview: !wasReady, replace: true,
+          projectionScale: TILE_CLOUD_PROJECTION, preview: !wasReady || latest.gentle, replace: true,
           compositor: layer.compositor, requestedAt: latest.requestedAt, budget: latest.tile.performanceMode,
         };
-        if (!wasReady && !latest.gentle && cloudPainter.prepare) {
+        if (options.preview && cloudPainter.prepare) {
           latest.retryAt = latest.cloudSeconds + FIRST_CLOUD_RETRY_SECONDS;
           queuedCanvases.set(canvas, latest);
-          if (cloudPainter.prepare(canvas, context, width, height, options, () => {
+          // A static sky has no next animation tick. After worker and
+          // cooperative rendering fail, try the local path exactly once.
+          const finish = prepared => {
             if (queuedCanvases.get(canvas) !== latest) return;
             queuedCanvases.delete(canvas);
-            if (disposed || scenes.get(canvas) !== scene || canvas.width !== width || canvas.height !== height) return;
-            layer.ready = true;
+            if (disposed || doc.hidden || scenes.get(canvas) !== scene ||
+                (wasConnected && !canvas.isConnected) || latest.tile.visible === false ||
+                canvas.width !== width || canvas.height !== height) return;
+            try { layer.ready = prepared || Boolean(cloudPainter.paint(context, width, height, options)); }
+            catch { layer.ready = false; }
+            layer.light = latest.light;
             layer.dirty = true;
-            onArtworkReady?.();
-          })) return;
+            if (layer.ready) onArtworkReady?.();
+          };
+          if (cloudPainter.prepare(canvas, context, width, height, options, () => finish(true),
+            latest.gentle ? () => finish(false) : undefined)) return;
           queuedCanvases.delete(canvas);
         }
         layer.ready = Boolean(cloudPainter.paint(context, width, height, options));
@@ -898,6 +913,7 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
         queuedCanvases.delete(canvas);
         layer.ready = false;
       }
+      layer.light = latest.light;
       layer.dirty = true;
       // A stopped reduced-motion surface and an initial/failing cloud frame
       // need one foreground repaint to present the new result, not a new loop.
@@ -973,7 +989,7 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
       const scene = scenes.get(canvas);
       if (changed && scene?.cloudLayer) scene.cloudLayer.dirty = true;
       return changed || (scene?.kind === 'storm' && (scene.flash ||
-        lightning?.forecastLightningAt?.(seconds - scene.firstCloudFrame, scene.seed)));
+        !reduceEffects?.matches && lightning?.forecastLightningAt?.(seconds - scene.firstCloudFrame, scene.seed)));
     },
     cancelCloudJob,
     render(tile, timeSeconds, gentle = false, paintSky = true, cloudSeconds = timeSeconds) {
@@ -1050,7 +1066,6 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
         const frame = { width, height, time: scene.flow.elapsed };
         context.clearRect(0, 0, width, height);
         context.imageSmoothingQuality = 'high';
-        atmosphere(context, frame, palette, scene);
         if (scene.astronomyKey !== tile.lunarContext) {
           scene.astronomyKey = tile.lunarContext;
           const coordinates = tile.lunarContext?.split(',').map(Number) ?? [];
@@ -1059,7 +1074,25 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
           scene.cloudSeed = valid ? cloud.cloudSeed([scene.seed, coordinates[1], coordinates[2], Number(night)]) : scene.seed;
           scene.sunPosition = valid ? astronomy?.solarPosition(...coordinates) : undefined;
           scene.moonPosition = valid ? astronomy?.moonPosition(...coordinates) : undefined;
+          scene.twilight = astronomy?.solarTwilight(scene.sunPosition, {
+            mode: kind, starCloudCover: scene.appearance.coverage / 100,
+            lowCloudCover: scene.appearance.bandCoverage?.[0], visibilityKm: tile.visibilityKm,
+          });
           scene.cloudLight = undefined;
+        }
+        atmosphere(context, frame, palette, scene);
+        const glow = scene.twilight;
+        if (glow) {
+          context.save();
+          context.scale(width, height * .52);
+          const x = glow.x, y = .84 / .52;
+          const afterglow = context.createRadialGradient(x, y, 0, x, y, .72);
+          afterglow.addColorStop(0, `rgba(255,222,143,${glow.strength})`);
+          afterglow.addColorStop(.38, `rgba(255,${Math.round(155 - glow.evening * 44)},93,${glow.strength * .74})`);
+          afterglow.addColorStop(1, 'rgba(255,110,93,0)');
+          context.fillStyle = afterglow;
+          context.fillRect(0, 0, 1, 1 / .52);
+          context.restore();
         }
         if (night && scene.stars.length) {
           const moon = getMoon(tile, scene, scene.moonPosition);
@@ -1072,9 +1105,12 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
           scene.starLight = starLight;
           drawNightSky(context, frame, scene, moon, starLight, nightModel);
         }
-        if (!night && (style.sun || kind === 'cloudy')) drawSun(context, frame, sun, scene);
+        if (!night && (style.sun || kind === 'cloudy')) {
+          scene.discOpacity = scene.sunPosition ? astronomy.solarDiscOpacity(scene.sunPosition.elevationDeg) : 1;
+          if (scene.discOpacity > 0) drawSun(context, frame, sun, scene);
+        }
         if (proceduralSky && !asynchronousSky) {
-          scene.cloudLight ??= procedural.light(scene.sunPosition, scene.moonPosition, night);
+          scene.cloudLight ??= procedural.light(scene.sunPosition, scene.moonPosition, night, scene.twilight);
           context.save();
           try {
             cloudPainter.paint(context, width, height, {
@@ -1104,17 +1140,17 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
       }
       let native = false;
       if (asynchronousSky) {
-        scene.cloudLight ??= procedural.light(scene.sunPosition, scene.moonPosition, night);
+        scene.cloudLight ??= procedural.light(scene.sunPosition, scene.moonPosition, night, scene.twilight);
         queueCloudLayer(tile, scene, scene.cloudLight, gentle, cloudSeconds);
         native = showTilePlanes(canvas, scene, foreground);
       }
-      if (night && !gentle && scene.stars.length) syncMeteor(canvas, scene, native);
+      if (night && !gentle && !reduceEffects?.matches && scene.stars.length) syncMeteor(canvas, scene, native);
       else if (meteors.has(canvas)) removeMeteor(canvas);
       if ((!native || gentle) && iceFields.has(canvas)) stopIce(canvas);
       if (native) {
         if (!canvas.hasAttribute('data-forecast-cloud-ready')) canvas.setAttribute('data-forecast-cloud-ready', '');
         if (!scene.particles.length && (kind !== 'storm' || (!scene.flash &&
-          !lightning?.forecastLightningAt?.(cloudSeconds - scene.firstCloudFrame, scene.seed)))) return true;
+          (reduceEffects?.matches || !lightning?.forecastLightningAt?.(cloudSeconds - scene.firstCloudFrame, scene.seed))))) return true;
         foreground.clearRect(0, 0, width, height);
         context = foreground;
       } else if (asynchronousSky) {
@@ -1139,9 +1175,10 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
         canvas.toggleAttribute('data-forecast-cloud-ready', scene.cloudLayer.ready);
         if (kind === 'fog') drawFogVeil(context, { width, height }, night);
       }
-      if (kind === 'storm' && !gentle) {
+      if (kind === 'storm') {
         const lightningTime = cloudSeconds - scene.firstCloudFrame;
-        scene.flash = lightning?.drawForecastLightning(context, { width, height, time: lightningTime }, scene.seed);
+        scene.flash = !gentle && !reduceEffects?.matches &&
+          lightning?.drawForecastLightning(context, { width, height, time: lightningTime }, scene.seed);
       }
       if (scene.particles.length) {
         if (!scene.iceWindTarget || scene.windSpeed !== windSpeed || scene.windDirection !== windDirection ||

@@ -1018,10 +1018,13 @@ function paintHourlyCloudArtwork(state, now, budget) {
   return true;
 }
 
-function mountVisibleHourlyMotion(scroller, reducedMotion) {
+function mountVisibleHourlyMotion(scroller, reduceEffects) {
   const view = scroller?.ownerDocument.defaultView;
   if (!view?.Element?.prototype.attachShadow) return undefined;
-  const artworkMotion = !reducedMotion;
+  // Match the visible sky for wind and precipitation, while allowing
+  // decorative SVG animations and meteors to remain reduced independently.
+  const reducedMotion = view.__nikaWeatherMotionMedia?.matches ?? reduceEffects;
+  const artworkMotion = !reduceEffects;
   const widget = scroller.getRootNode?.().host;
   const document = scroller.ownerDocument;
   const hosts = new Set(), visible = new Set(), active = new Map(), precipitation = new Map();
@@ -1116,7 +1119,7 @@ function mountVisibleHourlyMotion(scroller, reducedMotion) {
     const root = host.shadowRoot || host.attachShadow({ mode: 'open' });
     if (state?.rainLayer) {
       root.appendChild(state.rainLayer);
-      if (artworkMotion && !startHourlyWaterField(state, scheduleHourlyMotion)) animateHourlyRain(state);
+      if (!reducedMotion && !startHourlyWaterField(state, scheduleHourlyMotion)) animateHourlyRain(state);
       precipitation.set(host, state);
       scheduleHourlyMotion();
     }
@@ -1145,7 +1148,7 @@ function mountVisibleHourlyMotion(scroller, reducedMotion) {
         if (!motion || active.get(host) !== activation || !host.isConnected || host.dataset.hourIcon !== hourIcon) return;
         const windLayers = parseHourlyCloudData(host.dataset.hourCloudWindLayers);
         const showFallback = () => {
-          if (artworkMotion) activation.cloudAnimations ??= startHourlyCloudDrift(clouds, host.dataset, motion);
+          if (!reducedMotion) activation.cloudAnimations ??= startHourlyCloudDrift(clouds, host.dataset, motion);
         };
         // Keep the small vector banks drifting while the detailed sky loads.
         showFallback();
