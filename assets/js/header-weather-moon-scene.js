@@ -344,7 +344,11 @@ export function applyLunarDaylight(data, daylight) {
 class HeaderWeatherMoonScene {
   constructor(canvas, maps, options) {
     this.canvas = canvas; this.maps = maps; this.options = options; this.geoState = { ...options.geoState };
-    this.context = canvas.getContext('2d');
+    // The hidden PNG buffer only receives CPU pixels and is read back on
+    // every frame. Avoid a synchronous GPU readback in toBlob on that path.
+    this.context = options.image
+      ? canvas.getContext('2d', { willReadFrequently: true })
+      : canvas.getContext('2d');
     if (!this.context) throw new Error('Lunar native canvas unavailable.');
     this.imagePresenter = options.image ? createLunarImagePresenter(options.image) : null;
     this.workClient = createLunarWorkClient(canvas.ownerDocument?.defaultView);

@@ -612,6 +612,12 @@ test('only the latest decoded lunar image is published and disposal cancels pend
       decode() { return new Promise(resolve => decodes.push({ url: this.src, resolve })); }
       removeAttribute() { delete this.src; }
     };
+    const getContext = canvas.getContext.bind(canvas);
+    let readback;
+    canvas.getContext = (type, options) => {
+      readback = options?.willReadFrequently;
+      return getContext(type, options);
+    };
     canvas.toBlob = (callback, type) => callback(new Blob([], { type }));
     let source;
     const image = {
@@ -623,6 +629,7 @@ test('only the latest decoded lunar image is published and disposal cancels pend
       removeAttribute(name) { if (name === 'src') source = undefined; },
     };
     const scene = await mount(canvas, { ...options, image, deferTerrain: true });
+    assert.equal(readback, true, 'the hidden PNG buffer requests CPU-friendly readback at creation');
     const waitForDecode = async index => {
       await new Promise(resolve => setImmediate(resolve));
       const request = decodes[index];
