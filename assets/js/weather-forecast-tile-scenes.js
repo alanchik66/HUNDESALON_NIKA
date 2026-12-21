@@ -290,7 +290,7 @@ function updateRain(card, tile, fallback = false) {
       if (tile.rain !== layer || !layer.isConnected) return;
       updateRain(card, tile, true);
       setRainPlaying(tile.rain, tile.visible && !doc.hidden);
-    });
+    }, { immediate: true });
     if (!field) return updateRain(card, tile, true);
     waterFields.set(layer, field);
   }

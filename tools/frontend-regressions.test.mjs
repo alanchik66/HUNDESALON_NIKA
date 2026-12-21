@@ -2115,7 +2115,7 @@ async function headerGeoRequestHarness({ secure = true, available = true, aborte
 test('geolocation leaves the permission prompt to the browser and never starts a watch', async () => {
   const h = await headerGeoRequestHarness();
   assert.deepEqual(h.statuses, ['pending']);
-  assert.deepEqual(h.calls[0].options, { enableHighAccuracy: false, maximumAge: 0, timeout: 12000 });
+  assert.deepEqual(h.calls[0].options, { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
   h.calls[0].success(h.point);
   assert.deepEqual(await h.result, { latitude: 51.68, longitude: 7.82, source: 'gps', updatedAt: h.now });
   assert.equal(h.calls.length, 1);
@@ -3811,9 +3811,10 @@ test('blocked preference storage does not stop shell setup or language navigatio
   assert.equal(headerInitialized, true);
 
   const navigateBody = source.match(/const navigateToLanguage = async \(\) => \{([\s\S]*?)\n      \};/)[1];
-  const navigate = new Function('localStorage', 'window', 'closeLangDropdown', 'item', 'buildLanguageUrl', 'context', 'playWeatherLocaleSwitchAnimation', 'remountWeatherPreviewForLanguage', 'wait', `${common}\nreturn async () => {${navigateBody}};`)(
+  assert.doesNotMatch(navigateBody, /mountHeaderWeatherWidget|remountWeatherPreviewForLanguage/);
+  const navigate = new Function('localStorage', 'window', 'closeLangDropdown', 'item', 'buildLanguageUrl', 'context', 'playWeatherLocaleSwitchAnimation', `${common}\nreturn async () => {${navigateBody}};`)(
     storage, window, () => {}, { getAttribute: () => 'en' }, () => '/en/index.html', context,
-    async () => {}, async () => {}, async () => {},
+    async () => {},
   );
   await navigate();
   assert.equal(window.location.href, '/en/index.html');

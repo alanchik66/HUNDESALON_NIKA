@@ -155,6 +155,7 @@ test('night star fields are finite, nonrepeating, disjoint populations with vali
       const backgrounds = rules.flatMap(rule => rule.nodes.filter(node => node.type === 'decl' && ['background', 'background-image'].includes(node.prop)));
       assert.equal(backgrounds.length, 1, `${area}::${pseudo} must have one starfield background`);
       const declaration = backgrounds[0];
+      assert.equal(lastDeclaration(rules, 'background-size').value, '48px 48px');
       assert.equal(lastDeclaration(rules, 'background-repeat').value, 'no-repeat', 'repeating single-point tiles create a dotted lattice');
       assert.doesNotMatch(declaration.value, /\/\s*[\d.]+px\s+[\d.]+px/u, 'a finite sky cannot contain pixel-sized repeat cells');
       // Long background lists exceed the lexer's bounded iteration guard. Split
@@ -172,6 +173,8 @@ test('night star fields are finite, nonrepeating, disjoint populations with vali
         const center = layer.match(/circle\s+at\s+([\d.]+)%\s+([\d.]+)%/u);
         assert.ok(center, 'each star must have an explicit nonrepeating position');
         const point = center.slice(1).map(Number);
+        assert.ok(layer.endsWith(point.map(n => n + '%').join(' ')), 'each finite patch stays anchored to its star');
+        assert.ok(point.every(p => Math.min(p, 100 - p) * .48 > 1.25), 'the full halo fits inside the patch');
         assert.ok(point.every(value => value > 0 && value < 100));
         assert.ok(!positions.some(other => other[0] === point[0] && other[1] === point[1]), 'before/after populations cannot paint the same star twice');
         positions.push(point);
@@ -574,11 +577,11 @@ test('the forecast RGB rim follows the menu clock without covering the glass or 
   assert.equal(lastDeclaration(rim, 'mask-composite').value, 'exclude');
   assert.equal(lastDeclaration(rim, '-webkit-mask-composite').value, 'xor');
   assert.equal(lastDeclaration(rim, 'padding').value, '1px');
-  const retina = lastDeclaration(rim, 'transform');
+  const retina = lastDeclaration(rim, '--rim-edge');
   assert.match(retina.parent.parent.params, /min-resolution: 2dppx/);
-  assert.equal(retina.value, 'scale(.5)');
-  assert.equal(lastDeclaration([retina.parent], 'border-radius').value, 'calc(2 * var(--forecast-card-radius))');
-  assert.equal(lastDeclaration(rim, 'inset').value, '0 -100% -100% 0');
+  assert.match(retina.value, /rx='15' fill='none' stroke='white'/);
+  assert.equal(lastDeclaration(rim, 'inset').value, '0');
+  assert.equal(lastDeclaration(rim, 'mask').value, 'var(--rim-edge) 0 0 / 100% 100% no-repeat');
   // WebKit can apply the header's pseudo-element reset despite the dropdown ancestor.
   const resets = matchingRules(root, selector => selector.includes('.weather-app *:not') && selector.endsWith('::before'));
   assert.ok(resets.some(rule => rule.selectors.some(selector => selector.endsWith('::before') &&
@@ -588,11 +591,13 @@ test('the forecast RGB rim follows the menu clock without covering the glass or 
   const animation = lastDeclaration(sweep, 'animation');
   assert.match(animation.parent.parent.params, /prefers-reduced-motion: no-preference/);
   assert.match(animation.value, /--social-rgb-cycle/);
-  assert.match(animation.value, /--social-rgb-hue/);
+  assert.doesNotMatch(animation.value, /forecastRimHue/);
+  assert.match(lastDeclaration(rim, 'animation').value, /forecastRimHue var\(--social-rgb-hue/);
+  assert.match(lastDeclaration(sweep, '--rim-diameter').value, /hypot\(200cqw, 100cqh\)/);
   const daily = matchingRules(root, selector => selector === '.weather-forecast-card > .weather-forecast-card__rim > span::before');
   assert.equal(lastDeclaration(daily, '--rim-arc').value, '180deg');
-  assert.equal(lastDeclaration(daily, 'animation-name').value, 'forecastRimOrbit, forecastRimHue');
-  assert.equal(lastDeclaration(daily, 'animation-timing-function').value, 'linear, linear');
+  assert.equal(lastDeclaration(daily, 'animation-name').value, 'forecastRimOrbit');
+  assert.equal(lastDeclaration(daily, 'animation-timing-function').value, 'linear');
   assert.match(lastDeclaration(daily, 'animation-delay').value, /--forecast-rim-phase/);
   const phase = n => matchingRules(root, selector => selector === '.weather-forecast-card:nth-of-type(' + n + ')');
   assert.deepEqual([2, 3, 4].map(n => lastDeclaration(phase(n), '--forecast-rim-phase').value), ['-.25', '-.5', '-.75']);

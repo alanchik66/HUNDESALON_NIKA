@@ -433,6 +433,22 @@ test('weather artwork and text changes do not force a full contour reference mea
   api.dispose();
 });
 
+test('steady contour frames do not read viewport geometry between paints', () => {
+  const h = contourEnvironment({ count: 3 });
+  let reads = 0;
+  Object.defineProperty(h.window, 'innerWidth', { get() { reads++; return 390; } });
+  Object.defineProperty(h.window.visualViewport, 'scale', { get() { reads++; return 1; } });
+  const api = initMenuContours(h.environment);
+  h.step(0);
+  reads = 0;
+  for (let frame = 1; frame <= 120; frame++) h.step(frame * 1000 / 120);
+  assert.equal(reads, 0);
+  assert.equal(api.getDiagnostics().running, true);
+  h.window.visualViewport.fire('resize');
+  assert.ok(reads > 0);
+  api.dispose();
+});
+
 test('mobile weather releases the background contour loop and restores it on close or desktop resize', () => {
   const h = contourEnvironment();
   h.window.innerWidth = 390;

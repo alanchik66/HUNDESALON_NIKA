@@ -13,6 +13,7 @@ const declaration = name => {
 const functions = [
   'weatherCityPreference',
   'hasValidHeaderWeatherCoordinates', 'parseHeaderWeatherCoordinates', 'getHeaderWeatherGeoAccuracy', 'setHeaderWeatherGeoStatus',
+  'beginHeaderWeatherDeviceRequest', 'commitHeaderWeatherDeviceLocation',
   'resolveHeaderWeatherBrowserGeoCoords', 'restoreHeaderWeatherDeviceLocation',
   'showWeatherLocationChoice', 'selectHeaderWeatherManualLocation', 'invalidateHeaderWeatherLocationRequest',
   'isHeaderWeatherManualCoordinateLocation', 'isHeaderWeatherTextManualLocation',
@@ -321,6 +322,7 @@ function harness(extraFunctions = [], overrides = {}) {
     },
     Date: class extends Date { static now() { return now; } },
     headerWeatherCurrentCache: new Map(),
+    resolveHeaderWeatherLocationMeta: async () => null,
      syncHeaderWeatherPublicLocationLabel() {}, syncHeaderWeatherOrbOverlay: async () => {}, syncHeaderWeatherPrecipitation() {},
     syncHeaderWeatherPreciseLocationMeta: async () => {}, syncHeaderWeatherUnifiedReadings() {},
     scheduleHeaderWeatherReadingsSync() {}, syncHeaderWeatherAttribution() {}, syncHeaderWeatherLiveClock() {},
@@ -444,7 +446,7 @@ test('the device action needs a fresh affirmative choice even with browser permi
     assert.equal(h.dialogs.length, 0);
     assert.equal(h.requests.length, 1, 'one native request during the affirmative click');
     const request = h.requests[0];
-    assert.deepEqual({ ...request.options }, { enableHighAccuracy: false, maximumAge: 0, timeout: 12000 });
+    assert.deepEqual({ ...request.options }, { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
     assert.equal(h.host.dataset.weatherGeoPending, 'true');
     request.success(position(h));
     await settle();
@@ -486,6 +488,78 @@ test('pending device requests coalesce and late native callbacks cannot change t
   assert.equal(seen[0].latitude, 48.85);
   assert.equal(h.host.__weatherGeoAbortController, null);
   assert.deepEqual(h.unexpected, []);
+});
+
+test('precise selection stays local, including two fixes on opposite sides of one rounded cell', async () => {
+  const urls = [];
+  const h = harness(['closestHeaderWeatherLocality', 'fetchHeaderWeatherReverseGeoMeta'], {
+    URL, headerWeatherReverseGeoProxyUnavailable: false,
+    HEADER_WEATHER_REVERSE_GEOCODE_PROXY_ENDPOINT: '/api/weather?lookup=reverse',
+    getHeaderWeatherLanguageFallbacks: () => ['en'],
+    buildHeaderWeatherDistrictLabel: () => null,
+    normalizeHeaderWeatherGermanStateLabel: name => name,
+    fetch: async url => {
+      urls.push(url);
+      return { ok: true, json: async () => ({
+        payload: { precision: 'city', label: 'Centre', provider: 'geonames' },
+        nearby: [
+          { name: 'Centre', latitude: 51.68, longitude: 7.82 },
+          { name: 'East', latitude: 51.68, longitude: 7.826 },
+        ],
+      }) };
+    },
+  });
+  h.window.location = { origin: 'https://local.test' };
+  const lookup = (point, fix) => h.context.fetchHeaderWeatherReverseGeoMeta(point.latitude, point.longitude, fix);
+  for (const [longitude, expected] of [[7.821234, 'Centre'], [7.824321, 'East']]) {
+    const pending = h.context.resolveHeaderWeatherBrowserGeoCoords({
+      signal: new AbortController().signal, onStatus() {}, resolveArea: lookup,
+    });
+    h.requests.at(-1).success(position(h, { coords: { latitude: 51.680231, longitude } }));
+    const point = await pending;
+    assert.equal((await point.area).locationLabel, expected);
+    assert.equal(point.longitude, 7.82);
+    assert.doesNotMatch(JSON.stringify(point), /7\.821234|7\.824321|51\.680231/);
+  }
+  assert.equal(urls.length, 2);
+  assert.equal(urls[0], urls[1]);
+  assert.match(urls[0], /lat=51\.68&lon=7\.82&lang=en&nearby=1$/);
+  assert.equal(h.context.closestHeaderWeatherLocality([
+    { name: 'West', latitude: 0, longitude: -179.999 },
+    { name: 'East', latitude: 0, longitude: 179.85 },
+  ], { latitude: 0, longitude: 179.998 }).name, 'West');
+});
+
+test('a point without a nearby town does not disable reverse lookup for the next fix', async () => {
+  let count = 0;
+  const h = harness(['closestHeaderWeatherLocality', 'fetchHeaderWeatherReverseGeoMeta'], {
+    URL, headerWeatherReverseGeoProxyUnavailable: false,
+    HEADER_WEATHER_REVERSE_GEOCODE_PROXY_ENDPOINT: '/api/weather?lookup=reverse',
+    getHeaderWeatherLanguageFallbacks: () => ['de'],
+    buildHeaderWeatherDistrictLabel: () => null,
+    normalizeHeaderWeatherGermanStateLabel: name => name,
+    fetch: async () => ++count === 1 ? { status: 404 } :
+      { ok: true, json: async () => ({ precision: 'city', label: 'Hamm' }) },
+  });
+  h.window.location = { origin: 'https://local.test' };
+  assert.equal(await h.context.fetchHeaderWeatherReverseGeoMeta(0, 0), null);
+  assert.equal((await h.context.fetchHeaderWeatherReverseGeoMeta(51.68, 7.82)).locationLabel, 'Hamm');
+  assert.equal(count, 2);
+});
+
+test('a replacement widget can finish the initial permission request exactly once', async () => {
+  const h = harness();
+  const calls = [];
+  h.host.__weatherWidgetInstance = { setLocation: () => calls.push('old') };
+  const lookup = h.context.beginHeaderWeatherDeviceRequest(h.host);
+  const old = h.context.restoreHeaderWeatherDeviceLocation(h.host, lookup);
+  h.host.__weatherWidgetInstance = { setLocation: () => calls.push('current') };
+  const current = h.context.restoreHeaderWeatherDeviceLocation(h.host, lookup);
+  h.requests[0].success(position(h));
+  await Promise.all([old, current]);
+  assert.deepEqual(calls, ['current']);
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.host.dataset.weatherGeoSource, 'gps');
 });
 
 test('one-shot GPS accepts only valid fresh measurements and normalizes WebKit timestamps', async () => {
@@ -749,7 +823,7 @@ test('only an explicitly saved city survives a visit, never device coordinates',
   assert.equal(choose('save', city), undefined);
 });
 
-test('startup checks only the optional city and defaults to the salon without requesting GPS', async () => {
+function startupHarness(savedCity) {
   let options;
   const h = harness(['mountHeaderWeatherWidget'], {
     prepareHeaderWeatherLoadingState() {},
@@ -758,18 +832,78 @@ test('startup checks only the optional city and defaults to the salon without re
       mountWeatherWidget: async (host, config) => { options = config; host.isConnected = false; },
     }),
   });
+  if (savedCity) h.window.localStorage.getItem = () => JSON.stringify(savedCity);
   delete h.host.dataset.weatherLocation;
   h.host.dataset.weatherMounted = 'false';
-  await h.context.mountHeaderWeatherWidget('ru');
-  assert.equal(options.initialLocation, '51.34, 12.37');
-  assert.equal(options.fallbackLocation, '');
-  assert.equal(options.useGeolocation, false);
-  assert.equal(options.managedRefresh, true);
-  assert.equal(h.host.dataset.weatherGeoSource, 'salon');
-  assert.equal(h.host.dataset.weatherGeoPending, 'false');
-  assert.equal(h.requests.length, 0);
-  assert.deepEqual(h.unexpected, [['read', 'nika.weather.city.v1']]);
-  assert.equal(h.clock.timers.size, 0);
+  const operation = h.context.mountHeaderWeatherWidget('ru');
+  return { ...h, operation, config: () => options };
+}
+
+test('entry starts one fresh high-accuracy fix before the widget loads, even with a saved city', async () => {
+  for (const saved of [null, { name: 'Berlin', manual: true, latitude: 52.52, longitude: 13.41, expires: 1700000060000 }]) {
+    const h = startupHarness(saved);
+    assert.equal(h.requests.length, 1);
+    assert.deepEqual({ ...h.requests[0].options }, { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
+    h.requests[0].success(position(h));
+    await h.operation;
+    assert.deepEqual({ ...h.config().initialLocation }, { latitude: 48.85, longitude: 2.35, deviceSelection: true });
+    assert.equal(h.config().fallbackLocation, '');
+    assert.equal(h.config().useGeolocation, false);
+    assert.equal(h.config().managedRefresh, true);
+    assert.equal(h.host.dataset.weatherGeoSource, 'gps');
+    assert.equal(h.host.dataset.weatherGeoPending, 'false');
+    assert.equal(h.host.__weatherGeoAbortController, null);
+    assert.equal(h.host.__weatherSavedCity?.name, saved?.name);
+    assert.deepEqual(h.unexpected, saved ? [] : [['read', 'nika.weather.city.v1']]);
+    assert.equal(h.clock.timers.size, 0);
+  }
+});
+
+test('refusal falls back to the saved city or labelled salon without another request', async () => {
+  for (const saved of [null, { name: 'Berlin', manual: true, latitude: 52.52, longitude: 13.41, expires: 1700000060000 }]) {
+    const h = startupHarness(saved);
+    h.requests[0].error({ code: 1 });
+    await h.operation;
+    assert.equal(h.host.dataset.weatherGeoError, 'denied');
+    assert.equal(h.host.dataset.weatherGeoSource, saved ? 'manual' : 'salon');
+    if (saved) assert.equal(h.config().initialLocation.name, saved.name);
+    else assert.equal(h.config().initialLocation, '51.34, 12.37');
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.clock.timers.size, 0);
+  }
+});
+
+test('an unanswered permission prompt does not block the widget or defeat later manual selection', async () => {
+  for (const manual of [true, false]) {
+    const h = startupHarness();
+    await settle();
+    await h.clock.advance(1200);
+    await h.operation;
+    assert.equal(h.config().initialLocation, '51.34, 12.37');
+    assert.equal(h.host.dataset.weatherGeoPending, 'true');
+    h.host.isConnected = true;
+    h.host.dataset.weatherMounted = 'true';
+    h.host.__weatherWidgetInstance = { setLocation: async () => ({ current: {}, forecast: {} }) };
+    const pending = h.context.restoreHeaderWeatherDeviceLocation(h.host, h.host.__weatherGeoResolvePromise);
+    if (manual) await h.config().onLocationSelect({ name: 'Berlin', latitude: 52.52, longitude: 13.41 });
+    h.requests[0].success(position(h));
+    await pending;
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.host.dataset.weatherGeoSource, manual ? 'manual' : 'gps');
+    assert.equal(h.host.dataset.weatherGeoPending, 'false');
+  }
+});
+
+test('weather menu has no reset control and all privacy notices explain the entry request', async () => {
+  assert.doesNotMatch(source, /weather-location-reset|Reset to Leipzig|Zurück zu Leipzig|Вернуться к Лейпцигу|Повернутися до Лейпцига/);
+  assert.match(source, /group\.hidden = button\.hidden;/);
+  for (const locale of ['de', 'en', 'ru', 'uk']) {
+    const html = await readFile(new URL('../' + locale + '/datenschutz.html', import.meta.url), 'utf8');
+    const weather = html.split('id="weather-sources"')[1].split('</h3>').slice(0, 2).join('');
+    assert.match(weather, /0[.,]01°/);
+    assert.match(weather, /beim Öffnen|when you open|при открытии|під час відкриття/i);
+    assert.doesNotMatch(weather, /Rückkehr zu Leipzig|resetting to Leipzig|вернитесь к Лейпцигу|повернувшись до Лейпцига/i);
+  }
 });
 
 test('a one-time location is committed only after the weather request succeeds', async () => {

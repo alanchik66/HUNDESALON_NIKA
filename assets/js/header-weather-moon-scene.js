@@ -164,6 +164,32 @@ export function renderLunarPixels(lighting, maps, options) {
   return result.value;
 }
 
+// Each day needs its own request slot. The broker shares one worker and one
+// copy of the terrain with the header, even when four nights become visible.
+export async function renderForecastLunarFrame(view, lighting, maps, options, current) {
+  const client = createLunarWorkClient(view);
+  try {
+    const frame = await client.render(lighting, maps, options, current);
+    if (!current()) return null;
+    if (frame) return frame;
+  } finally {
+    client.dispose();
+  }
+  // Keep the full terrain on browsers without module workers. Yield to input
+  // and wind animation between small groups of the same four-row strips.
+  const rows = lunarRasterRows(lighting, maps, options);
+  while (current()) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (!current()) return null;
+    const start = performance.now();
+    do {
+      const step = rows.next();
+      if (step.done) return step.value;
+    } while (performance.now() - start < 2);
+  }
+  return null;
+}
+
 // AbortController cancels a fetch, not an already-started native image decoder.
 // Settle every asynchronous stage on abort and release any late bitmap result.
 function mapStage(promise, signal, releaseLate) {

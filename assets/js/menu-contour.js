@@ -385,11 +385,18 @@ export function initMenuContours(environment = globalThis) {
     bindings.delete(record.target);
     records.delete(record);
   };
+  // Reading innerWidth or visualViewport between canvas writes can force
+  // layout of the entire page. Refresh on zoom, resize and lifecycle scans.
+  let mobileLayout, pixelRatio;
+  const refreshViewport = () => {
+    mobileLayout = window.innerWidth <= 900;
+    pixelRatio = Math.min(3, positive(window.devicePixelRatio, 1) * positive(window.visualViewport?.scale, 1));
+  };
   const measure = record => {
     const width = record.target.offsetWidth, height = record.target.offsetHeight;
     if (!(width > 1 && height > 1)) return false;
     const style = window.getComputedStyle(record.target);
-    const ratio = Math.min(3, positive(window.devicePixelRatio, 1) * positive(window.visualViewport?.scale, 1));
+    const ratio = pixelRatio;
     record.width = width; record.height = height; record.ratio = ratio;
     record.timing = { cycleMs: milliseconds(style.getPropertyValue('--menu-contour-cycle'), reference.cycleMs), hueMs: reference.hueMs };
     if (record.social) {
@@ -421,7 +428,7 @@ export function initMenuContours(environment = globalThis) {
   const active = record => {
     // IntersectionObserver still reports the underlying price buttons and
     // the translated header as visible while the mobile curtain is open.
-    if (window.innerWidth <= 900 && document.body?.classList.contains('header-weather-expanded') &&
+    if (mobileLayout && document.body?.classList.contains('header-weather-expanded') &&
         !record.panel && !isOpeningContour(record.target)) return false;
     return !record.panel || (record.target.classList.contains('active') &&
       record.target.getAttribute('aria-hidden') === 'false' && !record.target.hidden && !record.target.inert);
@@ -450,8 +457,7 @@ export function initMenuContours(environment = globalThis) {
         continue;
       }
       try {
-        const ratio = Math.min(3, positive(window.devicePixelRatio, 1) * positive(window.visualViewport?.scale, 1));
-        if ((record.dirty || ratio !== record.ratio) && !measure(record)) { record.visible = false; record.lastTimestamp = null; continue; }
+        if ((record.dirty || pixelRatio !== record.ratio) && !measure(record)) { record.visible = false; record.lastTimestamp = null; continue; }
         if (record.panel) {
           if (record.lastTimestamp !== null) record.elapsed += Math.max(0, timestamp - record.lastTimestamp);
           record.lastTimestamp = timestamp;
@@ -528,6 +534,7 @@ export function initMenuContours(environment = globalThis) {
   };
   const scan = () => {
     if (disposed) return;
+    refreshViewport();
     refreshReference();
     for (const record of [...records]) if (!record.target.isConnected || !isContourTarget(record.target) || record.canvas.parentNode !== record.target) remove(record);
     for (const record of records) {
@@ -567,7 +574,12 @@ export function initMenuContours(environment = globalThis) {
   const visibility = () => { if (document.hidden) pause(); else { scan(); run(); } };
   const pageHide = event => { suspended = true; pause(); if (!event.persisted) api.dispose(); };
   const pageShow = () => { suspended = false; scan(); run(); };
-  const viewport = () => { refreshReference(); for (const record of records) record.dirty = true; if (!intersection) scan(); else run(); };
+  const viewport = () => {
+    refreshViewport();
+    refreshReference();
+    for (const record of records) record.dirty = true;
+    if (!intersection) scan(); else run();
+  };
   const api = {
     refresh: scan,
     getDiagnostics: () => ({ bound: records.size, visible: [...records].filter(record => record.visible && active(record)).length, running: Boolean(frameId),

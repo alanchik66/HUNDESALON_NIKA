@@ -1494,17 +1494,6 @@ body.site-loaded .logo-img {
   transform: translateY(0);
   transform-origin: center;
   filter: drop-shadow(0 1px 0 rgb(28 16 3 / 42%)) drop-shadow(0 3px 8px rgb(0 0 0 / 28%));
-  animation: socialHomeGoldShimmer var(--motion-sync-sheen) linear infinite reverse;
-}
-
-@keyframes socialHomeGoldShimmer {
-  0% {
-    background-position: 0% 50%;
-  }
-
-  100% {
-    background-position: 240% 50%;
-  }
 }
 
 html[lang='ru'] .social-home a,
@@ -13553,24 +13542,32 @@ body.price-page .price-page-hero[data-price-hero] .price-page-hero__search-frame
   width: 100%;
   padding: var(--site-contour-hairline);
   border-radius: var(--price-search-frame-radius);
-  background: var(--site-contour-gold-emerald);
-  background-size: 260% 260%;
   box-shadow: 0 0 4px rgb(60 218 166 / 8%);
   isolation: isolate;
-  animation: price-hero-search-gradient 8s ease-in-out infinite;
 }
 
-body.price-page .price-page-hero[data-price-hero] .price-page-hero__search-frame::before {
+/* Clip the moving texture only. The search results must be able to
+   extend outside the frame. The second layer retains the soft halo. */
+.price-page-hero__search-edge {
   position: absolute;
   z-index: -1;
   inset: 0;
+  overflow: hidden;
   border-radius: inherit;
-  background: var(--site-contour-gold-emerald);
-  background-size: 260% 260%;
-  content: '';
+  pointer-events: none;
+}
+
+.price-page-hero__search-edge--glow {
   filter: blur(2px);
   opacity: 0.17;
-  pointer-events: none;
+}
+
+.price-page-hero__search-edge::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 260%;
+  background: var(--site-contour-gold-emerald) 0 50% / 100% 260% no-repeat;
+  content: '';
   animation: price-hero-search-gradient 8s ease-in-out infinite;
 }
 
@@ -13761,11 +13758,12 @@ body.price-page .price-page-hero[data-price-hero] .price-breed-search__count-gro
 @keyframes price-hero-search-gradient {
   0%,
   100% {
-    background-position: 0% 50%;
+    transform: translateX(0);
   }
 
   50% {
-    background-position: 100% 50%;
+    /* Move 160% of the frame width on a strip 260% as wide. */
+    transform: translateX(calc(-100% * 8 / 13));
   }
 }
 

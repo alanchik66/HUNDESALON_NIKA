@@ -158,6 +158,16 @@ test('timed out cloud work yields between strips, publishes only complete images
   animate();
   const first = workers.at(-1);
   fire(5000);
+  const cpu = workers.at(-1);
+  assert.ok(first.stopped);
+  assert.notEqual(cpu, first);
+  assert.equal(cpu.frame.volume, false, 'retry once off the UI thread without GL');
+  assert.equal(cpu.frame.steps, 6);
+  closed = false;
+  first.onmessage({ data: { result: { bitmap: { close() { closed = true; } } } } });
+  assert.ok(closed, 'a late GPU frame cannot overwrite the fallback');
+  fire(5000);
+  assert.ok(cpu.stopped, 'a second stall must fall back to cooperative strips');
   canvas.width++;
   for (let i = 0; i < 10 && timers.size; i++) fire(0);
   canvas.width--;
@@ -293,6 +303,14 @@ test('a shared WebGL target grows for wide headers, reuses smaller crops and res
   assert.deepEqual(crop, [0, 130, 430, 180]);
   assert.equal(render(650, 1400), 'volume');
   assert.deepEqual(crop, [0, 0, 650, 1400]);
+  // Worker bitmaps include the whole canvas, unlike direct drawImage crops.
+  volume.transferToImageBitmap = () => {};
+  for (const [w, h] of [[230, 166], [2160, 188], [778, 1081], [230, 166]]) {
+    assert.equal(render(w, h, 1), 'volume');
+    assert.deepEqual([volume.width, volume.height], [w, h]);
+    assert.deepEqual(crop, [0, 0, w, h]);
+  }
+  delete volume.transferToImageBitmap;
   assert.equal(render(2305, 120), 'profile');
   assert.equal(render(1430, 980), 'profile');
   clipped = true;
@@ -2254,6 +2272,37 @@ test('native transparent banks mix linearly and fall back when blending or anima
   assert.equal(canvas.dataset.weatherCloudPlayback, undefined);
   assert.ok(calls.every(t => t.cancelled));
   assert.equal(compositor.viewport.planes[1].style.opacity, '0');
+});
+
+test('a finished fade stops only the covered cloud plane, even after the buffers swap again', () => {
+  for (const solid of [true, false]) {
+    const { compositor, calls, paint } = nativePlanes(solid);
+    paint(0);
+    const first = calls[0];
+    paint(300);
+    const fade = calls.at(-1), second = calls[1];
+    assert.ok(!first.cancelled && !second.cancelled);
+    fade.onfinish();
+    assert.equal(first.node.style.opacity, '0');
+    assert.ok(first.cancelled && !second.cancelled);
+    assert.equal(second.node.style.opacity, '1');
+    paint(700);
+    const next = calls.at(-1);
+    assert.equal(first.node.style.opacity, '1');
+    paint(1200);
+    const newest = calls.at(-1);
+    next.onfinish();
+    fade.onfinish();
+    assert.equal(first.node.style.opacity, '1');
+    assert.equal(second.node.style.opacity, '1');
+    assert.ok(!newest.cancelled);
+    newest.onfinish();
+    assert.equal(first.node.style.opacity, '0');
+    assert.equal(second.node.style.opacity, '1');
+    compositor.reset();
+    newest.onfinish();
+    assert.ok(calls.every(t => t.cancelled));
+  }
 });
 
 test('native planes do not stall after a late sample or leak motion after reset', () => {

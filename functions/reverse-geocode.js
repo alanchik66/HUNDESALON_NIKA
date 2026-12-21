@@ -1,4 +1,4 @@
-import { nearestPlace } from './_lib/weather-places.js';
+import { nearbyPlaces } from './_lib/weather-places.js';
 import {
   applyCorsResponseHeaders,
   enforceRateLimit,
@@ -261,9 +261,10 @@ export async function onRequest(context) {
       url.searchParams.get('accept-language') ||
       request.headers.get('Accept-Language')
   );
+  const refine = url.searchParams.get('nearby') === '1';
   const cache = getDefaultCache();
   const cacheKey = new Request(
-    `https://reverse-geocode-cache.hundesalon-nika.internal/v4/${coordinates.latitude.toFixed(2)}/${coordinates.longitude.toFixed(2)}/${language}`
+    `https://reverse-geocode-cache.hundesalon-nika.internal/v5/${refine ? 'nearby' : 'single'}/${coordinates.latitude.toFixed(2)}/${coordinates.longitude.toFixed(2)}/${language}`
   );
   const cachedPayload = await readCachedPayload(cache, cacheKey);
   if (cachedPayload) {
@@ -279,7 +280,8 @@ export async function onRequest(context) {
     return respond(rateLimitResponse);
   }
 
-  const place = await nearestPlace(context, coordinates, language);
+  const localities = await nearbyPlaces(context, coordinates, language, refine);
+  const [place] = localities;
   if (!place) return respond(jsonResponse({ error: 'No nearby locality' }, 404));
   const normalized = {
     label: place.name, name: place.name, display_name: [place.name, place.region, place.country].filter(Boolean).join(', '),
@@ -291,6 +293,7 @@ export async function onRequest(context) {
   const payload = {
     ...normalized,
     payload: normalized,
+    ...(refine ? { nearby: localities } : {}),
   };
   storeCachedPayload(context, cache, cacheKey, payload);
   return respond(apiResponse(payload, { method: request.method }));

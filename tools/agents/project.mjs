@@ -37,14 +37,19 @@ function read(file, limit) {
 
 function locked(local, callback) {
   const file = join(local, 'write.lock');
-  const until = Date.now() + 5000;
+  const until = performance.now() + 5000;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
   let fd;
   while (fd === undefined) {
     try {
       fd = openSync(file, 'wx', 0o600);
     } catch (error) {
-      if (error.code !== 'EEXIST' || Date.now() > until) throw Error('Локальная память занята. Проверьте write.lock.');
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
+      // Windows may report EPERM while another writer's lock is pending deletion.
+      const pendingDelete = process.platform === 'win32' && error.code === 'EPERM';
+      if ((error.code !== 'EEXIST' && !pendingDelete) || performance.now() >= until) {
+        throw Error(`Локальная память занята (${error.code}). Проверьте write.lock.`);
+      }
+      Atomics.wait(pause, 0, 0, 15 + Math.floor(Math.random() * 20));
     }
   }
   try {

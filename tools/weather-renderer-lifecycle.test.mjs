@@ -1790,6 +1790,35 @@ test('a delayed scene stays mounted under weather recovery until the current fra
   h.boundary.componentWillUnmount();
 });
 
+test('only skip the empty panel canvas when all visible layers have owners', async () => {
+  const source = await readFile(new URL('scene.mjs', sourceDirectory), 'utf8');
+  const start = source.indexOf('function panelUsesOnlyExternalLayers(');
+  const end = source.indexOf('function useHeaderNativeRain(', start);
+  assert.ok(start >= 0 && end > start);
+  const frames = new Map();
+  let cleanup;
+  const React = { useEffect: effect => { cleanup = effect(); } };
+  const [external, Ready] = new Function('React', 'requestAnimationFrame', 'cancelAnimationFrame',
+    source.slice(start, end) + ';return [panelUsesOnlyExternalLayers, ExternalPanelReady];')(
+    React, callback => { frames.set(1, callback); return 1; }, id => frames.delete(id));
+  for (const kind of ['sunny', 'cloudy', 'foggy', 'rainy']) {
+    assert.equal(external(true, true, kind, 'rain'), true);
+    assert.equal(external(false, true, kind, 'rain'), false);
+    assert.equal(external(true, false, kind, 'rain'), false);
+  }
+  for (const kind of ['stormy', 'snowy', 'unknown']) assert.equal(external(true, true, kind, 'rain'), false);
+  for (const state of [null, false]) assert.equal(external(true, true, 'rainy', state), false);
+  const seen = [];
+  Ready({ weatherData: 1, onSceneReady: value => seen.push(value) });
+  cleanup();
+  assert.equal(frames.size, 0);
+  Ready({ weatherData: 2, onSceneReady: value => seen.push(value) });
+  assert.deepEqual(seen, []);
+  frames.get(1)();
+  assert.deepEqual(seen, [2]);
+  cleanup();
+});
+
 test('scene readiness comes from a rendered frame inside asset Suspense and never a lost context', async () => {
   const source = await readFile(new URL('scene.mjs', sourceDirectory), 'utf8');
   const start = source.indexOf('  SceneReady = ') + '  SceneReady = '.length;
@@ -1843,7 +1872,10 @@ test('embedded header Canvas skips scroll measurement while retaining native siz
     },
     jsxRuntime: { jsx, jsxs: jsx, Fragment: 'Fragment' },
     useHeaderNativeRain: () => native,
-    cloudMotion, weatherConditionType: text => ({ Rain: 'rainy', Snow: 'snowy', Thunderstorm: 'stormy' })[text],
+    panelUsesOnlyExternalLayers: new Function(source.slice(source.indexOf('function panelUsesOnlyExternalLayers('),
+      source.indexOf('function ExternalPanelReady(')) + ';return panelUsesOnlyExternalLayers;')(),
+    ExternalPanelReady: 'ExternalReady',
+    cloudMotion, weatherConditionType: text => ({ Clear: 'sunny', Rain: 'rainy', Snow: 'snowy', Thunderstorm: 'stormy' })[text],
     resolveWeatherScenePhase: () => ({ phase: night ? 'night' : 'day', starOpacity: night ? 1 : 0 }),
     resolveWeatherSceneLightPosition: () => [0, 30, 50],
     useVisibleSun: () => false,
@@ -1860,7 +1892,7 @@ test('embedded header Canvas skips scroll measurement while retaining native siz
     [true, 'header', true], [true, 'header-panel', true],
     [false, 'default', false], [true, 'default', false], [false, 'header', false],
   ]) {
-    const tree = Scene({ weatherData: { location: { localtime: '2026-11-21T12:00' } }, embedded, variant });
+    const tree = Scene({ weatherData: { current: {}, location: { localtime: '2026-11-21T12:00' } }, embedded, variant });
     const canvas = tree.props.children[0];
     assert.equal(canvas.type, 'Canvas');
     if (header) {
@@ -1891,7 +1923,17 @@ test('embedded header Canvas skips scroll measurement while retaining native siz
   assert.equal(continuous('Snow', 1210), false);
   night = true;
   assert.equal(continuous('Clear', 1000), true, 'preview stars remain animated');
-  assert.equal(continuous('Clear', 1000, true, 'header-panel'), false, 'the panel has no WebGL star layer');
+  const panel = (text, code) => Scene({ weatherData: { current: { condition: { text, code } } },
+    embedded: true, variant: 'header-panel', externalClouds: true }).props.children[0];
+  assert.equal(panel('Clear', 1000).type, 'ExternalReady', 'the panel has no WebGL star layer');
+  native = null;
+  assert.equal(panel('Rain', 1183), null, 'do not start WebGL while checking native rain');
+  native = 'rain';
+  assert.equal(panel('Rain', 1183).type, 'ExternalReady');
+  assert.equal(panel('Thunderstorm', 1273).type, 'Canvas');
+  assert.equal(panel('Snow', 1210).type, 'Canvas');
+  native = false;
+  assert.equal(panel('Rain', 1183).type, 'Canvas', 'failed native rain returns to the 3D renderer');
 });
 
 test('weather frame limiter pauses hidden scenes and resumes one preserved timeline', async t => {

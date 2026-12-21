@@ -352,15 +352,16 @@ function drawNightSky(context, { width, height, time }, scene, moon, starLight, 
   context.restore();
 }
 
-function createForecastMoon(doc, lunar, contextKey, position, nightModel) {
+async function createForecastMoon(doc, lunar, contextKey, position, current) {
   const [time, latitude, longitude] = contextKey.split(',').map(Number);
-  if (![time, latitude, longitude].every(Number.isFinite) || !nightModel?.isForecastMoonAboveHorizon(position)) return null;
+  if (![time, latitude, longitude].every(Number.isFinite)) return null;
   const lighting = lunar.lunarLighting(time, latitude, longitude);
   if (!lighting.valid) return null;
   const discFraction = .88;
-  const frame = lunar.renderLunarPixels(lighting, lunar.maps, {
+  const frame = await lunar.renderForecastLunarFrame(doc.defaultView, lighting, lunar.maps, {
     size: 160, discFraction, screenRoll: 0, displayGrade: true,
-  });
+  }, current);
+  if (!frame || !current()) return null;
   const image = doc.createElement('canvas');
   image.width = frame.width;
   image.height = frame.height;
@@ -935,14 +936,31 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
       ]).then(async ([surface, orbit]) => {
         const maps = await surface.sharedLunarMaps();
         if (disposed) return;
-        lunar = { maps, renderLunarPixels: surface.renderLunarPixels, lunarLighting: orbit.lunarLighting };
+        lunar = { maps, renderForecastLunarFrame: surface.renderForecastLunarFrame, lunarLighting: orbit.lunarLighting };
         onArtworkReady?.();
       }).catch(() => { /* Keep the night sky and clouds if lunar maps are unavailable. */ });
     }
-    if (!lunar) return null;
-    if (scene.lunarContext !== tile.lunarContext) {
-      scene.moon = createForecastMoon(doc, lunar, tile.lunarContext, position, nightModel);
-      scene.lunarContext = tile.lunarContext;
+    if (!lunar || !tile.lunarContext) return null;
+    const key = tile.lunarContext;
+    if (scene.lunarContext !== key) {
+      scene.moon = null;
+      scene.lunarContext = key;
+      const ticket = scene.moonTicket = Symbol();
+      const current = () => !disposed && !doc.hidden && scenes.get(tile.canvas) === scene &&
+        scene.moonTicket === ticket && scene.astronomyKey === key && tile.lunarContext === key;
+      createForecastMoon(doc, lunar, key, position, current).then(moon => {
+        if (!current()) {
+          if (scene.moonTicket === ticket) {
+            scene.lunarContext = undefined;
+            scene.skyReady = false;
+          }
+          return;
+        }
+        if (!moon) return;
+        scene.moon = moon;
+        scene.skyReady = false;
+        onArtworkReady?.();
+      }).catch(() => { /* Keep stars and clouds if this lunar surface failed. */ });
     }
     return scene.moon;
   }

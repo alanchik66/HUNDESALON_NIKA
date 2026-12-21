@@ -1,94 +1,17 @@
-// A single optical bake per document or rain worker. Never allocate a GL context
-// per particle or read pixels back during a flight. Coordinates point downwards.
-const vertexSource = `
-attribute vec2 point;
-void main() { gl_Position = vec4(point, 0.0, 1.0); }`;
-
-const waterSource = `
-precision highp float;
-uniform float cell;
-void main() {
-  vec2 texel = vec2(gl_FragCoord.x, 10.0 * cell - gl_FragCoord.y) / cell;
-  vec2 index = floor(texel);
-  if (index.y >= 8.0) {
-    // Separate optical exposure from the water body so wind and speed can
-    // change the direction and length continuously without stretching water.
-    float t = clamp((texel.y - 8.125) / 1.75, 0.0, 1.0);
-    float x = abs(texel.x * 2.0 - 1.0) / (.07 + .72 * t);
-    float core = exp(-x * x * 3.2);
-    float energy = t * (.37 + .46 * t) * (.90 + .10 * cos(13.0 * t));
-    gl_FragColor = vec4(mix(vec3(.69,.81,.91), vec3(.96,.99,1.), core),
-        energy * (.58 * core + .42 * (1.0 - smoothstep(.16, 1.0, x))));
-    return;
-  }
-  float flattening = index.y * .05;
-  float lean = (mod(index.x, 5.0) - 2.0) * .25;
-  float light = floor(index.x / 5.0) * .5;
-  vec2 p = (fract(texel) - .5) / .375;
-  p.x -= lean * .11 * p.y;
-  // A small drop is nearly spherical. With increasing mass the underside
-  // broadens and flattens, while the crown remains a curved cap.
-  float h = 1.0 - flattening * mix(.2, 1.0, smoothstep(-.05, .32, p.y));
-  vec2 q = p / vec2(1.0 + flattening * .14 * p.y, h);
-  float mask = 1.0 - smoothstep(.94, 1.06, length(q));
-  vec3 n = normalize(vec3(q.x, q.y/h, sqrt(max(.0001, 1.0-dot(q,q)))));
-  vec3 eye = vec3(0.,0.,-1.);
-  vec3 reflection = reflect(eye,n);
-  vec3 ray = refract(eye,n,1.0/1.333);
-  vec3 exitNormal = normalize(n - 2.0 * dot(n,ray) * ray);
-  vec3 transmitted = refract(ray,-exitNormal,1.333);
-  // A virtual sky and horizon, not a capture of the user's surroundings.
-  float sky = smoothstep(-.33,.36,-transmitted.y + .10 * lean);
-  float fresnel = .0204 + .9796 * pow(max(0.,1.0 - n.z),5.0);
-  vec3 key = normalize(vec3(-.44 + lean*.45,-.66,.56));
-  float glint = pow(max(0., dot(reflection,key)),10.0);
-  float focus = exp(-45.0 * pow(abs(q.y - .38 + .23*q.x*q.x + .14*lean),2.0));
-  float bounce = smoothstep(-.42,.45,-reflection.y);
-  vec3 glass = mix(vec3(.30,.46,.59),vec3(.83,.94,1.),sky);
-  vec3 color = mix(glass,vec3(.32,.44,.53) + .64*bounce,fresnel);
-  color += (.39 + .27*light) * glint + .18*focus;
-  float alpha = mask * (.32 + .31*sky + .23*focus + .65*glint + .09*light);
-  gl_FragColor = vec4(min(vec3(1.),color),min(1.,alpha));
-}`;
-
-function bakeWater(view, document, target, width, height) {
-  if (!view?.WebGLRenderingContext) return false;
-  let gl;
-  try {
-    const surface = view.OffscreenCanvas ? new view.OffscreenCanvas(width, height) : document.createElement('canvas');
-    surface.width = width;
-    surface.height = height;
-    gl = surface.getContext('webgl', {
-      alpha: true, antialias: false, depth: false, stencil: false, premultipliedAlpha: false,
-      powerPreference: 'low-power', failIfMajorPerformanceCaveat: true,
-    });
-    if (!gl) return false;
-    const program = gl.createProgram();
-    for (const [type, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, waterSource]]) {
-      const shader = gl.createShader(type);
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-      gl.deleteShader(shader);
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
-    gl.useProgram(program);
-    gl.uniform1f(gl.getUniformLocation(program, 'cell'), CELL);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const point = gl.getAttribLocation(program, 'point');
-    gl.enableVertexAttribArray(point);
-    gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) return false;
-    target.drawImage(surface, 0, 0);
-    return target.getImageData(CELL / 2, CELL / 2, 1, 1).data[3] > 0;
-  } catch {
-    return false;
-  } finally {
-    gl?.getExtension?.('WEBGL_lose_context')?.loseContext();
-  }
+// Rendered once by tools/render-weather-water-atlas.mjs with the original optical
+// shader. Each rain worker can decode it without creating a WebGL context.
+let material;
+let loading;
+function loadMaterial() {
+  if (loading || typeof createImageBitmap !== 'function' || !/^https?:/.test(import.meta.url)) return;
+  const url = new URL('../images/weather/rain-optics-v1.png', import.meta.url);
+  loading = fetch(url).then(response => response.ok ? response.blob() : null)
+    .then(blob => blob && globalThis.createImageBitmap(blob))
+    .then(image => {
+      if (!image) return;
+      if (image.width === 15 * CELL && image.height === 10 * CELL) material = image;
+      else image.close();
+    }).catch(() => { /* Keep the native Canvas highlights if unavailable. */ });
 }
 
 // Integrate a brief exposure along the projected flight, strongest where it meets the drop.
@@ -140,9 +63,16 @@ export function paintAirborneDrop(context, x, y, radius, flatten, bend, sparkle,
 // The glass and the widget share one small sheet of water highlights.
 // Only the optics are cached. Positions, sizes, exposure and wind stay continuous.
 const rainOptics = new WeakMap();
-const gpuSheets = new WeakSet();
 export const CELL = 32;
 export function waterHighlights(document, foreground) {
+  if (material) {
+    if (rainOptics.has(document)) {
+      rainOptics.get(document).close?.();
+      rainOptics.delete(document);
+    }
+    return material;
+  }
+  loadMaterial();
   if (rainOptics.has(document)) return rainOptics.get(document);
   const Surface = document.defaultView?.OffscreenCanvas ?? globalThis.OffscreenCanvas;
   let sheet = null;
@@ -158,22 +88,26 @@ export function waterHighlights(document, foreground) {
       }
       const brush = canvas.getContext('2d');
       if (!brush) continue;
-      if (bakeWater(document.defaultView ?? globalThis, document, brush, canvas.width, canvas.height)) {
-        gpuSheets.add(canvas);
-      } else {
-        brush.clearRect(0, 0, canvas.width, canvas.height);
-        // Keep a transparent gutter around each contour for bilinear sampling.
-        for (let row = 0; row < 8; row++) {
-          for (let col = 0; col < 15; col++) {
-            paintAirborneDrop(brush, (col + .5) * CELL, (row + .5) * CELL, CELL * .375, row * .05,
-              (col % 5 - 2) * .25, Math.floor(col / 5) * .5, 1);
-          }
+      brush.clearRect(0, 0, canvas.width, canvas.height);
+      // Keep a transparent gutter around each contour for bilinear sampling.
+      for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 15; col++) {
+          paintAirborneDrop(brush, (col + .5) * CELL, (row + .5) * CELL, CELL * .375, row * .05,
+            (col % 5 - 2) * .25, Math.floor(col / 5) * .5, 1);
         }
-        paintRainAfterimage(brush, .5 * CELL, 9.875 * CELL, .5 * CELL, 0, 1, 1, 1.75 * CELL, 1);
       }
-      // A discarded backing store must never leave the next frame empty.
-      canvas.addEventListener?.('contextlost', () => rainOptics.delete(document), { once: true });
+      paintRainAfterimage(brush, .5 * CELL, 9.875 * CELL, .5 * CELL, 0, 1, 1, 1.75 * CELL, 1);
       sheet = canvas;
+      // The worker samples the same atlas hundreds of times per frame. Give
+      // it an immutable source for its lifetime, never a bitmap per drop.
+      if (offscreen && document === globalThis && canvas.transferToImageBitmap) {
+        try {
+          sheet = canvas.transferToImageBitmap();
+        } catch { sheet = canvas; }
+      }
+      // A live 2D sheet still depends on the backing store. A transferred
+      // bitmap is independent and released with the dedicated worker.
+      if (sheet === canvas) canvas.addEventListener?.('contextlost', () => rainOptics.delete(document), { once: true });
       break;
     } catch { /* Fall back to the detached canvas, then to direct vector painting. */ }
   }
@@ -200,7 +134,14 @@ export function paintWaterSprite(canvas, mass, sparkle, trail) {
     if (height) paintRainAfterimage(brush, 8, height + 8, 6, 0, 1, 1, height, 1);
     paintAirborneDrop(brush, 8, height + 8, 6, row * .05, mass - .5, sparkle, 1);
   }
-  canvas.dataset.waterOptics = sheet && gpuSheets.has(sheet) ? 'webgl' : 'canvas';
+  canvas.dataset.waterOptics = sheet && sheet === material ? 'webgl' : 'canvas';
+  // Hourly sprites move as a unit and normally paint only once. Upgrade
+  // the first frame in place without restarting the current flight.
+  if (loading && !material) {
+    void loading.then(() => {
+      if (material && canvas.isConnected) paintWaterSprite(canvas, mass, sparkle, trail);
+    });
+  }
   return true;
 }
 
@@ -320,7 +261,10 @@ function createParticlePool(view, registry, name) {
   const timer = view.setInterval(() => {
     const now = view.performance.now();
     for (const entry of entries.values()) {
-      if (entry.playing && !view.document.hidden && now - entry.seen > 3200) return recover();
+      // Loading a module can take longer than a steady-state heartbeat.
+      // Only extend the deadline while a local canvas is already animating.
+      const deadline = entry.warming() ? 12000 : 3200;
+      if (entry.playing && !view.document.hidden && now - entry.seen > deadline) return recover();
     }
   }, 1250);
   worker.onerror = worker.onmessageerror = recover;
@@ -410,22 +354,32 @@ export function supportsWaterField(view) {
   return !!(view?.Worker && view.requestAnimationFrame && view.HTMLCanvasElement?.prototype.getContext);
 }
 
-export function mountWaterField(layer, width, height, tracks, ready, fallback) {
+export function mountWaterField(layer, width, height, tracks, ready, fallback, { immediate = false } = {}) {
   if (!tracks.length) return null;
-  return mountParticleField(layer, width, height, { tracks }, ready, fallback);
+  return mountParticleField(layer, width, height, { tracks }, ready, fallback, immediate);
 }
 
 export function mountIceField(canvas, snow, ready, fallback) {
   return mountParticleField(canvas.parentElement, canvas.width, canvas.height, { snow }, ready, fallback);
 }
 
-function mountParticleField(layer, width, height, payload, ready, fallback) {
+function mountParticleField(layer, width, height, payload, ready, fallback, immediate) {
   const view = layer?.ownerDocument?.defaultView;
   if (!supportsWaterField(view)) return null;
   const ice = !!payload.snow;
   const registry = ice ? icePools : pools;
   let pool, id;
   const canvas = layer.ownerDocument.createElement('canvas');
+  // A transferred canvas cannot be reused for a 2D context. Recover the
+  // entire field on the shared display clock before falling back to DOM drops.
+  const localField = (notify = ready) => {
+    if (ice) return null;
+    try {
+      const surface = canvas.cloneNode(false);
+      surface.dataset.waterEngine = 'local';
+      return mountLocalWater(view, layer, { surface, width, height, tracks: payload.tracks }, notify, fallback);
+    } catch { return null; }
+  };
   try {
     const dpr = ice ? 1 : Math.min(4, Math.max(width <= 32 ? 3 : 2, view.devicePixelRatio || 1));
     canvas.width = Math.round(width * dpr);
@@ -444,21 +398,43 @@ function mountParticleField(layer, width, height, payload, ready, fallback) {
     const surface = canvas.transferControlToOffscreen();
     pool = registry.get(view) ?? createParticlePool(view, registry, ice ? ICE_WORKER : WATER_WORKER);
     id = ++pool.next;
+    // Daily tiles have no placeholder rain. Use the same trajectories and
+    // shared local clock until the first worker frame, without doubling drops.
+    let startup;
+    const stopStartup = () => { startup?.dispose(); startup = null; };
+    let recovered;
     const entry = {
       playing: false, first: true, seen: 0,
-      ready() { ready(); layer.appendChild(canvas); },
-      fallback() { canvas.remove(); fallback(); },
+      warming: () => Boolean(startup),
+      ready() { stopStartup(); ready(); layer.appendChild(canvas); },
+      fallback() {
+        stopStartup();
+        canvas.remove();
+        recovered = localField(entry.first ? ready : () => {});
+        if (recovered) recovered.play(entry.playing);
+        else fallback();
+      },
     };
     pool.entries.set(id, entry);
     pool.worker.postMessage({ id, surface, width, height, ...payload, playing: false }, [surface]);
     return {
       play(playing) {
+        if (recovered) return recovered.play(playing);
         if (!pool.entries.has(id) || entry.playing === playing) return;
         entry.playing = playing;
         entry.seen = view.performance.now();
         pool.worker.postMessage({ id, playing });
+        if (immediate && entry.first && playing && !startup) {
+          const local = canvas.cloneNode(false);
+          local.dataset.waterEngine = 'local';
+          startup = mountLocalWater(view, layer, { surface: local, width, height, tracks: payload.tracks }, () => {}, stopStartup);
+        }
+        startup?.play(playing);
       },
       dispose() {
+        recovered?.dispose();
+        recovered = null;
+        stopStartup();
         canvas.remove();
         if (!pool.entries.delete(id)) return;
         if (pool.entries.size) pool.worker.postMessage({ id, remove: true });
@@ -470,6 +446,6 @@ function mountParticleField(layer, width, height, payload, ready, fallback) {
       pool.entries.delete(id);
       if (!pool.entries.size) pool.close();
     }
-    return null;
+    return localField();
   }
 }

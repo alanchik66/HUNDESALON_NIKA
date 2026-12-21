@@ -158,6 +158,23 @@ function fixture({ loading = false } = {}) {
     intersect: (entries, index = 0) => intersections[index](entries), mutate: entries => mutations(entries), options: (index = 0) => options[index] };
 }
 
+test('only distant unfocused price cards release coin layers without hiding the amount', async () => {
+  const css = postcss.parse(await readFile(new URL('../assets/css/motion-visibility.css', import.meta.url), 'utf8'));
+  const rules = [];
+  css.walkRules(rule => {
+    if (rule.selector.endsWith(' .currency-inline')) rules.push(rule);
+  });
+  assert.equal(rules.length, 1);
+  const [coin] = rules;
+  assert.equal(coin.selector, 'body.price-page .price-card[data-motion-offscreen]:not(:focus-within) .currency-inline');
+  assert.equal(coin.parent.params, 'screen');
+  const props = {};
+  coin.walkDecls(decl => { props[decl.prop] = decl.value; });
+  assert.deepEqual(props, {
+    animation: 'none', transform: 'none', 'transform-style': 'flat', 'will-change': 'auto', filter: 'none',
+  });
+});
+
 test('offscreen cards pause and resume before entering the viewport without scroll handlers', () => {
   const h = fixture();
   const controller = installMotionVisibility(h.document, h.window);
@@ -188,11 +205,11 @@ test('replaced catalog cards are released and newly inserted cards are observed'
 
 test('repeated section navigation, hero, footer and service components share the visibility lifecycle', () => {
   const h = fixture();
-  const selectors = ['.price-section-navigation', '.price-page-hero', '.newsletter-section', 'footer', '.services-grid .service-card'];
+  const selectors = ['.price-section-navigation', '.price-page-hero', '.price-page-hero__actions', '.price-page-hero__search-frame', '.newsletter-section', 'footer', '.services-grid .service-card'];
   const components = selectors.map(h.makeElement);
   h.cards.push(...components);
   const controller = installMotionVisibility(h.document, h.window);
-  assert.equal(h.observed.size, 7);
+  assert.equal(h.observed.size, h.cards.length);
   h.intersect(components.map(target => ({ target, isIntersecting: false })));
   assert.ok(components.every(component => component.attributes.has('data-motion-offscreen')));
   h.intersect(components.map(target => ({ target, isIntersecting: true })));

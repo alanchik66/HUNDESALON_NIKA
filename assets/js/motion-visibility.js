@@ -1,5 +1,5 @@
 /* Retain authored animation phases while their components are outside the viewport. */
-const COMPONENT_SELECTOR = '.price-card, .price-section-navigation, .price-page-hero, .newsletter-section, footer, .services-grid .service-card, .header';
+const COMPONENT_SELECTOR = '.price-card, .price-section-navigation, .price-page-hero, .price-page-hero__actions, .price-page-hero__search-frame, .newsletter-section, footer, .services-grid .service-card, .header';
 
 export function installMotionVisibility(document, window) {
   if (!document?.documentElement || !window?.IntersectionObserver || !window?.MutationObserver) return null;

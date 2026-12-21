@@ -85,6 +85,8 @@ function droplets(random) {
 }
 
 const RAIN_WORKER = 'nika-liquid-precipitation';
+const RAIN_HEARTBEAT_MS = 750;
+const RAIN_STALL_MS = 3200;
 
 // The worker and the DOM fallback use the same positions, optics and time step.
 // Only the transport and ownership of the drawing surface differ.
@@ -271,9 +273,10 @@ function createRainField(document, canvas, panelScene, state) {
         const half = radius / .75;
         context.globalAlpha = headOpacity;
         context.drawImage(sheet, col * CELL, row * CELL, CELL, CELL, x - half, y - half, half * 2, half * 2);
-        context.globalAlpha = 1;
+        if (state.kind === 'mixed') context.globalAlpha = 1;
       } else paintAirborneDrop(context, x, y, radius, flatten, bend, drop.drift, headOpacity);
     }
+    if (sheet) context.globalAlpha = 1;
   }
 
   function advanceFrame(timestamp) {
@@ -342,11 +345,13 @@ function createRainField(document, canvas, panelScene, state) {
 }
 
 if (typeof globalThis.document === 'undefined' && globalThis.name === RAIN_WORKER) {
-  let field, raf = 0, first = true, report = false;
+  let field, raf = 0, lastHeartbeat = -Infinity, report = false;
   function tick(timestamp) {
-    if (field.advanceFrame(timestamp) && (first || report)) {
-      globalThis.postMessage('paint');
-      first = false;
+    if (field.advanceFrame(timestamp)) {
+      if (timestamp - lastHeartbeat >= RAIN_HEARTBEAT_MS) {
+        globalThis.postMessage('paint');
+        lastHeartbeat = timestamp;
+      } else if (report) globalThis.postMessage('frame');
     }
     raf = globalThis.requestAnimationFrame(tick);
   }
@@ -364,6 +369,7 @@ if (typeof globalThis.document === 'undefined' && globalThis.name === RAIN_WORKE
     if (!data.playing) {
       globalThis.cancelAnimationFrame(raf);
       field.pause();
+      lastHeartbeat = -Infinity;
       raf = 0;
     } else if (!raf) raf = globalThis.requestAnimationFrame(tick);
   };
@@ -400,8 +406,25 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
     field?.pause();
   }
 
+  // A transferred canvas can retain its last picture if the worker stops
+  // delivering frames. Only actual paints, not config updates, renew the timer.
+  function watchWorker(playing, painted = false) {
+    if (deadline != null) {
+      if (playing && !painted) return;
+      view.clearTimeout(deadline);
+      deadline = null;
+    }
+    if (!playing) return;
+    const timer = view.setTimeout(() => {
+      if (deadline !== timer) return;
+      deadline = null;
+      if (shouldAnimate()) useLocal();
+    }, presented ? RAIN_STALL_MS : 12000);
+    deadline = timer;
+  }
+
   function retireWorker() {
-    if (deadline) view.clearTimeout(deadline);
+    watchWorker(false);
     worker?.terminate();
     if (presented && plane.parentNode) plane.replaceWith(canvas);
     worker = plane = deadline = pending = null;
@@ -427,6 +450,7 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
       if (worker) {
         if (pending) pending = config;
         else worker.postMessage(config);
+        watchWorker(config.playing);
         return;
       }
       if (!config.playing || !canvas.isConnected) return;
@@ -446,17 +470,16 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
           } catch { useLocal(); }
           return;
         }
-        if (data !== 'paint') { useLocal(); return; }
+        if (data !== 'paint' && data !== 'frame') { useLocal(); return; }
         if (!presented) {
-          view.clearTimeout(deadline);
-          deadline = null;
           canvas.replaceWith(plane);
           presented = true;
           stop();
         }
+        if (data === 'paint') watchWorker(shouldAnimate(), true);
         view.__nikaWeatherFrame?.(plane);
       };
-      deadline = view.setTimeout(useLocal, 5000);
+      watchWorker(true);
     } catch {
       retireWorker();
       failed = true;
@@ -549,9 +572,13 @@ export function createHeaderWeatherRainLayer(container, options = {}) {
     }
     if (view.ResizeObserver) { resizeObserver = new view.ResizeObserver(resize); resizeObserver.observe(container); }
     if (view.IntersectionObserver) {
-      const target = container;
-      intersectionObserver = new view.IntersectionObserver(entries => { const entry = entries.find(item => item.target === target); if (entry) { intersecting = entry.isIntersecting; sync(true); } });
-      intersectionObserver.observe(target);
+      intersectionObserver = new view.IntersectionObserver(entries => {
+        // A quick hide and reveal can arrive together for this one container.
+        if (!entries.length) return;
+        intersecting = entries[entries.length - 1].isIntersecting;
+        sync(true);
+      });
+      intersectionObserver.observe(container);
     }
     if (!view.ResizeObserver || !view.IntersectionObserver) { view.addEventListener('resize', onViewport, { passive: true }); view.addEventListener('scroll', onViewport, { passive: true, capture: true }); viewportAttached = true; }
     onViewport();

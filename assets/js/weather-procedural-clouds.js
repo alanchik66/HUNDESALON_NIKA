@@ -425,7 +425,13 @@ vec4 ray(float band, float cover, vec2 drift) {
     (band * 2.0 + mod(row, 2.0) + 0.5) / 12.0);
   vec4 profile = readColumn(column);
   float below = (profile.r - 128.0) / 310.0 - local;
-  if (below < -0.22 || below > (ice ? 0.42 : 0.94)) return vec4(0.0);
+  // Same conservative empty-air bound as the CPU integrator. Only reject
+  // pixels whose density is zero even at the largest possible noise value.
+  float erosion = (icon ? 0.066 : 0.138 + sheet * 0.047) * (1.0 - band * 0.18);
+  float halfEdge = (uEdge.x + uEdge.y + band * uEdge.z) * 0.5;
+  float maxShape = (erosion + 0.038 + 0.126 + 0.012) * 0.5;
+  float floorLimit = min(0.22, maxShape * (0.29 + sheet * 0.63) + 0.12 * 0.09 + 0.035 + halfEdge);
+  if (below < -floorLimit || below > (ice ? 0.42 : 0.94)) return vec4(0.0);
   float shear = (profile.b - 128.0) / 255.0;
   float slope = (profile.a - 128.0) / 128.0;
   float age = uTime * (0.225 - band * 0.04);
@@ -447,16 +453,17 @@ vec4 ray(float band, float cover, vec2 drift) {
   vec2 beam = light * vec2(9.2, 10.3);
   float filaments = icon ? fine : fine - vapor(detail + mat2(0.68, 0.45, -0.45, 0.68) * beam);
   float surfaceLight = 0.395 + altitude * 0.37 + slope * light.x * 0.30 - light.y * (altitude - 0.42) * 0.56;
-  float erosion = (icon ? 0.066 : 0.138 + sheet * 0.047) * (1.0 - band * 0.18);
   float optical = (icon ? 14.0 : ice ? uIceGain : 7.0 + cover * 7.5) / 6.0;
   float transition = uEdge.x + (1.0 - smoothstep(0.0, 1.0, altitude * 3.0)) * uEdge.y + band * uEdge.z;
   float remaining = 1.0, scattered = 0.0, ambient = 0.0;
   for (int k = 0; k < 6; k++) {
     float z = (float(k) + 0.5) / 3.0 - 1.0;
+    float thickness = readColumn(column + vec2(z * unit * (icon ? 0.026 : 0.078), 0.0)).g / 255.0 - 0.12;
+    if (thickness - below + 0.5 * erosion + fine * 0.038 + flow * 0.126 + fold * 0.012
+        - thickness * 0.39 * z * z + z * 0.058 < -0.5 * transition) continue;
     vec2 p = eddy + z * vec2(21.0 + shear * 13.0, 12.0 + z * 5.0);
     float mass = vapor(p);
     float shape = mass * erosion + fine * 0.038 + flow * 0.126 + fold * 0.012;
-    float thickness = readColumn(column + vec2(z * unit * (icon ? 0.026 : 0.078), 0.0)).g / 255.0 - 0.12;
     float top = thickness - below + shape - thickness * 0.39 * z * z + z * 0.058;
     float bottom = below + shape * (0.29 + sheet * 0.63) - depth * 0.09 * z * z - z * 0.035;
     float boundary = min(min(top, bottom), thickness * 0.55 + shape * 0.65);
@@ -547,9 +554,12 @@ function compile(gl, kind, source) {
 // Share one backing store across icons, tiles and the header. Keep the
 // existing pixel budget even when rotating from a wide to a tall surface.
 function sizeVolumeCanvas(canvas, width, height) {
-  if (canvas.width >= width && canvas.height >= height) return;
-  if (Math.max(canvas.width, width) * Math.max(canvas.height, height) > MAX_VOLUME_PIXELS) {
-    // Shrink the old long axis first to avoid a transient oversized buffer.
+  // transferToImageBitmap hands over the *entire* backing store. A small
+  // forecast tile must not retain a panel-sized bitmap until its next fade.
+  // Shrink first when switching between a wide header and a tall panel.
+  const transfer = typeof canvas.transferToImageBitmap === 'function';
+  if (!transfer && canvas.width >= width && canvas.height >= height) return;
+  if (transfer || Math.max(canvas.width, width) * Math.max(canvas.height, height) > MAX_VOLUME_PIXELS) {
     if (canvas.width > width) canvas.width = width;
     if (canvas.height > height) canvas.height = height;
   }
@@ -639,7 +649,7 @@ function createVolumeRenderer(canvas) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, stride, 12, 0, gl.RGBA, gl.UNSIGNED_BYTE, profileTexture(cloudColumns(input, width, pad)));
     }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    return true;
+    return !gl.isContextLost();
   };
 }
 
@@ -897,13 +907,17 @@ if (typeof globalThis.document === 'undefined' && globalThis.name === PROFILE_WO
         render ??= createVolumeRenderer(volume);
         if (render?.(width, height, input)) {
           bitmap = volume.transferToImageBitmap();
-          globalThis.postMessage({ result: { bitmap, volume: true } }, [bitmap]);
-          return;
+          if (volume.getContext('webgl')?.isContextLost() === false) {
+            globalThis.postMessage({ result: { bitmap, volume: true } }, [bitmap]);
+            return;
+          }
+          bitmap.close();
         }
       } catch {
         bitmap?.close();
       }
       render = volume = null;
+      data.steps = 6;
     }
     // A cold CPU renderer may outlive the watchdog on a Retina surface.
     // Report completed strips without sending partial pixels or restarting
@@ -986,10 +1000,10 @@ function createCooperativeProfiles(view) {
   };
 }
 
-function createProfileQueue(view, onFailure, fallback) {
+function createProfileQueue(view, onFailure, fallback, gpu) {
   if (!view?.Worker && !fallback) return null;
   const waiting = new Map();
-  let worker, current, timer, resumeAt = 0, failed = false, retryAt = 0, retryVolumeAt = 0;
+  let worker, current, timer, resumeAt = 0, failed = false, retryAt = 0;
   function stop() {
     view.clearTimeout(timer);
     worker?.terminate();
@@ -1008,6 +1022,17 @@ function createProfileQueue(view, onFailure, fallback) {
       }
     } else onFailure();
     stop();
+  }
+  function stalled() {
+    if (!current?.frame.volume) { disable(); return; }
+    // Keep an unresponsive GL driver from moving every full-size ray trace
+    // onto the UI thread. Give a clean CPU worker exactly one attempt.
+    gpu.retryAt = (view.performance?.now?.() ?? 0) + WORKER_RETRY_MS;
+    worker?.terminate();
+    worker = null;
+    if (current.present && !waiting.has(current.owner)) waiting.set(current.owner, current);
+    current = null;
+    dispatch();
   }
   function dispatch() {
     if (current) return;
@@ -1029,7 +1054,10 @@ function createProfileQueue(view, onFailure, fallback) {
     current.started = now;
     // Some WebKit builds expose OffscreenCanvas without worker WebGL.
     // Skip repeated probes, including jobs queued before the failure.
-    if (now < retryVolumeAt) current.frame.volume = false;
+    if (now < gpu.retryAt && current.frame.volume) {
+      current.frame.volume = false;
+      current.frame.steps = 6;
+    }
     try {
       if (!worker) {
         worker = new view.Worker(import.meta.url, { type: 'module', name: PROFILE_WORKER });
@@ -1041,7 +1069,7 @@ function createProfileQueue(view, onFailure, fallback) {
             if (progress > (current.progress ?? 0) && progress < current.frame.height) {
               current.progress = progress;
               view.clearTimeout(timer);
-              timer = view.setTimeout(disable, WORKER_STALL_MS);
+              timer = view.setTimeout(stalled, WORKER_STALL_MS);
             }
             return;
           }
@@ -1050,7 +1078,7 @@ function createProfileQueue(view, onFailure, fallback) {
             // Playback takes ownership of native-size frames. Release all others.
             result.bitmap?.close();
             const now = view.performance?.now?.() ?? 0;
-            if (current.frame.volume && !result.volume) retryVolumeAt = now + WORKER_RETRY_MS;
+            if (current.frame.volume && !result.volume) gpu.retryAt = now + WORKER_RETRY_MS;
             const cost = now - current.started;
             resumeAt = now + clamp(cost - 16, 0, current.frame.input.icon ? 35 : 85);
             current = null;
@@ -1059,7 +1087,7 @@ function createProfileQueue(view, onFailure, fallback) {
         };
       }
       worker.postMessage(current.frame);
-      timer = view.setTimeout(disable, WORKER_STALL_MS);
+      timer = view.setTimeout(stalled, WORKER_STALL_MS);
     } catch { disable(); }
   }
   return {
@@ -1319,7 +1347,18 @@ export function createCloudCompositor(canvas, context, solid) {
       if (!solid) {
         active.fade = animate(active.node, [{ opacity: 1 }, { opacity: 0 }], duration, now);
       }
-      plane.fade = animate(node, [{ opacity: 0 }, { opacity: 1 }], duration, now);
+      const previous = active;
+      const fade = animate(node, [{ opacity: 0 }, { opacity: 1 }], duration, now);
+      plane.fade = fade;
+      fade.onfinish = () => {
+        // A delayed finish can arrive after this pair of buffers was reused.
+        if (active !== plane || plane.fade !== fade) return;
+        previous.node.style.opacity = '0';
+        stop(previous);
+        // The inline opacity is already 1. Only wind needs to keep running.
+        plane.fade = null;
+        fade.cancel();
+      };
       until = now + duration;
     }
     active = plane;
@@ -1586,13 +1625,14 @@ export function getProceduralCloudPainter(document) {
   let lastFrame, previousVolume = false, previousBacklog = false, stalls = 0;
   const initial = new Map();
   const fallback = createCooperativeProfiles(view);
+  const gpu = { retryAt: 0 };
   const background = createProfileQueue(view, owner => {
     if (owner) initial.delete(owner);
     else initial.clear();
-  }, fallback);
+  }, fallback, gpu);
   // Hourly icons otherwise force a synchronous WebGL readback on every
   // display frame. Keep their tiny surfaces separate from the full-size sky.
-  const icons = createProfileQueue(view, () => {}, fallback);
+  const icons = createProfileQueue(view, () => {}, fallback, gpu);
   const reduced = view?.matchMedia?.('(prefers-reduced-motion: reduce)');
   const playback = createCloudPlayback(document, reduced);
   let activeOwner;
@@ -1617,7 +1657,10 @@ export function getProceduralCloudPainter(document) {
     return delegated;
   });
   let renderVolume;
-  volumeCanvas.addEventListener('webglcontextlost', event => event.preventDefault());
+  volumeCanvas.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+    gpu.retryAt = (performance?.now() ?? 0) + WORKER_RETRY_MS;
+  });
   volumeCanvas.addEventListener('webglcontextrestored', () => { renderVolume = undefined; });
   let composeProfile;
   function present(owner, context, width, height, input, options, source, y, w, h, pixels, transfer) {
@@ -1719,7 +1762,8 @@ export function getProceduralCloudPainter(document) {
       // When worker WebGL is unavailable, trace the same full-size CPU
       // profile off the main thread for broken cloud as well as overcast.
       if (animated && submit()) return true;
-      const allowLocal = useVolume && (!queued || lastFrame >= profileUntil);
+      const allowLocal = useVolume && (!gpu.retryAt || (performance?.now() ?? 0) >= gpu.retryAt) &&
+        (!queued || lastFrame >= profileUntil);
       if (allowLocal && renderVolume === undefined) {
         try { renderVolume = createVolumeRenderer(volumeCanvas); } catch { renderVolume = null; }
       }

@@ -131,6 +131,27 @@ test('reads pressure profiles, signed scales, packed and constant fields, exclud
   assert.equal(slice.levels[0].v[0], 12.35);
 });
 
+test('float32 cloud-cover reference noise at saturation does not invalidate a GFS cycle', () => {
+  // Reproduce the 10-bit HCDC packing of the 2026-12-20 18Z +81 h regional subset.
+  const source = message(6, 5, 234, 0, 81, 26.000001907348633);
+  const packing = 16 + ORIGIN.length + GRID.length + 34;
+  const data = packing + 21 + 6;
+  const field = Buffer.concat([
+    source.subarray(0, data + 5), Buffer.alloc(Math.ceil((POINTS * 10) / 8)), source.subarray(-4),
+  ]);
+  field.writeBigUInt64BE(BigInt(field.length), 8);
+  field.writeUInt16BE(1, packing + 17);
+  field[packing + 19] = 10;
+  field.writeUInt32BE(field.length - data - 4, data);
+  const fields = profile(81);
+  fields[fields.length - 1] = field;
+  field.writeUInt16BE(974 << 6, data + 5);
+  const { slice } = decodeCloudWindSlice(Buffer.concat(fields), RUN, 81);
+  assert.deepEqual(slice.highCloudCover.slice(0, 2), [100, 2.6]);
+  field.writeUInt16BE(975 << 6, data + 5);
+  assert.throws(() => decodeCloudWindSlice(Buffer.concat(fields), RUN, 81), /Out of range GFS highCloudCover/);
+});
+
 test('rejects truncated or incompatible GRIB2 before producing a slice', () => {
   const fields = profile();
   const bytes = Buffer.concat(fields);

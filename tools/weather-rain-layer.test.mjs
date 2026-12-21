@@ -66,7 +66,7 @@ function fixture({ width = 375, height = 140, reduced = false, contextAvailable 
     frame(time) { const callbacks = [...queue.values()]; queue.clear(); for (const callback of callbacks) callback(time); },
     reduce(value) { media.matches = value; for (const listener of mediaEvents) listener(); },
     visible(value) { document.hidden = !value; document.visibilityState = value ? 'visible' : 'hidden'; events.get('visibilitychange')?.(); },
-    intersect(value) { observers[1].callback([{ target: container, isIntersecting: value }]); },
+    intersect(...values) { observers[1].callback(values.map(isIntersecting => ({ target: container, isIntersecting }))); },
   };
 }
 
@@ -102,10 +102,12 @@ function interiorWindShift(before, after, width, height) {
     x > 40 && x < width - 40 && y > 0 && y < height - 35 ? shift + nextX - x : shift, 0);
 }
 
-test('rain transfers only after the first worker paint and recovers after a context failure', () => {
+function workerFixture() {
   const f = fixture();
   const view = f.container.ownerDocument.defaultView;
   const messages = [];
+  const timers = new Map();
+  let nextTimer = 0;
   let worker, terminated = false;
   view.Worker = class {
     constructor() { worker = this; }
@@ -113,8 +115,8 @@ test('rain transfers only after the first worker paint and recovers after a cont
     terminate() { terminated = true; }
   };
   view.OffscreenCanvas = class { getContext() { return null; } };
-  view.setTimeout = () => 1;
-  view.clearTimeout = () => {};
+  view.setTimeout = (callback, delay) => { timers.set(++nextTimer, { callback, delay }); return nextTimer; };
+  view.clearTimeout = id => timers.delete(id);
   f.canvas.isConnected = true;
   f.canvas.transferControlToOffscreen = () => ({});
   f.canvas.cloneNode = () => ({ ...f.canvas, dataset: { ...f.canvas.dataset } });
@@ -124,6 +126,12 @@ test('rain transfers only after the first worker paint and recovers after a cont
     this.parentNode = null;
   };
   const layer = createAirLayer(f);
+  return { f, layer, messages, worker, timers, get terminated() { return terminated; } };
+}
+
+test('rain transfers only after the first worker paint and recovers after a context failure', () => {
+  const setup = workerFixture();
+  const { f, layer, messages, worker, timers } = setup;
   assert.equal(messages.length, 0);
   layer.update({ ...rainy, windDegree: 270 });
   worker.onmessage({ data: 'ready' });
@@ -141,13 +149,65 @@ test('rain transfers only after the first worker paint and recovers after a cont
   f.visible(true);
   assert.equal(messages.at(-1).playing, true);
   worker.onerror();
-  assert.ok(terminated);
+  assert.ok(setup.terminated);
+  assert.equal(timers.size, 0);
   assert.equal(f.container.children.at(-1), f.canvas);
   assert.equal(layer.canvas, f.canvas);
   assert.equal(f.queue.size, 1);
   layer.dispose();
   worker.onmessage({ data: 'paint' });
   assert.equal(f.container.children.length, 1);
+  assert.equal(f.queue.size, 0);
+});
+
+test('only visible worker paints renew the deadline and a silent stall restores one local rain loop', () => {
+  const setup = workerFixture();
+  const { f, layer, worker, timers } = setup;
+  const current = () => {
+    assert.equal(timers.size, 1);
+    return [...timers.values()][0];
+  };
+  assert.equal(current().delay, 12000);
+  worker.onmessage({ data: 'ready' });
+  worker.onmessage({ data: 'paint' });
+  const first = current();
+  assert.equal(first.delay, 3200);
+  worker.onmessage({ data: 'frame' });
+  layer.update({ ...rainy, windDegree: 270 });
+  assert.equal(current(), first, 'diagnostic frames and configuration changes do not replace the heartbeat timer');
+  worker.onmessage({ data: 'paint' });
+  assert.notEqual(current(), first);
+  f.visible(false);
+  worker.onmessage({ data: 'paint' });
+  assert.equal(timers.size, 0, 'a late paint must not restart a hidden timer');
+  f.visible(true);
+  const resumed = current();
+  f.intersect(false);
+  assert.equal(timers.size, 0);
+  f.intersect(true);
+  resumed.callback();
+  assert.equal(setup.terminated, false, 'a stale deadline cannot stop the resumed worker');
+  const stalled = current();
+  timers.clear();
+  stalled.callback();
+  assert.equal(setup.terminated, true);
+  assert.equal(layer.canvas, f.canvas);
+  assert.equal(f.queue.size, 1);
+  f.frame(1000);
+  worker.onmessage({ data: 'paint' });
+  assert.equal(f.queue.size, 1);
+  assert.equal(timers.size, 0);
+  layer.dispose();
+  assert.equal(f.queue.size, 0);
+});
+
+test('disposing a running rain worker clears its deadline', () => {
+  const { f, layer, worker, timers } = workerFixture();
+  worker.onmessage({ data: 'ready' });
+  worker.onmessage({ data: 'paint' });
+  assert.equal(timers.size, 1);
+  layer.dispose();
+  assert.equal(timers.size, 0);
   assert.equal(f.queue.size, 0);
 });
 
@@ -626,6 +686,8 @@ test('hidden and offscreen rain pause while reduced motion keeps one gentler ani
   f.visible(true); assert.equal(f.queue.size, 1);
   f.intersect(false); assert.equal(f.queue.size, 0);
   f.intersect(true); assert.equal(f.queue.size, 1);
+  f.intersect(true, false); assert.equal(f.queue.size, 0);
+  f.intersect(false, true); assert.equal(f.queue.size, 1);
   f.reduce(true); assert.equal(f.queue.size, 1); assert.ok(f.context.paints > paints);
   f.reduce(false); assert.equal(f.queue.size, 1);
   layer.dispose(); assert.equal(f.events.size, 0); assert.equal(f.mediaEvents.size, 0); assert.ok(f.observers.every(o => o.disconnected));

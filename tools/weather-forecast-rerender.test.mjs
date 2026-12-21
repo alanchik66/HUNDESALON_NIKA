@@ -110,6 +110,8 @@ test('native forecast text and weather art update on a second city render with i
   resources.set('/weather-precipitation-motion.js', precipitationMotion);
   const waterOptics = await readFile(new URL('../assets/js/weather-water-optics.js', import.meta.url));
   resources.set('/assets/js/weather-water-optics.js', waterOptics);
+  const atlasPath = '/assets/images/weather/rain-optics-v1.png';
+  resources.set(atlasPath, await readFile(new URL('..' + atlasPath, import.meta.url)));
   resources.set('/weather-water-optics.js', waterOptics);
   for (let index = 0; index < 5; index += 1) {
     const relative = `images/weather/wet-flake-natural-${index}.svg`;
@@ -130,6 +132,31 @@ test('native forecast text and weather art update on a second city render with i
     const page = await browser.newPage({ deviceScaleFactor: 3 }); const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    const atlasCheck = await page.evaluate(async () => {
+      const { paintWaterSprite, waterHighlights } = await import('/assets/js/weather-water-optics.js?atlas');
+      const drop = document.body.appendChild(document.createElement('canvas'));
+      const contexts = [];
+      const { prototype } = globalThis.HTMLCanvasElement;
+      const getContext = prototype.getContext;
+      prototype.getContext = function(type, ...rest) {
+        contexts.push(type);
+        return getContext.call(this, type, ...rest);
+      };
+      try {
+        paintWaterSprite(drop, .5, .5, 6);
+        for (let i = 0; i < 100 && drop.dataset.waterOptics !== 'webgl'; i++) {
+          await new Promise(resolve => setTimeout(resolve, 30));
+        }
+        const atlas = waterHighlights(document);
+        const pixels = drop.getContext('2d').getImageData(0, 0, drop.width, drop.height).data;
+        return [atlas instanceof globalThis.ImageBitmap, atlas.width, atlas.height, atlas === waterHighlights(document),
+          drop.dataset.waterOptics, pixels.some(x => x > 0), contexts.every(type => type === '2d')];
+      } finally {
+        prototype.getContext = getContext;
+        drop.remove();
+      }
+    });
+    assert.deepEqual(atlasCheck, [true, 480, 320, true, 'webgl', true, true]);
     // Exercise the real shadow tree at DPR 3. Transforming an SVG group forced
     // both paths through layout on each frame even with a native animation.
     const liquidIcons = ['drizzle', 'rain', 'downpour', 'freezing', 'mixed', 'storm', 'storm-hail'];
@@ -305,6 +332,102 @@ test('native forecast text and weather art update on a second city render with i
       }
     });
     assert.deepEqual(textureRecovery, [true, true, true]);
+    // Partial OffscreenCanvas implementations can transfer the field yet
+    // lack a worker animation clock. Keep all tracks on one local canvas.
+    const failedWaterWorker = await page.evaluate(async () => {
+      const { mountWaterField } = await import('/weather-water-optics.js?failed-worker');
+      const original = window.Worker;
+      const holder = document.createElement('span');
+      document.body.appendChild(holder);
+      let worker, field, ready = 0, failed = 0;
+      const track = { points: [[0, 0, 6, 1, 0, 1], [1, 0, 54, 1, 0, 1]], duration: 2, phase: .3,
+        origin: .5, seed: 1, left: 10, span: 12, opacity: 1, width: 3, height: 3, trail: 3, col: 3, row: 3 };
+      const mount = () => mountWaterField(holder, 150, 80, [track], () => ready++, () => failed++);
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      const result = [];
+      try {
+        window.Worker = class {
+          constructor() { worker = this; }
+          postMessage(data) { this.id = data.id; }
+          terminate() {}
+        };
+        for (const beforeFirstFrame of [true, false]) {
+          field = mount();
+          field.play(true);
+          if (!beforeFirstFrame) worker.onmessage({ data: { id: worker.id } });
+          field.play(false);
+          worker.onmessage({ data: { failed: true } });
+          await frame();
+          const hidden = holder.children.length;
+          field.play(true);
+          await frame();
+          const surface = holder.querySelector('canvas[data-water-field]');
+          const pixels = surface.getContext('2d').getImageData(0, 0, surface.width, surface.height).data;
+          result.push([hidden, holder.children.length, surface.dataset.waterEngine, pixels.some(x => x)]);
+          field.dispose();
+          field = null;
+        }
+        window.Worker = class { constructor() { throw new Error('module workers unavailable'); } };
+        field = mount();
+        field.play(true);
+        await frame();
+        result.push(holder.querySelector('canvas')?.dataset.waterEngine);
+        field.dispose();
+        return [result, ready, failed, holder.children.length];
+      } finally {
+        field?.dispose();
+        holder.remove();
+        window.Worker = original;
+      }
+    });
+    assert.deepEqual(failedWaterWorker, [[[0, 1, 'local', true], [0, 1, 'local', true], 'local'], 3, 0, 0]);
+
+    // A cold worker must not leave the rain tile blank during the curtain entrance.
+    const startup = await page.evaluate(async () => {
+      const { mountWaterField } = await import('/weather-water-optics.js?startup');
+      const original = window.Worker;
+      const holder = document.createElement('span');
+      document.body.appendChild(holder);
+      let worker, field, check, stopped = false;
+      const interval = window.setInterval;
+      const now = performance.now.bind(performance);
+      const track = { points: [[0, 0, 8, 1], [1, 0, 65, 1]], duration: 1, phase: .2,
+        origin: .5, seed: 1, left: 10, span: 12, opacity: 1, width: 3, height: 3, trail: 3, col: 3, row: 3 };
+      const mount = () => mountWaterField(holder, 150, 80, [track], () => {}, () => {}, { immediate: true });
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      const engines = () => Array.from(holder.children, node => node.dataset.waterEngine);
+      try {
+        window.setInterval = (fn, delay) => {
+          if (delay === 1250) check = fn;
+          return interval(fn, delay);
+        };
+        window.Worker = class {
+          constructor() { worker = this; }
+          postMessage(data) { this.id = data.id; }
+          terminate() { stopped = true; }
+        };
+        field = mount();
+        field.play(true);
+        await frame();
+        const before = engines();
+        // A slow module load can outlast the normal 3.2 s heartbeat.
+        Object.defineProperty(performance, 'now', { value: () => now() + 7000, configurable: true });
+        check();
+        const endedEarly = stopped;
+        worker.onmessage({ data: { id: worker.id, frames: 1 } });
+        await frame();
+        const after = engines();
+        field.dispose();
+        return [before, endedEarly, after, engines()];
+      } finally {
+        delete performance.now;
+        window.setInterval = interval;
+        window.Worker = original;
+        field?.dispose();
+        holder.remove();
+      }
+    });
+    assert.deepEqual(startup, [['local'], false, ['worker'], []]);
     // Exercise the non-worker implementation and a cancelled WAAPI timeline too.
     await page.evaluate(() => { window.Worker = undefined; });
     const recovery = await page.evaluate(async () => {
@@ -644,6 +767,7 @@ test('native forecast text and weather art update on a second city render with i
       ['/assets/images/weather/forecast-sun.png?optics', 'images/weather/forecast-sun.png'],
       ['/header-weather-moon-scene.js?optics', 'js/header-weather-moon-scene.js'],
       ['/header-weather-moon-work.js?optics', 'js/header-weather-moon-work.js'],
+      ['/header-weather-moon-worker.js?optics', 'js/header-weather-moon-worker.js'],
       ['/weather-lunar-time.js?optics', 'js/weather-lunar-time.js'],
       ['/weather-solar-time.js?optics', 'js/weather-solar-time.js'],
       ['/images/weather/moon-albedo.webp?optics', 'images/weather/moon-albedo.webp'],
@@ -663,8 +787,7 @@ test('native forecast text and weather art update on a second city render with i
       globalThis.wetGlass = { imports: 0, calls: 0 };
       const { createForecastTileRenderer } = await import('/weather-forecast-tile-renderer.js?optics');
       let notifyArtwork;
-      const artworkReady = new Promise(resolve => { notifyArtwork = resolve; });
-      const renderer = await createForecastTileRenderer(document, notifyArtwork);
+      const renderer = await createForecastTileRenderer(document, () => notifyArtwork?.());
       const kinds = [['rain'], ['rain', 'drizzle'], ['snow', 'sleet'], ['clear'], ['storm', 'hail'], ['snow']];
       const drawn = kinds.map(([kind, precipitationForm], seed) => {
         const canvas = Object.assign(document.createElement('canvas'), { width: 245, height: 140 });
@@ -684,13 +807,23 @@ test('native forecast text and weather art update on a second city render with i
       renderer.render(clearTile, 0, true);
       const emptyNight = orbPixels(), nightFormerSun = pixel(.73, .44);
       clearTile.lunarContext = [Date.parse('2026-12-20T23:00:00Z'), 51.68, 7.82].join(',');
-      renderer.render(clearTile, 0, true);
-      await artworkReady;
-      renderer.render(clearTile, 0, true);
-      const firstMoon = orbPixels();
+      const awaitMoon = async () => {
+        const deadline = performance.now() + 10000;
+        do {
+          const ready = new Promise(resolve => { notifyArtwork = resolve; });
+          renderer.render(clearTile, 0, true);
+          const pixels = orbPixels();
+          if (distinctPixels(pixels, emptyNight) > 60) return pixels;
+          await Promise.race([ready, new Promise(resolve => setTimeout(resolve, 100))]);
+        } while (performance.now() < deadline);
+        throw Error('Timed out waiting for the forecast lunar terrain');
+      };
+      const firstMoon = await awaitMoon();
       clearTile.lunarContext = [Date.parse('2026-12-25T23:00:00Z'), 51.68, 7.82].join(',');
       renderer.render(clearTile, 0, true);
-      const secondMoon = orbPixels();
+      const staleMoonPixels = distinctPixels(orbPixels(), emptyNight);
+      if (staleMoonPixels > 12) throw Error('Previous date leaked into a pending lunar frame');
+      const secondMoon = await awaitMoon();
       clearTile.lunarContext = [Date.parse('2026-12-04T23:00:00Z'), 51.68, 7.82].join(',');
       renderer.render(clearTile, 0, true);
       const moonBelow = orbPixels();

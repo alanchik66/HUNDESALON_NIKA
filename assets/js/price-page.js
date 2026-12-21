@@ -788,6 +788,8 @@
       </div>
       <div class="price-page-hero__search">
         <div class="price-page-hero__search-frame">
+          <span class="price-page-hero__search-edge" aria-hidden="true"></span>
+          <span class="price-page-hero__search-edge price-page-hero__search-edge--glow" aria-hidden="true"></span>
           <div class="price-breed-search" data-price-breed-search>
             <label class="price-breed-search__label" for="price-breed-search-input">${escapeHtml(locale.searchLabel || 'Поиск породы')}</label>
             <div class="price-breed-search__control">

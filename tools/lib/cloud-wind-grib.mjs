@@ -96,6 +96,11 @@ function unpack(packing, bitmap, data, field) {
   ok(width <= 24 && data.length === 5 + Math.ceil((POINTS * width) / 8), 'Invalid packed GFS field size');
   ok(Number.isFinite(binary) && binary > 0 && Number.isFinite(decimal) && decimal > 0, 'Invalid GRIB2 scales');
   const [min, max, precision] = RANGES[field];
+  // GRIB2 template 5.0 stores the reference in float32. At a cloud-cover
+  // boundary its last bit can survive the decimal scaling (NOAA f081, 2026-12-20 18Z).
+  const tolerance = field === 'cloudCover' || field === 'highCloudCover'
+    ? Math.min(1e-5, Math.max(1, Math.abs(reference)) * 2 ** -23 / decimal)
+    : 0;
   const values = [];
   let offset = 5,
     bits = 0,
@@ -108,8 +113,9 @@ function unpack(packing, bitmap, data, field) {
     bits -= width;
     const value = (reference + (pending >>> bits) * binary) / decimal;
     pending &= (1 << bits) - 1;
-    ok(value >= min && value <= max, 'Out of range GFS ' + field);
-    values.push(Math.round(value * precision) / precision);
+    ok(value >= min - tolerance && value <= max + tolerance, 'Out of range GFS ' + field);
+    const bounded = Math.min(max, Math.max(min, value));
+    values.push(Math.round(bounded * precision) / precision);
   }
   return values;
 }

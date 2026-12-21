@@ -384,13 +384,33 @@ function HeaderCloudBanks({ appearance, isNight }) {
     )));
 }
 
+function panelUsesOnlyExternalLayers(panel, externalClouds, kind, nativeRain) {
+  // Stars, the sky and the Sun/Moon in header-panel are already drawn
+  // outside Three. Keep the 3D renderer for every effect it still owns.
+  if (!panel || !externalClouds) return false;
+  return kind === 'cloudy' || kind === 'sunny' || kind === 'foggy' ||
+    (kind === 'rainy' && Boolean(nativeRain));
+}
+
+function ExternalPanelReady({ weatherData, onSceneReady, recoveryVersion }) {
+  // Acknowledge the mounted layers on a presentation tick. A replacement
+  // forecast or recovery generation must not inherit an older callback.
+  React.useEffect(() => {
+    const id = requestAnimationFrame(() => onSceneReady?.(weatherData));
+    return () => cancelAnimationFrame(id);
+  }, [weatherData, onSceneReady, recoveryVersion]);
+  return null;
+}
+
 function useHeaderNativeRain(ref, enabled, returnMode = false) {
-  const [ready, setReady] = React.useState(false);
+  const [ready, setReady] = React.useState(returnMode && enabled ? null : false);
   React.useEffect(() => {
     const region = enabled && ref.current?.closest('.weather-header-preview,.weather-header-dropdown > .weather-header-dropdown__scene');
     if (!region) { setReady(false); return; }
     const sync = () => {
-      const ready = region.getAttribute('data-weather-native-rain') === 'ready';
+      const state = region.getAttribute('data-weather-native-rain');
+      if (returnMode && state === 'loading') { setReady(null); return; }
+      const ready = state === 'ready';
       setReady(ready && (!returnMode || region.getAttribute('data-weather-native-precipitation') || 'rain'));
     };
     sync();
@@ -2378,6 +2398,8 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
       (appearance.condition !== 'overcast' || kind === 'snowy') && (!externalClouds || kind === 'stormy' ||
         (kind === 'rainy' && !nativePrecipitation) || (kind === 'snowy' && nativePrecipitation !== 'mixed' && nativePrecipitation !== 'hail')));
     const continuous = (s && x) || weatherMotion;
+    const pending = c && (t || !e?.current || (kind === 'rainy' && nativePrecipitation === null));
+    const externalOnly = panelUsesOnlyExternalLayers(c, externalClouds, kind, nativePrecipitation);
     return (0, jsxRuntime.jsx)(`div`, {
       ref: rainRoot,
       style: {
@@ -2388,7 +2410,9 @@ var ForecastPortal = ({ position: e, dayData: t, index: n, isActive: r, isFullsc
         pointerEvents: s || c ? `none` : `auto`,
       },
       children: [
-        (0, jsxRuntime.jsxs)(f, {
+        pending ? null : externalOnly
+          ? (0, jsxRuntime.jsx)(ExternalPanelReady, { weatherData: e, onSceneReady, recoveryVersion: sceneRecoveryVersion })
+          : (0, jsxRuntime.jsxs)(f, {
           dpr: [1, 2],
           // The embedded skies have no interactive 3D targets or pointer bindings.
           events: s || c ? createDecorativeSceneEvents : undefined,

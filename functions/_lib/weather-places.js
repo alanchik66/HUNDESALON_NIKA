@@ -80,26 +80,44 @@ export async function findPlaces(context, query, lang) {
     return result;
   });
 }
-
-export async function nearestPlace(context, { latitude, longitude }, lang) {
-  if (Math.abs(latitude - 51.34) < 0.001 && Math.abs(longitude - 12.37) < 0.001) return place(leipzig, lang);
+export async function nearbyPlaces(context, { latitude, longitude }, lang, refine = false) {
+  if (!refine && Math.abs(latitude - 51.34) < 0.001 && Math.abs(longitude - 12.37) < 0.001) {
+    return [place(leipzig, lang)];
+  }
   const x = longitude === 180 ? -30 : Math.floor(longitude / 6);
   const rows = await bucket(context, 'r' + Math.floor(latitude / 6) + '_' + x);
-  let nearest, limit = (50 / 111.2) ** 2;
   const scale = Math.cos(latitude * Math.PI / 180);
+  const candidates = [];
+  const count = refine ? 6 : 1;
+  let limit = (50 / 111.2) ** 2;
   for (const row of rows) {
     const dy = row[1] - latitude;
     if (dy * dy > limit) continue;
     const dx = Math.abs(row[2] - longitude);
     const distance = dy * dy + (Math.min(dx, 360 - dx) * scale) ** 2;
-    if (distance < limit) {
-      nearest = row;
-      limit = distance;
-    }
+    if (distance >= limit) continue;
+    candidates.push({ row, distance });
+    candidates.sort((a, b) => a.distance - b.distance);
+    if (candidates.length > count) candidates.pop();
+    if (candidates.length === count) limit = candidates[count - 1].distance;
   }
-  if (!nearest) return null;
-  if (nearest[0] !== null) return place(nearest, lang);
-  const ref = nearest[3];
-  const match = (await bucket(context, 's' + (ref % 257)))[Math.floor(ref / 257)];
-  return match && match[1] === nearest[1] && match[2] === nearest[2] ? place(match, lang) : null;
+  if (!candidates.length) return [];
+  // Only points within two half-diagonals of the best distance can win
+  // anywhere in the 0.01-degree cell. Bound work for dense urban areas.
+  const radius = Math.sqrt(candidates[0].distance) + 0.01 * Math.hypot(1, scale);
+  const matches = candidates.filter(({ distance }) => distance <= radius ** 2);
+  const indexes = new Map();
+  const results = await Promise.all(matches.map(async ({ row }) => {
+    if (row[0] !== null) return place(row, lang);
+    const ref = row[3];
+    const key = 's' + (ref % 257);
+    if (!indexes.has(key)) indexes.set(key, bucket(context, key));
+    const match = (await indexes.get(key))[Math.floor(ref / 257)];
+    return match && match[1] === row[1] && match[2] === row[2] ? place(match, lang) : null;
+  }));
+  return results.filter(Boolean);
+}
+
+export async function nearestPlace(context, coordinates, lang) {
+  return (await nearbyPlaces(context, coordinates, lang))[0] || null;
 }
