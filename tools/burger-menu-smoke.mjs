@@ -441,16 +441,26 @@ try {
           });
         });
         assert.ok(hits.every(Boolean), `${name}: the entire ${hrefs[index].label} tile must receive input`);
-        const requested = page.waitForRequest(request => request.isNavigationRequest() &&
-          request.frame() === page.mainFrame() && withoutHash(request.url()) === withoutHash(destination.href));
-        await activate(link, { noWaitAfter: true });
-        await requested;
+        // A request alone does not mean WebKit has completed the intercepted
+        // navigation. Wait for the matching abort before reusing this document.
+        const matches = request => request.isNavigationRequest() &&
+          request.frame() === page.mainFrame() && withoutHash(request.url()) === withoutHash(destination.href);
+        const [requested, aborted] = await Promise.all([
+          page.waitForRequest(matches),
+          page.waitForEvent('requestfailed', { predicate: matches }),
+          activate(link, { noWaitAfter: true }),
+        ]);
+        assert.equal(aborted, requested, `${name}: the exact intercepted navigation must finish`);
         assert.deepEqual(await page.evaluate(() => window.__drawerActivation), {
           href: destination.href, trusted: true, prevented: false, inert: false, locked: true,
         }, `${name}: the native click must finish dispatch before the drawer closes`);
         await assertClosed();
         tileChecks.push({ ...hrefs[index], hitPoints: hits.length, nativeNavigation: true });
-        if (index < hrefs.length - 1) await open();
+        if (index < hrefs.length - 1) {
+          await page.waitForFunction(() => document.getElementById('mobile-nav-overlay')?.hidden &&
+            !document.getElementById('mobile-nav').classList.contains('active'));
+          await open();
+        }
       }
       assert.equal(navigations.length, hrefs.length, `${name}: one native navigation per tile`);
       let documentNavigation = null;
@@ -495,6 +505,18 @@ try {
       results.push({ name, locale, viewport, route, reducedMotion, deviceScaleFactor: deviceScaleFactor ?? 1, actualDpr: material.actualDpr, input: viewport.width < 900 ? 'tap' : 'click', tileSize: geometry[0], drawer, tiles: tileChecks, documentNavigation });
       console.log(JSON.stringify({ scenario: name, engine, root, scope: selection.scope, ok: true, tiles: hrefs.length }));
     } catch (error) {
+      const drawerState = await page.evaluate(() => {
+        const nav = document.getElementById('mobile-nav');
+        return {
+          expanded: document.getElementById('burgerBtn')?.getAttribute('aria-expanded'),
+          active: nav?.classList.contains('active'), inert: nav?.inert,
+          overlayHidden: document.getElementById('mobile-nav-overlay')?.hidden,
+          pending: nav?.getAnimations({ subtree: true }).filter(animation =>
+            !animation.effect?.pseudoElement && animation.effect?.getComputedTiming().iterations !== Infinity &&
+            animation.playState === 'running').map(animation => animation.animationName || animation.transitionProperty || 'unnamed'),
+        };
+      }).catch(() => null);
+      console.error(JSON.stringify({ scenario: name, intercepted: navigations.length, drawerState }));
       await page.screenshot({ path: path.join(output, `${name}-failure.png`) }).catch(() => {});
       throw error;
     } finally {

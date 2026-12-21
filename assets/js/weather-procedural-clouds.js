@@ -592,11 +592,12 @@ void main() {
 
 function compile(gl, kind, source) {
   const shader = gl.createShader(kind);
+  if (!shader) return null;
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
-  if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return shader;
-  gl.deleteShader(shader);
-  return null;
+  // LINK_STATUS also covers compilation errors. Submit both shaders before
+  // querying the driver, otherwise the first status read serializes them.
+  return shader;
 }
 
 // Share one backing store across icons, tiles and the header. Keep the
@@ -615,12 +616,24 @@ function sizeVolumeCanvas(canvas, width, height) {
   if (canvas.height < height) canvas.height = height;
 }
 
-function createVolumeRenderer(canvas) {
+async function waitForCloudProgram(gl, program, parallel) {
+  const deadline = globalThis.performance.now() + WORKER_STALL_MS;
+  while (!gl.isContextLost()) {
+    if (gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) return true;
+    if (globalThis.performance.now() >= deadline) break;
+    await new Promise(resolve => globalThis.setTimeout(resolve, 16));
+  }
+  return false;
+}
+
+function createVolumeRenderer(canvas, onStage) {
   const gl = canvas.getContext('webgl', {
     alpha: true, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, powerPreference: 'low-power', failIfMajorPerformanceCaveat: true,
   });
   if (!gl) return null;
   const maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  const parallel = onStage && gl.getExtension('KHR_parallel_shader_compile');
+  onStage?.('context');
   const vertex = compile(gl, gl.VERTEX_SHADER, VERTEX);
   const fragment = compile(gl, gl.FRAGMENT_SHADER, FRAGMENT);
   const program = gl.createProgram();
@@ -631,10 +644,23 @@ function createVolumeRenderer(canvas) {
   }
   if (vertex) gl.deleteShader(vertex);
   if (fragment) gl.deleteShader(fragment);
-  if (!program || !gl.getProgramParameter(program, gl.LINK_STATUS)) {
+  if (!program || !vertex || !fragment) {
     if (program) gl.deleteProgram(program);
     return null;
   }
+  function finish(complete) {
+    if (!complete || gl.isContextLost() || !gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      gl.deleteProgram(program);
+      return null;
+    }
+    onStage?.('linked');
+    return bindVolumeRenderer(canvas, gl, program, maxTextureSize);
+  }
+  // Direct draws are synchronous. Only the worker may yield between polls.
+  return parallel ? waitForCloudProgram(gl, program, parallel).then(finish) : finish(true);
+}
+
+function bindVolumeRenderer(canvas, gl, program, maxTextureSize) {
   gl.useProgram(program);
   const point = gl.getAttribLocation(program, 'aPoint');
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -1008,7 +1034,7 @@ if (typeof globalThis.document === 'undefined' && globalThis.name === PROFILE_WO
     if (data.volume) {
       try {
         volume ??= new globalThis.OffscreenCanvas(1, 1);
-        render ??= createVolumeRenderer(volume);
+        render ??= await createVolumeRenderer(volume, stage => globalThis.postMessage({ stage }));
         if (render?.(width, height, input)) {
           bitmap = volume.transferToImageBitmap();
           if (volume.getContext('webgl')?.isContextLost() === false) {
@@ -1167,8 +1193,19 @@ function createProfileQueue(view, onFailure, fallback, gpu) {
         worker = new view.Worker(import.meta.url, { type: 'module', name: PROFILE_WORKER });
         const channel = worker;
         worker.onerror = worker.onmessageerror = () => { if (channel === worker) disable(); };
-        worker.onmessage = ({ data: { result, progress } }) => {
+        worker.onmessage = ({ data: { result, progress, stage } }) => {
           if (worker !== channel || !current) { result?.bitmap?.close(); return; }
+          // A cold context and program link can each occupy several seconds.
+          // Only actual forward transitions get a fresh deadline, never polls.
+          if (stage !== undefined) {
+            if (current.frame.volume && ((!current.stage && stage === 'context') ||
+                (current.stage === 'context' && stage === 'linked'))) {
+              current.stage = stage;
+              view.clearTimeout(timer);
+              timer = view.setTimeout(stalled, WORKER_STALL_MS);
+            }
+            return;
+          }
           if (progress !== undefined) {
             if (progress > (current.progress ?? 0) && progress < current.frame.height) {
               current.progress = progress;

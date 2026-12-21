@@ -227,6 +227,13 @@ test('the first Retina menu and its tiles can use worker WebGL without a synchro
   assert.equal(frames[0].input.drift[0], -.17);
   assert.equal(frames[0].input.rate[0], -.02);
   const present = volume => worker.onmessage({ data: { result: { volume, bitmap: { height: 420, close() {} } } } });
+  const initialTimer = timerId;
+  for (const stage of ['linked', 'context', 'context', 'linked', 'context', 'linked']) {
+    worker.onmessage({ data: { stage } });
+  }
+  assert.equal(timerId, initialTimer + 2, 'only a new GPU milestone can reset the deadline');
+  assert.equal(timers.size, 1);
+  assert.equal(ready, 0, 'progress must never reveal an empty texture');
   present(true);
   assert.equal(menu.dataset.weatherCloudEngine, 'volume');
   assert.equal(frames[1].volume, true);
@@ -246,6 +253,33 @@ test('the first Retina menu and its tiles can use worker WebGL without a synchro
   present(false);
   assert.equal(large.dataset.weatherCloudEngine, 'profile');
   assert.equal(ready, 3);
+});
+
+test('worker waits for parallel compilation before reading the link result and never polls a lost context', async () => {
+  const source = await readFile(new URL('../assets/js/weather-procedural-clouds.js', import.meta.url), 'utf8');
+  const { createVolumeRenderer } = await import('data:text/javascript;base64,' +
+    Buffer.from(source + '\nexport { createVolumeRenderer };').toString('base64'));
+  for (const mode of ['parallel', 'sync', 'lost', 'failed']) {
+    const stages = [], queries = [];
+    let deleted = 0;
+    const gl = new Proxy({
+      getExtension: () => mode === 'sync' ? null : { COMPLETION_STATUS_KHR: 'complete' },
+      getShaderParameter: () => assert.fail('avoid synchronizing each shader'),
+      isContextLost: () => mode === 'lost' && queries.length > 0,
+      LINK_STATUS: 'link',
+      getProgramParameter(_, status) {
+        queries.push(status);
+        return status === 'complete' ? queries.length > 1 : mode !== 'failed';
+      },
+      deleteProgram: () => { deleted++; },
+    }, { get: (target, key) => target[key] ?? (() => true) });
+    const renderer = await createVolumeRenderer({ getContext: () => gl }, stage => stages.push(stage));
+    const failed = mode === 'lost' || mode === 'failed';
+    assert.deepEqual(queries, mode === 'sync' ? ['link'] : mode === 'lost' ? ['complete'] : ['complete', 'complete', 'link']);
+    assert.deepEqual(stages, failed ? ['context'] : ['context', 'linked']);
+    assert.equal(typeof renderer === 'function', !failed);
+    assert.equal(deleted, Number(failed));
+  }
 });
 
 test('a shared WebGL target grows for wide headers, reuses smaller crops and respects mobile limits', () => {
