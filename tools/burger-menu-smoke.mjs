@@ -396,11 +396,11 @@ try {
       assert.equal(await burger.evaluate(element => document.activeElement === element), true, `${name}: Escape restores burger focus`);
       await open();
       await nav.locator('.mobile-nav__content').evaluate(element => { element.scrollTop = 0; });
-      await page.screenshot({ path: path.join(output, `${name}.png`), animations: 'disabled' });
+      await page.screenshot({ path: path.join(output, `${name}.png`) });
 
       const tileChecks = [];
       interceptNavigation = true;
-      await page.evaluate(() => {
+      const observeActivation = () => page.evaluate(() => {
         window.__drawerActivation = null;
         window.addEventListener('click', event => {
           const link = event.target.closest?.('#mobile-nav a[href]');
@@ -414,6 +414,7 @@ try {
           };
         });
       });
+      await observeActivation();
       for (let index = 0; index < hrefs.length; index++) {
         const destination = new URL(hrefs[index].href);
         assert.equal(destination.origin, server.baseUrl, `${name}: menu links stay on this site`);
@@ -456,11 +457,23 @@ try {
         }, `${name}: the native click must finish dispatch before the drawer closes`);
         await assertClosed();
         tileChecks.push({ ...hrefs[index], hitPoints: hits.length, nativeNavigation: true });
-        if (index < hrefs.length - 1) {
-          await page.waitForFunction(() => document.getElementById('mobile-nav-overlay')?.hidden &&
-            !document.getElementById('mobile-nav').classList.contains('active'));
-          await open();
+        await page.waitForFunction(() => document.getElementById('mobile-nav-overlay')?.hidden &&
+          !document.getElementById('mobile-nav').classList.contains('active'));
+        // The aborted document is a test fixture. On macOS WebKit reusing
+        // it can leave opacity/transform transitions running indefinitely.
+        // Isolate each intercepted click from the previous cancellation.
+        // Keep native reopening, history and actual navigations unmocked.
+        if (engine === 'webkit') {
+          interceptNavigation = false;
+          await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+          assert.equal(new URL(page.url()).pathname, `/${locale}/${route}`);
+          await burger.waitFor({ state: 'visible', timeout: 15000 });
+          await page.evaluate(() => document.fonts.ready);
+          await assertClosed();
+          await observeActivation();
+          interceptNavigation = true;
         }
+        if (index < hrefs.length - 1) await open();
       }
       assert.equal(navigations.length, hrefs.length, `${name}: one native navigation per tile`);
       let documentNavigation = null;
