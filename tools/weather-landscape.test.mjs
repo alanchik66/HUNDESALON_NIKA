@@ -44,6 +44,7 @@ function fixture(t, { artist = '<a href="/abc">Example</a>', lat = 51.681, licen
 test('local skylines match the right places, including Stötteritz, and ship with the original proportions', async () => {
   for (const [name, lat, lon, key] of [
     ['Leipzig - Stötteritz', 51.32, 12.43, 'leipzig'], ['Stötteritz', 51.32, 12.43, 'leipzig'],
+    ['Mitte', 52.52, 13.405, 'berlin'], ['Мітте', 52.52, 13.41, 'berlin'],
     ['Берлін', 52.52, 13.41, 'berlin'], ['Dresden', 51.05, 13.74, 'dresden'],
   ]) {
     const view = localView({ name, lat, lon });
@@ -52,6 +53,9 @@ test('local skylines match the right places, including Stötteritz, and ship wit
     const image = await readFile(new URL('../assets/images/weather/views/' + key + '-v1.jpg', import.meta.url));
     assert.equal(image.readUInt16BE(0), 0xffd8);
   }
+  assert.equal(localView({ name: 'Kreuzberg', region: 'State of Berlin', lat: 52.49, lon: 13.4 }).key, 'berlin');
+  assert.equal(localView({ name: 'Mitte', lat: 52.37, lon: 9.73 }), undefined);
+  assert.equal(localView({ name: 'Potsdam', region: 'Brandenburg', lat: 52.4, lon: 13.06 }), undefined);
   assert.equal(localView({ name: 'Berlin', lat: 44.47, lon: -71.19 }), undefined);
   assert.equal(localView({ name: 'Grimma', lat: 51.34, lon: 12.37 }), undefined);
 });

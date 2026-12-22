@@ -24,7 +24,8 @@ export function hasOutdatedBusinessCity(relativePath, content) {
   let businessCopy = content.replaceAll('Europe/Berlin', 'Europe/Timezone');
   if (normalized === 'assets/js/weather-landscape.js') {
     businessCopy = businessCopy
-      .replace("key: 'berlin', lat: 52.52, lon: 13.41, names: ['berlin', 'берлин', 'берлін', 'nikolaiviertel', 'berlin-mitte']", '')
+      .replace("key: 'berlin', lat: 52.52, lon: 13.41, names: ['berlin', 'берлин', 'берлін', 'nikolaiviertel', 'berlin-mitte', 'mitte', 'митте', 'мітте']", '')
+      .replace("regions: ['state of berlin', 'land berlin', 'berlin', 'берлин', 'берлін']", '')
       .replace("title: 'Berlin Skyline Architecture City Germany Lights.jpg', credit: '2197494'", '')
       .replace(/^  berlin: \{(?=\s+rows: \[\s*\[\d+,)/mu, '');
   }

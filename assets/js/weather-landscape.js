@@ -11,7 +11,8 @@ const views = [
     outline: '0,448 95,444 95,424 154,421 154,442 190,442 188,196 210,195 210,186 244,185 244,171 280,172 322,126 322,80 324,124 332,123 334,430 365,438 374,417 374,330 395,329 395,320 412,318 414,283 418,317 448,318 456,335 456,444 525,431 578,448 676,436 749,450 764,440 765,410 783,410 783,400 809,400 810,411 819,411 820,444 860,448 873,412 884,449 894,447 898,411 905,446 1005,456 1005,409 994,407 1010,392 1023,295 1033,217 1045,308 1057,398 1069,409 1058,410 1059,456 1161,453 1240,443 1280,450',
   },
   {
-    key: 'berlin', lat: 52.52, lon: 13.41, names: ['berlin', 'берлин', 'берлін', 'nikolaiviertel', 'berlin-mitte'],
+    key: 'berlin', lat: 52.52, lon: 13.41, names: ['berlin', 'берлин', 'берлін', 'nikolaiviertel', 'berlin-mitte', 'mitte', 'митте', 'мітте'],
+    regions: ['state of berlin', 'land berlin', 'berlin', 'берлин', 'берлін'],
     title: 'Berlin Skyline Architecture City Germany Lights.jpg', credit: '2197494', license: 'CC0', link: cc0,
     ridge: 58, silhouette: 478,
     outline: '0,470 90,473 101,450 120,438 127,409 132,437 149,451 158,476 254,480 487,491 487,473 500,488 537,487 537,480 592,488 604,400 608,486 615,406 621,494 660,495 660,472 706,470 706,497 780,500 790,450 801,500 917,502 917,460 929,460 944,418 959,460 970,460 970,506 1071,507 1079,279 1065,270 1060,258 1061,246 1070,232 1079,226 1080,26 1083,26 1090,226 1102,233 1110,247 1110,262 1104,272 1092,280 1098,507 1239,507 1239,499 1280,499',
@@ -26,7 +27,9 @@ const views = [
 
 export function localView(location) {
   const name = String(location.name || '').toLowerCase().split(/\s+[-–—]\s+|,/)[0].trim();
-  return views.find(view => view.names.includes(name) &&
+  // GeoNames may return a district as the locality in a city-state.
+  const region = String(location.region || '').trim().toLowerCase();
+  return views.find(view => (view.names.includes(name) || view.regions?.includes(region)) &&
     Math.abs(location.lat - view.lat) < .14 && Math.abs(location.lon - view.lon) < .21);
 }
 
@@ -445,7 +448,7 @@ export function syncLandscape(host, panel, location, lang, refresh) {
     resetLandscape(host);
     return [];
   }
-  const key = [location.lat.toFixed(2), location.lon.toFixed(2), location.name].join(':');
+  const key = [location.lat.toFixed(2), location.lon.toFixed(2), location.name, location.region].join(':');
   let current = active.get(host);
   if (current?.key !== key || current.hero !== hero || !current.layer.isConnected) {
     resetLandscape(host);

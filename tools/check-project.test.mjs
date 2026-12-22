@@ -41,7 +41,8 @@ test('only GeoNames lookup tables can list Berlin as a city', () => {
 
 test('weather scene names and image credits never exempt unrelated business copy', () => {
   const file = 'assets/js/weather-landscape.js';
-  const scene = "key: 'berlin', lat: 52.52, lon: 13.41, names: ['berlin', 'берлин', 'берлін', 'nikolaiviertel', 'berlin-mitte'], " +
+  const scene = "key: 'berlin', lat: 52.52, lon: 13.41, names: ['berlin', 'берлин', 'берлін', 'nikolaiviertel', 'berlin-mitte', 'mitte', 'митте', 'мітте'], " +
+    "regions: ['state of berlin', 'land berlin', 'berlin', 'берлин', 'берлін'], " +
     "title: 'Berlin Skyline Architecture City Germany Lights.jpg', credit: '2197494'";
   const facade = '  berlin: {\n    rows: [\n      [525, 493, 2, 8, 7, 6, 5, 3]] }';
   assert.equal(hasOutdatedBusinessCity(file, scene + '\n' + facade), false);
