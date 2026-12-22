@@ -745,7 +745,13 @@ async function solarRecoveryHarness({ textureFailure = false, networkFailure = f
   const window = { devicePixelRatio: 3, visualViewport: viewport, ...events(windowListeners) };
   const stats = { renders: 0, disposed: 0, texturesDisposed: 0, failRender: false, contextLost: false, forcedLoss: 0,
     events: [], sizes: [], textures: [], materialsDisposed: [], geometriesDisposed: [], colorsAtRender: [], contextRequests: [], observers: [], intersections: [], rendererCreations: 0, decodeWait };
-  const context = { isContextLost: () => stats.contextLost, getContextAttributes: () => ({ antialias: contextMode !== 'compatible' }) };
+  const pixelFlags = new Map();
+  const context = {
+    isContextLost: () => stats.contextLost,
+    getContextAttributes: () => ({ antialias: contextMode !== 'compatible' }),
+    UNPACK_FLIP_Y_WEBGL: 0x9240, UNPACK_PREMULTIPLY_ALPHA_WEBGL: 0x9241,
+    pixelStorei: (key, value) => pixelFlags.set(key, value),
+  };
   const bodyClasses = new Set(headerHidden ? ['hide-header'] : []), rootClasses = new Set(siteLoading ? ['site-loading'] : []);
   const topRow = {}, header = { querySelector: () => topRow };
   const ownerDocument = headerScene ? { hidden: false, ...events(documentListeners),
@@ -768,6 +774,9 @@ async function solarRecoveryHarness({ textureFailure = false, networkFailure = f
   const mapFragment = '#ifdef USE_MAP\n vec4 sampledDiffuseColor = texture2D( map, vMapUv );\n #ifdef DECODE_VIDEO_TEXTURE\n sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );\n #endif\n diffuseColor *= sampledDiffuseColor;\n#endif';
   class Renderer {
     constructor(options) {
+      assert.equal(pixelFlags.get(context.UNPACK_FLIP_Y_WEBGL), false);
+      assert.equal(pixelFlags.get(context.UNPACK_PREMULTIPLY_ALPHA_WEBGL), false);
+      pixelFlags.clear();
       this.debug = {};
       stats.rendererCreations++;
       stats.rendererOptions = options;

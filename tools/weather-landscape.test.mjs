@@ -8,7 +8,7 @@ import { onRequest } from '../functions/api/weather.js';
 
 const town = { name: 'Hamm', latitude: 51.6803, longitude: 7.8209, countryCode: 'DE' };
 
-function fixture(t, { lat = 51.681, license = 'CC BY-SA 4.0', host = 'thumb.wikimedia.org', rights = 'https://creativecommons.org/licenses/by-sa/4.0/' } = {}) {
+function fixture(t, { artist = '<a href="/abc">Example</a>', lat = 51.681, license = 'CC BY-SA 4.0', host = 'thumb.wikimedia.org', rights = 'https://creativecommons.org/licenses/by-sa/4.0/' } = {}) {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(input);
@@ -28,7 +28,7 @@ function fixture(t, { lat = 51.681, license = 'CC BY-SA 4.0', host = 'thumb.wiki
         return Response.json({ query: { pages: [{ title: 'File:Rathaus.jpg', imageinfo: [{
           thumburl: 'https://' + host + '/wikipedia/commons/thumb/f/f0/Rathaus.jpg/960px-Rathaus.jpg?campaign=ignored',
           width: 2000, height: 1200, mime: 'image/jpeg',
-          extmetadata: { LicenseShortName: { value: license }, Artist: { value: '<a href="/abc">Example</a>' },
+          extmetadata: { LicenseShortName: { value: license }, Artist: { value: artist },
             LicenseUrl: { value: rights } },
         }] }] } });
       case 'thumb.wikimedia.org':
@@ -88,6 +88,12 @@ test('coordinates, article, image rights and photographer must agree before the 
   assert.deepEqual(JSON.parse(form.get('credit')), { title: 'Rathaus.jpg', credit: 'Example',
     license: 'CC BY-SA 4.0', link: 'https://creativecommons.org/licenses/by-sa/4.0/' });
   assert.equal(form.get('image').type, 'image/jpeg');
+});
+
+test('Commons author credits decode a single layer of HTML entities', async t => {
+  fixture(t, { artist: '<a>A &amp; B&nbsp;&quot;D&#39;Art&quot;</a> &amp;quot; &amp;#39; &amp;amp;' });
+  const form = await (await fetchPlaceView(town)).formData();
+  assert.equal(JSON.parse(form.get('credit')).credit, `A & B "D'Art" &quot; &#39; &amp;`);
 });
 
 for (const [name, options, count] of [

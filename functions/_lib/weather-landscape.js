@@ -78,8 +78,11 @@ async function findSubject(place, signal, fallback = false) {
 }
 
 function creditText(value) {
-  return String(value || '').replace(/<[^>]*>/g, ' ').replaceAll('&amp;', '&').replaceAll('&#39;', "'")
-    .replaceAll('&quot;', '"').replaceAll('&nbsp;', ' ').replace(/\s+/g, ' ').trim();
+  // Decode the original attribution once, including literal entity examples.
+  const entities = { amp: '&', '#39': "'", quot: '"', nbsp: ' ' };
+  return String(value || '').replace(/<[^>]*>/g, ' ')
+    .replace(/&(amp|#39|quot|nbsp);/g, (_, name) => entities[name])
+    .replace(/\s+/g, ' ').trim();
 }
 
 function photograph(file) {

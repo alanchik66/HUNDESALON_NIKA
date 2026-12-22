@@ -19,20 +19,25 @@ test('price selection and totals work independently of the booking section', asy
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== server.baseUrl || request.method() !== 'GET') return route.abort();
-    if (request.resourceType() !== 'document' || !url.searchParams.has('closed')) return route.continue();
+    if (request.resourceType() !== 'document' || !url.searchParams.has('sections')) return route.continue();
     // Public site settings remove links to disabled sections before the price script runs.
     const response = await route.fetch();
-    const body = (await response.text())
+    const closed = url.searchParams.get('sections') === 'closed';
+    const html = await response.text();
+    const body = closed ? html
       .replace('<html ', '<html data-disabled-sections="booking shop" ')
       .replace('</head>', `<template id="price-editorial-copy"><span data-price-copy="heroLead">${defaultLead}</span></template></head>`)
-      .replace(/<a\b[^>]*\bdata-price-modal-booking\b[^>]*>[\s\S]*?<\/a>/i, '');
+      .replace(/<a\b[^>]*\bdata-price-modal-booking\b[^>]*>[\s\S]*?<\/a>/i, '')
+      : html.replace('<html ', '<html data-disabled-sections="promotions" ');
     await route.fulfill({ response, body });
   });
 
-  for (const closed of [false, true]) {
-    await page.goto(server.baseUrl + '/ru/prays-list.html' + (closed ? '?closed' : ''), { waitUntil: 'domcontentloaded' });
+  for (const mode of ['unset', 'open', 'closed']) {
+    const closed = mode === 'closed';
+    const query = mode === 'unset' ? '' : '?sections=' + mode;
+    await page.goto(server.baseUrl + '/ru/prays-list.html' + query, { waitUntil: 'domcontentloaded' });
     await page.locator('#mobile-nav').waitFor({ state: 'attached' });
-    assert.equal(await page.locator('#mobile-nav a[href$="shop.html"], #mobile-nav a[href$="/shop"], #mobile-nav a[href="shop"], .header .nav-shop').count(), closed ? 0 : 2);
+    assert.equal(await page.locator('#mobile-nav a[href$="shop.html"], #mobile-nav a[href$="/shop"], #mobile-nav a[href="shop"], .header .nav-shop').count(), mode === 'open' ? 2 : 0, mode);
     const lead = await page.locator('.price-page-hero__lead').innerText();
     if (closed) assert.doesNotMatch(lead, /онлайн-запис/i);
     else defaultLead = lead;
