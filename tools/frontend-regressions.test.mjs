@@ -401,6 +401,73 @@ test('weather atmosphere reads one live widget snapshot before stale header meta
   assert.deepEqual(read(host), [0, 0], 'the original metadata fallback remains available before a weather snapshot exists');
 });
 
+test('weather sources remain one native disclosure across locale and observation updates', async () => {
+  const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
+  const code = source.slice(source.indexOf('  function syncWeatherSourceDisclosure('),
+    source.indexOf('  function syncHeaderWeatherAttribution('));
+  const tree = { activeElement: null };
+  class Element {
+    constructor(tag) { this.tag = tag; this.children = []; }
+    get firstElementChild() { return this.children[0]; }
+    get lastElementChild() { return this.children.at(-1); }
+    getRootNode() { return tree; }
+    getAttribute(name) { return this[name]; }
+    append(...items) { items.forEach(item => this.appendChild(item)); }
+    appendChild(item) { this.insertBefore(item, null); }
+    insertBefore(item, before) {
+      item.remove();
+      item.parent = this;
+      this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, item);
+    }
+    remove() {
+      if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+      if (tree.activeElement === this) tree.activeElement = null;
+    }
+    contains(node) { return this.children.includes(node); }
+    focus() { tree.activeElement = this; }
+    addEventListener(name, callback) { this[name] = callback; }
+  }
+  const body = new Element('div');
+  body.querySelector = selector => body.children.find(item => '.' + item.className === selector);
+  const render = runInNewContext(code + '\nsyncWeatherSourceDisclosure', {
+    document: { createElement: tag => new Element(tag) },
+    getHeaderWeatherScrollableDropdownContainer: node => node.parent,
+  });
+  const a = { label: 'DWD', url: 'https://www.dwd.de/copyright' };
+  const b = { label: 'GeoNames', url: 'https://www.geonames.org/' };
+  render(body, 'ru', [a, b]);
+  const details = body.firstElementChild;
+  const summary = details.firstElementChild;
+  const list = details.lastElementChild;
+  assert.equal(details.tag, 'details');
+  assert.equal(summary.tag, 'summary');
+  assert.equal(summary.textContent, 'Источники и лицензии');
+  assert.ok(!details.open);
+  body.scrollTop = 0;
+  body.getBoundingClientRect = () => ({ top: 200, bottom: 600 });
+  details.getBoundingClientRect = () => ({ top: 550, bottom: 950 });
+  details.open = true;
+  details.toggle();
+  assert.ok(body.scrollTop > 0 && body.scrollTop <= 350, 'opening reveals links and keeps the button visible');
+  const focused = list.lastElementChild;
+  focused.focus();
+  for (const [locale, title] of [['de', 'Quellen und Lizenzen'], ['en', 'Sources and licenses'], ['uk', 'Джерела та ліцензії']]) {
+    render(body, locale, [{ ...a, label: 'DWD Radar · 12:15' }, b]);
+    assert.equal(body.children.length, 1);
+    assert.equal(details.open, true);
+    assert.equal(summary.textContent, title);
+    assert.equal(list.firstElementChild.textContent, 'DWD Radar · 12:15');
+    assert.equal(list.lastElementChild, focused);
+    assert.equal(focused.rel, 'noopener noreferrer');
+    assert.equal(focused.target, '_blank');
+  }
+  render(body, 'ru', [b]);
+  assert.equal(list.children.length, 1);
+  assert.equal(tree.activeElement, focused);
+  render(body, 'ru', [a]);
+  assert.equal(tree.activeElement, summary);
+});
+
 test('header stars respond to cloud breaks, twilight, Moon glare and selected forecasts', async t => {
   const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
   const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'script' });
@@ -437,7 +504,11 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
       const properties = new Map(), classes = new Set();
       return {
         properties, classes, isConnected: false,
-        style: { setProperty: (name, value) => properties.set(name, value), removeProperty: name => properties.delete(name) },
+        style: {
+          getPropertyValue: name => properties.get(name) ?? '',
+          setProperty: (name, value) => properties.set(name, value),
+          removeProperty: name => properties.delete(name),
+        },
         classList: {
           toggle(name, active) { if (active) classes.add(name); else classes.delete(name); },
           remove(...names) { names.forEach(name => classes.delete(name)); },
@@ -453,6 +524,7 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
     const timeline = { nightProgress: 0.4, videoDurationSec: 458.233333 };
     const presentation = { starOpacity, dominantKind: 'moon', moon: { active: true, timeline, dropdownLayout: { variant: 'dropdown' } } };
     const host = {
+      ...element(),
       isConnected: true,
       dataset: { weatherMounted: 'true', weatherExpanded: 'true', weatherCloud: String(cloud), weatherCode: String(code) },
       presentation, selectedForecast,
@@ -568,7 +640,7 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
     assertLayer(ui.preview.stars, 'preview', '1.000', true);
     assertDropdown(ui, '1.000', true);
     assert.deepEqual(ui.samples, [1000, 1000, 1000]);
-    assert.deepEqual(ui.rain.map(([region]) => region), [ui.header, ui.mobileNav, ui.preview, ui.dropdown, ui.hero]);
+    assert.deepEqual(ui.rain.map(([region]) => region), [ui.preview, ui.hero]);
     assert.ok(ui.rain.every(([, options]) => options.weather === ui.weather));
     assert.deepEqual(ui.preview.stack.moon.config.geoState, ui.hero.stack.moon.config.geoState, 'current preview and dropdown sample the same UTC and coordinates');
     for (const moon of [ui.preview.stack.moon, ui.hero.stack.moon]) {
@@ -672,7 +744,7 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
   });
 });
 
-test('an adjacent-day service failure preserves authoritative events for today and retries the calculated fallback', async () => {
+test('the three solar days are calculated locally and never disclose a chosen or device location', async () => {
   const declaration = await solarShellDeclarations(['resolveHeaderWeatherAstro']);
   const cache = new Map(), fetched = [], calculated = [];
   const today = { date: '2026-11-05', source: 'api', sunrise: 100, sunset: 200 };
@@ -698,18 +770,17 @@ test('an adjacent-day service failure preserves authoritative events for today a
   });
   const host = {};
   const result = await resolve(host);
-  assert.equal(result.today, today, 'a failed neighboring request must not discard the valid provider response');
-  assert.equal(result.yesterday.source, 'calculated');
-  assert.equal(result.tomorrow.source, 'calculated');
-  assert.equal(calculated.length, 2);
-  assert.equal(fetched.length, 3);
-  assert.ok(fetched.every(call => call.module === clock && call.meta.timezone === 'Europe/Berlin'));
-  assert.equal([...cache.values()][0].expiresAt, now + 5 * 60 * 1000, 'transient fallbacks must retry sooner than the normal twelve-hour astronomy cache');
+  assert.deepEqual([result.yesterday, result.today, result.tomorrow].map(d => d.date),
+    ['2026-11-04', '2026-11-05', '2026-11-06']);
+  assert.ok(result.today.sunrise < now && result.today.sunrise < result.today.sunset);
+  assert.equal(calculated.length, 3);
+  assert.ok(calculated.every(args => args[1] === 'Europe/Berlin'));
+  assert.equal([...cache.values()][0].expiresAt, now + 12 * 60 * 60 * 1000);
   assert.equal(await resolve(host), result);
-  assert.equal(fetched.length, 3, 'the short fallback cache still coalesces identical requests');
   const device = await resolve({ dataset: { weatherGeoSource: 'gps' } });
   assert.equal(device.today.source, 'calculated');
-  assert.equal(fetched.length, 3, 'device coordinates must stay out of the external astronomy lookup');
+  assert.equal(calculated.length, 3, 'identical place and date reuse the local calculation');
+  assert.equal(fetched.length, 0, 'coordinates must stay out of any external astronomy service');
   assert.deepEqual(calculated.slice(-3).map(args => args.slice(2)), [[51.23, 6.78], [51.23, 6.78], [51.23, 6.78]]);
 });
 
@@ -1853,7 +1924,10 @@ test('localized burger menus expose promotions while keeping booking in the head
       assert.ok(mobileNavContent, 'all menu content scrolls inside the stationary outer panel');
       const header = markup.match(/<header class="header">([\s\S]*?)<\/header>/)[1];
       const prefix = currentRoute.startsWith('blog/') ? '../' : '';
-      assert.ok(header.includes(`<a href="${prefix || './'}">`), 'the logo uses the locale homepage');
+      const logo = header.match(/<div class="logo">\s*<a ([^>]+)>/)?.[1];
+      assert.equal(logo?.match(/\bhref="([^"]+)"/)?.[1], prefix || './', 'the logo uses the locale homepage');
+      assert.ok(copy[locale].home, 'the home label is localized');
+      assert.equal(logo.match(/\baria-label="([^"]+)"/)?.[1], `HUNDESALON_NIKA · ${copy[locale].home}`);
       assert.ok(header.includes(`src="${prefix}../assets/images/brand/logo-ui.webp"`), 'the logo asset resolves from this depth');
       const promotion = mobileNavContent.match(/<a href="([^"]*promotions\.html)"([^>]*)>([\s\S]*?)<\/a>/);
       assert.ok(promotion, `${locale}/${currentRoute}: promotions link exists`);
@@ -1923,6 +1997,7 @@ test('burger menu restores its invoker after pointer or keyboard Escape without 
       }
       setAttribute(name, value) { this.attributes.set(name, String(value)); }
       getAttribute(name) { return this.attributes.get(name); }
+      appendChild(child) { this.children.push(child); return child; }
       querySelectorAll() { return this.children; }
       querySelector() { return this.children[0] || null; }
       closest(selector) { return selector === 'a[href]' && this.attributes.has('href') ? this : null; }
@@ -1938,6 +2013,7 @@ test('burger menu restores its invoker after pointer or keyboard Escape without 
         if (value && this.contains(document.activeElement)) document.activeElement = document.body;
       }
     }
+    document.createElement = tag => new MenuElement(tag);
     document.body = new MenuElement('body');
     document.activeElement = document.body;
     document.documentElement = { scrollTop: 0 };
@@ -2094,173 +2170,103 @@ test('analytics ignores malformed Microsoft Clarity project IDs', async () => {
   assert.doesNotMatch(env, /efbb2b19-7440-48bf-bc3a-166725c69d1b/);
 });
 
-async function headerGeoRequestHarness({ current = true } = {}) {
-  const declarations = await solarShellDeclarations([
-    'hasValidHeaderWeatherCoordinates', 'getHeaderWeatherGeoAccuracy', 'requestHeaderWeatherHighAccuracyPosition',
-  ]);
-  let now = Date.parse('2026-11-08T12:00:00Z'), nextTimer = 0;
-  const timeout = 12000, timers = new Map(), scheduled = [], once = [], watches = [], clearedWatches = [];
+async function headerGeoRequestHarness({ secure = true, available = true, aborted = false } = {}) {
+  const declarations = await solarShellDeclarations(['hasValidHeaderWeatherCoordinates', 'resolveHeaderWeatherBrowserGeoCoords']);
+  const calls = [], statuses = [], watches = [];
   const geolocation = {
-    watchPosition(success, error, options) {
-      const id = 17 + watches.length;
-      watches.push({ success, error, options, id });
-      return id;
-    },
-    clearWatch(id) { clearedWatches.push(id); },
+    getCurrentPosition(success, error, options) { calls.push({ success, error, options }); },
+    watchPosition() { watches.push('watch'); },
   };
-  if (current) geolocation.getCurrentPosition = (success, error, options) => once.push({ success, error, options });
-  const request = new Function('deps', `
-    const { window, navigator, Date, HEADER_WEATHER_GEO_TIMEOUT, HEADER_WEATHER_GEO_CACHE_TTL,
-      HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS } = deps;
-    ${declarations}; return requestHeaderWeatherHighAccuracyPosition;
-  `)({
-    navigator: { geolocation }, Date: { now: () => now },
-    HEADER_WEATHER_GEO_TIMEOUT: timeout, HEADER_WEATHER_GEO_CACHE_TTL: 5 * 60 * 1000,
-    HEADER_WEATHER_GEO_TARGET_ACCURACY_METERS: 10,
-    window: {
-      setTimeout(callback, delay) {
-        const id = ++nextTimer;
-        const timer = { callback, delay, at: now + delay };
-        timers.set(id, timer); scheduled.push(timer);
-        return id;
-      },
-      clearTimeout(id) { timers.delete(id); },
-    },
-  });
-  return {
-    timeout, timers, scheduled, once, watches, clearedWatches,
-    position: (coords = {}, timestamp = now) => ({ coords: { latitude: 51.2, longitude: 6.8, accuracy: 5, ...coords }, timestamp }),
-    start(retryTimeout = false) {
-      const controller = new AbortController(), outcome = { state: 'pending' };
-      const promise = request(controller.signal, retryTimeout);
-      promise.then(value => { outcome.state = 'resolved'; outcome.value = value; },
-        error => { outcome.state = 'rejected'; outcome.error = error; });
-      return { promise, outcome, abort: () => controller.abort() };
-    },
-    advance(milliseconds) {
-      const target = now + milliseconds;
-      for (;;) {
-        const due = [...timers.entries()].filter(([, timer]) => timer.at <= target).sort((a, b) => a[1].at - b[1].at)[0];
-        if (!due) break;
-        now = due[1].at; timers.delete(due[0]); due[1].callback();
-      }
-      now = target;
-    },
-  };
+  const now = Date.parse('2026-11-08T12:00:00Z');
+  const resolve = new Function('navigator', 'window', 'Date', 'HEADER_WEATHER_GEO_TIMEOUT',
+    `${declarations}; return resolveHeaderWeatherBrowserGeoCoords;`)(
+    { geolocation: available ? geolocation : null }, { isSecureContext: secure }, { now: () => now }, 12000
+  );
+  const controller = new AbortController();
+  if (aborted) controller.abort();
+  const result = resolve({ signal: controller.signal, onStatus: value => statuses.push(value) });
+  const point = { coords: { latitude: 51.681212, longitude: 7.820555, accuracy: 3 }, timestamp: now };
+  return { calls, statuses, watches, result, controller, point, now };
 }
 
-test('geolocation leaves permission UI unbounded before the first browser callback', async t => {
-  const h = await headerGeoRequestHarness(), task = h.start();
-  t.after(task.abort);
-  assert.deepEqual(h.once[0].options, { enableHighAccuracy: true, timeout: h.timeout, maximumAge: 0 });
-  await h.advance(h.timeout * 10);
-  assert.equal(task.outcome.state, 'pending');
-  assert.equal(h.scheduled.length, 0, 'a pending permission prompt must not receive a wall timer');
+test('geolocation leaves the permission prompt to the browser and never starts a watch', async () => {
+  const h = await headerGeoRequestHarness();
+  assert.deepEqual(h.statuses, ['pending']);
+  assert.deepEqual(h.calls[0].options, { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
+  h.calls[0].success(h.point);
+  assert.deepEqual(await h.result, { latitude: 51.68, longitude: 7.82, source: 'gps', updatedAt: h.now });
+  assert.equal(h.calls.length, 1);
   assert.equal(h.watches.length, 0);
-  task.abort();
-  await assert.rejects(task.promise, { name: 'AbortError' });
 });
 
-test('geolocation bounds unusable one-shot success callbacks without starting another watch', async t => {
-  for (const [label, invalid] of [
-    ['stale timestamp', h => h.position({}, Date.parse('2026-11-08T11:54:59Z'))],
-    ['future timestamp', h => h.position({}, Date.parse('2026-11-08T12:01:01Z'))],
-    ['invalid coordinates', h => h.position({ latitude: 91 })],
-    ['null coordinate', h => h.position({ latitude: null })],
-    ['missing timestamp', h => ({ ...h.position(), timestamp: undefined })],
-  ]) {
-    await t.test(label, async t => {
-      const h = await headerGeoRequestHarness(), task = h.start();
-      t.after(task.abort);
-      h.once[0].success(invalid(h));
-      assert.equal(h.timers.size, 1, 'an unusable callback must arm the existing finite deadline');
-      assert.equal(h.scheduled[0].delay, h.timeout);
-      assert.equal(h.watches.length, 0, 'a failed one-shot result must not invent a tracking loop');
-      await h.advance(h.timeout - 1);
-      assert.equal(task.outcome.state, 'pending');
-      await h.advance(1);
-      await assert.rejects(task.promise, /did not return a valid position/);
-      assert.equal(h.timers.size, 0);
-    });
+test('geolocation preserves fix time in milliseconds for both browser timestamp units', async () => {
+  for (const scale of [1, 1000]) {
+    const h = await headerGeoRequestHarness();
+    h.calls[0].success({ ...h.point, timestamp: (h.now - 1000) * scale });
+    assert.equal((await h.result).updatedAt, h.now - 1000);
   }
 });
 
-test('geolocation accepts a fresh watch fix after an unusable first watch callback', async t => {
-  const h = await headerGeoRequestHarness({ current: false }), task = h.start();
-  t.after(task.abort);
-  assert.equal(h.timers.size, 0, 'watch permission remains unbounded until a callback');
-  h.watches[0].success(h.position({ longitude: 181 }));
-  assert.equal(h.timers.size, 1);
-  await h.advance(1000);
-  const fresh = h.position();
-  h.watches[0].success(fresh);
-  assert.deepEqual(await task.promise, { ...fresh.coords, updatedAt: fresh.timestamp });
-  assert.deepEqual(h.clearedWatches, [17]);
-  assert.equal(h.timers.size, 0);
-  assert.equal(h.watches.length, 1, 'recovery must not restart native tracking');
+test('geolocation rejects expired, future and missing timestamps without another request', async () => {
+  for (const offset of [-300001, 60001, NaN]) {
+    const h = await headerGeoRequestHarness();
+    h.calls[0].success({ ...h.point, timestamp: h.now + offset });
+    assert.equal(await h.result, null);
+    assert.deepEqual(h.statuses, ['pending', 'unavailable']);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.watches.length, 0);
+  }
 });
 
-test('geolocation preserves the original coarse-fix refinement deadline through invalid updates', async t => {
-  const h = await headerGeoRequestHarness(), task = h.start();
-  t.after(task.abort);
-  const coarse = h.position({ accuracy: 100 });
-  h.once[0].success(coarse);
-  const deadline = h.scheduled[0].at;
-  await h.advance(4000);
-  h.watches[0].success(h.position({ latitude: NaN }));
-  assert.equal(h.scheduled.length, 1);
-  assert.equal([...h.timers.values()][0].at, deadline, 'an invalid refinement cannot prolong an existing deadline');
-  await h.advance(8000);
-  assert.deepEqual(await task.promise, { ...coarse.coords, updatedAt: coarse.timestamp });
-  assert.deepEqual(h.clearedWatches, [17]);
+test('geolocation rejects invalid values instead of refining with a tracking request', async () => {
+  for (const latitude of [null, 91, '51.34', NaN]) {
+    const h = await headerGeoRequestHarness();
+    h.calls[0].success({ ...h.point, coords: { latitude, longitude: 7 } });
+    h.calls[0].success(h.point);
+    assert.equal(await h.result, null);
+    assert.equal(h.watches.length, 0);
+  }
 });
 
-test('geolocation abort clears an invalid-callback deadline and ignores late callbacks', async t => {
-  const h = await headerGeoRequestHarness({ current: false }), task = h.start();
-  t.after(task.abort);
-  h.watches[0].success(h.position({ latitude: 91 }));
-  assert.equal(h.timers.size, 1);
-  task.abort();
-  await assert.rejects(task.promise, { name: 'AbortError' });
-  assert.equal(h.timers.size, 0);
-  assert.deepEqual(h.clearedWatches, [17]);
-  h.watches[0].success(h.position({ latitude: 91 }));
-  assert.equal(h.timers.size, 0, 'a settled request cannot arm a new deadline');
-});
-
-test('geolocation retains immediate accurate success and native error semantics', async () => {
-  const h = await headerGeoRequestHarness(), task = h.start();
-  const fresh = h.position({ accuracy: 10 });
-  h.once[0].success(fresh);
-  assert.deepEqual(await task.promise, { ...fresh.coords, updatedAt: fresh.timestamp });
-  assert.equal(h.scheduled.length, 0);
-  assert.equal(h.watches.length, 0);
-  h.once[0].success(h.position({ latitude: 91 }));
-  assert.equal(h.scheduled.length, 0);
-  const denied = h.start(), error = Object.assign(new Error('permission denied'), { code: 1 });
-  h.once[1].error(error);
-  await assert.rejects(denied.promise, actual => actual === error);
-  assert.equal(h.scheduled.length, 0);
-});
-
-test('a requested location retries one native timeout and stops the watch after success or deadline', async () => {
+test('geolocation still returns a rounded coarse fix without a background watch', async () => {
   const h = await headerGeoRequestHarness();
-  const timeoutError = Object.assign(new Error('native timeout'), { code: 3 });
-  const success = h.start(true);
-  h.once[0].error(timeoutError);
-  assert.equal(h.watches.length, 1);
-  h.watches[0].success(h.position({ accuracy: 8 }));
-  assert.equal((await success.promise).accuracy, 8);
-  assert.deepEqual(h.clearedWatches, [17]);
-  const failed = h.start(true);
-  h.once[1].error(timeoutError);
-  await h.advance(h.timeout);
-  await assert.rejects(failed.promise, { code: 3 });
-  assert.deepEqual(h.clearedWatches, [17, 18]);
-  const denied = h.start(true);
-  h.once[2].error(Object.assign(new Error('native denial'), { code: 1 }));
-  await assert.rejects(denied.promise, { code: 1 });
-  assert.equal(h.watches.length, 2);
+  h.calls[0].success({ ...h.point, coords: { ...h.point.coords, accuracy: 1700 } });
+  assert.equal((await h.result).longitude, 7.82);
+  assert.equal(h.watches.length, 0);
+  assert.deepEqual(h.statuses, ['pending', 'none']);
+});
+
+test('geolocation abort ignores a late callback and pre-abort avoids the native call', async () => {
+  const h = await headerGeoRequestHarness();
+  h.controller.abort();
+  h.calls[0].success(h.point);
+  h.calls[0].error({ code: 1 });
+  assert.equal(await h.result, null);
+  assert.deepEqual(h.statuses, ['pending']);
+  const cancelled = await headerGeoRequestHarness({ aborted: true });
+  assert.equal(await cancelled.result, null);
+  assert.equal(cancelled.calls.length, 0);
+});
+
+test('geolocation does not prompt in an insecure or unsupported browser', async () => {
+  for (const config of [{ secure: false }, { available: false }]) {
+    const h = await headerGeoRequestHarness(config);
+    assert.equal(await h.result, null);
+    assert.equal(h.calls.length, 0);
+    assert.deepEqual(h.statuses, ['unsupported']);
+  }
+});
+
+test('one request per consent, even for native timeouts and permission denial', async () => {
+  for (const [code, status] of [[1, 'denied'], [2, 'unavailable'], [3, 'timeout']]) {
+    const h = await headerGeoRequestHarness();
+    h.calls[0].error({ code });
+    h.calls[0].success(h.point);
+    assert.equal(await h.result, null);
+    assert.deepEqual(h.statuses, ['pending', status]);
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.watches.length, 0);
+  }
 });
 
 test('weather coordinates distinguish a real zero point from missing or invalid input worldwide', async () => {
@@ -2298,13 +2304,16 @@ test('named geocoding validates provider fields before conversion and retries a 
   const cache = new Map(), queries = [];
   let validResponse = true;
   const resolve = new Function('deps', `const { normalizeHeaderWeatherLocationKey, headerWeatherLocationCache,
-    parseHeaderWeatherCoordinates, document, HEADER_WEATHER_GEOCODE_ENDPOINT, fetch, URL,
+    parseHeaderWeatherCoordinates, document, window, HEADER_WEATHER_GEOCODE_ENDPOINT, fetch, URL,
     normalizeHeaderWeatherGermanStateLabel, normalizeHeaderWeatherTimeZone, HEADER_WEATHER_LOCATION_CACHE_TTL } = deps;
     ${declarations}; return resolveHeaderWeatherLocationMeta;`)({
     normalizeHeaderWeatherLocationKey: value => value.trim().toLowerCase(), headerWeatherLocationCache: cache,
     parseHeaderWeatherCoordinates: () => null, document: { documentElement: { lang: 'ru' } }, URL,
-    HEADER_WEATHER_GEOCODE_ENDPOINT: 'https://geocoding-api.open-meteo.com/v1/search',
+    window: { location: { origin: 'https://preview.invalid' } },
+    HEADER_WEATHER_GEOCODE_ENDPOINT: '/api/weather?forecast_contract=four-day-v3&lookup=places',
     fetch: async url => {
+      assert.equal(new URL(url).origin, 'https://preview.invalid');
+      assert.equal(new URL(url).searchParams.get('lookup'), 'places');
       const language = new URL(url).searchParams.get('language'); queries.push(language);
       const result = validResponse && language === 'en'
         ? { latitude: 0, longitude: 0, name: 'Ocean point', timezone: 'Etc/GMT' }
@@ -2391,19 +2400,26 @@ test('submitting a place requires a current unique search result', async () => {
   assert.equal(find('52.005633, 23.742367', [], ''), '52.005633, 23.742367');
 });
 
-test('a point change clears astronomy, readings and region from the previous city before fetching', async () => {
-  const declarations = await solarShellDeclarations(['updateHeaderWeatherWidgetLocation', 'resetHeaderWeatherReadingsState']);
+test('a manual point change clears the previous astronomy, readings and region only when committed', async () => {
+  const declarations = await solarShellDeclarations(['selectHeaderWeatherManualLocation', 'resetHeaderWeatherReadingsState',
+    'invalidateHeaderWeatherLocationRequest', 'hasValidHeaderWeatherCoordinates']);
   const calls = [];
   const update = new Function('deps', `const { parseHeaderWeatherCoordinates, refreshHeaderWeatherWidgetData } = deps;
-    ${declarations}; return updateHeaderWeatherWidgetLocation;`)({
+    ${declarations}; return selectHeaderWeatherManualLocation;`)({
     parseHeaderWeatherCoordinates: () => ({ latitude: 0, longitude: 0 }),
-    refreshHeaderWeatherWidgetData: (host, options) => { calls.push({ host, options }); return true; },
+    refreshHeaderWeatherWidgetData: async (host, options) => {
+      calls.push({ host, options });
+      assert.equal(host.dataset.weatherRegionLabel, 'Old region');
+      assert.equal(host.__weatherPressureMmHg, 761);
+      options.commitLocation();
+      return true;
+    },
   });
   const host = { isConnected: true, dataset: { weatherMounted: 'true', weatherLocation: '0,0',
     weatherRegionLabel: 'Old region', weatherResolvedLocationLabel: 'Old city' },
     __weatherWidgetInstance: { setLocation() {} }, __weatherPressureMmHg: 761, __weatherHumidityValue: '76%',
     __weatherCurrentMeta: {}, __weatherTimeZone: 'Europe/Berlin', __weatherAstroSnapshot: {}, __weatherSolarPresentation: {} };
-  assert.equal(await update(host), true);
+  assert.equal(await update(host, '0,0'), true);
   assert.equal(calls.length, 1);
   assert.equal(host.__weatherPressureMmHg, undefined);
   assert.equal(host.__weatherHumidityValue, undefined);
@@ -2414,7 +2430,12 @@ test('a point change clears astronomy, readings and region from the previous cit
 
 test('coordinate location labels synchronize the menu title, preserve its other content, and recover after rerender', async () => {
   const declarations = await solarShellDeclarations(['restoreHeaderWeatherAreaLocationLabel', 'syncHeaderWeatherPublicLocationLabel']);
-  const node = (selector, textContent) => ({ selector, textContent, dataset: {}, attrs: {}, setAttribute(key, value) { this.attrs[key] = value; } });
+  const node = (selector, textContent) => ({
+    selector, textContent, dataset: {}, attrs: {},
+    matches(value) { return selector === value; },
+    setAttribute(key, value) { this.attrs[key] = value; },
+    removeAttribute(key) { delete this.attrs[key]; },
+  });
   for (const lang of ['ru', 'uk', 'de', 'en']) {
     const preview = node('.weather-header-card__location', '51.21, 6.77');
     const picker = node('.weather-location-selector__city', '51.21, 6.77');
@@ -2436,7 +2457,11 @@ test('coordinate location labels synchronize the menu title, preserve its other 
       parseHeaderWeatherCoordinates: () => ({ latitude: 51.21, longitude: 6.77 }), getHeaderWeatherLocationStatusCopy: (h, state) => `${h.dataset.weatherLocale}:${state}`,
     });
     api.sync(host);
-    assert.deepEqual([preview, picker, hero].map(item => item.textContent), Array(3).fill(`${lang}:resolving`));
+    assert.deepEqual([preview, picker, hero].map(item => item.textContent), ['', '', `${lang}:resolving`]);
+    assert.equal(preview.attrs['aria-label'], undefined, 'the compact card also omits a pending location announcement');
+    host.dataset.weatherGeoPending = 'true'; api.sync(host);
+    assert.deepEqual([preview, picker, hero].map(item => item.textContent), ['', '', ''], 'the menu toolbar owns the active GPS notice');
+    delete host.dataset.weatherGeoPending;
     host.dataset.weatherAreaState = 'unavailable'; api.sync(host);
     assert.equal(hero.textContent, `${lang}:unavailable`);
     host.dataset.weatherResolvedLocationLabel = 'Düsseldorf - Benrath'; api.sync(host);
@@ -2594,7 +2619,9 @@ test('home pages render one testimonial section with three localized cards', asy
 });
 
 test('price sections follow content height without empty viewport reserves', async () => {
-  const styles = await readFile(path.join(root, 'assets/css/page-modules.css'), 'utf8');
+  const styles = (await Promise.all(['page-modules', 'price-booking-flow'].map(name =>
+    readFile(path.join(root, 'assets/css', name + '.css'), 'utf8')
+  ))).join('\n');
 
   assert.match(
     styles,
@@ -2638,7 +2665,9 @@ test('every localized price page keeps selection and booking inside one modal', 
 });
 
 test('price cards equalize within responsive content grids', async () => {
-  const styles = await readFile(path.join(root, 'assets/css/page-modules.css'), 'utf8');
+  const styles = (await Promise.all(['page-modules', 'price-booking-flow'].map(name =>
+    readFile(path.join(root, 'assets/css', name + '.css'), 'utf8')
+  ))).join('\n');
   const source = await readFile(path.join(root, 'assets/js/price-page.js'), 'utf8');
 
   assert.match(
@@ -2702,66 +2731,273 @@ test('express deshedding is an add-on for every non-wire dog coat', async () => 
   assert.match(pricePage, /if \(category\.coatType === 'wire'\) allowedIndexes\.delete\(DESHEDDING_ADDITIONAL_SERVICE_INDEX\);/);
 });
 
-test('cookie choices remain usable when browser storage rejects writes', async () => {
+async function cookieHarness({ stored = null, blocked = false, loadEnv, navigator = {}, lang = 'de' } = {}) {
   const [cookieSource, analyticsSource] = await Promise.all([
     readFile(path.join(root, 'assets/js/cookie-consent.js'), 'utf8'),
     readFile(path.join(root, 'assets/js/analytics.js'), 'utf8'),
   ]);
-
-  for (const choice of ['accept', 'necessary']) {
-    const listeners = new Map();
-    const trackingScripts = [];
-    let click;
-    let removed = false;
-    class Element {}
-    class ConsentEvent {
-      constructor(type, options) {
-        this.type = type;
-        this.detail = options.detail;
-      }
-    }
-    const banner = {
-      setAttribute() {},
-      addEventListener(type, handler) { click = handler; },
-      classList: { add() {} },
-      remove() { removed = true; },
-    };
-    const document = {
-      currentScript: null,
-      documentElement: { lang: 'de' },
-      readyState: 'complete',
-      querySelector: () => null,
-      createElement: tag => tag === 'section' ? banner : {},
-      body: { appendChild() {} },
-      head: { appendChild: script => trackingScripts.push(script) },
-    };
-    const window = {
-      location: { origin: 'https://hundesalon-nika.com' },
-      addEventListener: (type, handler) => listeners.set(type, handler),
-      dispatchEvent: event => listeners.get(event.type)?.(event),
-      setTimeout: handler => handler(),
-    };
-    const context = {
-      document, window, URL, HTMLElement: Element, CustomEvent: ConsentEvent,
-      localStorage: {
-        getItem: () => null,
-        setItem() { throw new Error('Storage is unavailable'); },
+  const listeners = new Map();
+  const trackingScripts = [];
+  let banner;
+  let settings;
+  let onMutation;
+  let footer = null;
+  let shopFooter = null;
+  let writes = 0;
+  let timeOffset = 0;
+  const createElement = () => ({
+    events: {},
+    setAttribute() {},
+    addEventListener(type, handler) { this.events[type] = handler; },
+    querySelector() { return this; },
+    focus() { document.activeElement = this; },
+    contains(node) { return node === this; },
+    remove() { if (banner === this) banner = null; },
+  });
+  const document = {
+    documentElement: { lang },
+    readyState: 'complete',
+    cookie: '',
+    addEventListener() {},
+    querySelector: selector => selector === '.footer-legal' ? footer : selector === '.shop-footer' ? shopFooter : null,
+    createElement,
+    body: { appendChild(element) { banner = element; } },
+    head: { appendChild: script => trackingScripts.push(script) },
+  };
+  const window = {
+    navigator,
+    location: new URL('https://hundesalon-nika.com'),
+    addEventListener: (type, handler) => listeners.set(type, handler),
+    dispatchEvent: event => listeners.get(event.type)?.(event),
+    setTimeout() {},
+    clearTimeout() {},
+    loadEnv,
+  };
+  const context = {
+    document, window, URL,
+    Date: class extends Date { static now() { return Date.now() + timeOffset; } },
+    MutationObserver: class { constructor(cb) { onMutation = cb; } observe() {} },
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+    localStorage: {
+      getItem: () => stored,
+      setItem(key, value) {
+        writes++;
+        if (blocked) throw new Error('Storage is unavailable');
+        stored = value;
       },
-    };
+      removeItem() { writes++; stored = null; },
+    },
+  };
+  // The VM cannot import the site's browser module. Exercise both fallback and delayed config.
+  const source = loadEnv ? analyticsSource.replace('await import(envUrl)', 'await window.loadEnv(envUrl)') : analyticsSource;
+  runInNewContext(source, context);
+  runInNewContext(cookieSource, context);
+  return {
+    document, window, trackingScripts,
+    get banner() { return banner; },
+    get writes() { return writes; },
+    mountFooter() {
+      footer = { after(button) { settings = button; } };
+      onMutation();
+    },
+    mountShop() {
+      shopFooter = { appendChild(button) { settings = button; } };
+      onMutation();
+      return settings;
+    },
+    reopen() { settings.events.click(); },
+    choose(cookieChoice) { banner.events.click({ target: { dataset: { cookieChoice } } }); },
+    sync(value) {
+      stored = value;
+      listeners.get('storage')({ key: value === null ? null : 'hundesalon_cookie_consent' });
+    },
+    advance(days) {
+      timeOffset += days * 86400000;
+      listeners.get('pageshow')();
+    },
+  };
+}
 
-    runInNewContext(analyticsSource, context);
-    runInNewContext(cookieSource, context);
+test('cookie settings regain focus only when the visitor opened them', async () => {
+  const page = await cookieHarness();
+  const opener = page.mountShop();
+  page.banner.focus();
+  page.choose('necessary');
+  assert.notEqual(page.document.activeElement, opener);
+  page.reopen();
+  page.choose('necessary');
+  assert.equal(page.document.activeElement, opener);
+});
+
+test('cookie choices remain usable when browser storage rejects writes', async () => {
+  for (const choice of ['accept', 'necessary']) {
+    const actions = await cookieHarness({ blocked: true });
+    const { window, trackingScripts } = actions;
     assert.equal(trackingScripts.length, 0, 'tracking must wait for consent');
-    const target = new Element();
-    target.dataset = { cookieChoice: choice };
-    assert.doesNotThrow(() => click({ target }));
+    assert.doesNotThrow(() => actions.choose(choice));
     await new Promise(resolve => setImmediate(resolve));
-
-    assert.equal(removed, true, `${choice} must dismiss the banner`);
+    assert.equal(actions.banner, null, `${choice} must dismiss the banner`);
     assert.equal(window.__hundesalonCookieConsent.analytics, choice === 'accept');
     assert.equal(trackingScripts.length, choice === 'accept' ? 1 : 0);
     if (choice === 'accept') assert.match(trackingScripts[0].src, /googletagmanager\.com/);
+    actions.mountFooter();
+    actions.reopen();
+    actions.choose('necessary');
+    assert.equal(window.hundesalonTrackAdsConversion(), false);
   }
+});
+
+test('cookie consent rejects malformed, old and expired records and syncs storage clearing', async () => {
+  const page = await cookieHarness();
+  const valid = { essential: true, analytics: true, decidedAt: new Date().toISOString(), version: 2 };
+  for (const stored of ['{', ...[
+    { ...valid, version: 1 }, { ...valid, analytics: 1 }, { ...valid, essential: false },
+    { ...valid, decidedAt: '2021-01-01' }, { ...valid, decidedAt: '2999-01-01T00:00:00.000Z' },
+  ].map(value => JSON.stringify(value))]) {
+    page.sync(stored);
+    assert.ok(page.banner);
+    assert.equal(page.window.__hundesalonCanMeasure(), false);
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.trackingScripts.length, 0);
+  page.sync(JSON.stringify(valid));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.banner, null);
+  assert.equal(page.window.hundesalonTrackAdsConversion(), true);
+  page.sync(null);
+  assert.equal(page.window.hundesalonTrackAdsConversion(), false);
+  assert.ok(page.banner);
+  page.sync(JSON.stringify(valid));
+  page.advance(179);
+  assert.equal(page.window.__hundesalonCanMeasure(), true);
+  page.advance(2);
+  assert.equal(page.window.__hundesalonCanMeasure(), false);
+  assert.ok(page.banner);
+});
+
+test('cookie withdrawal during environment loading prevents tag injection', async () => {
+  let release;
+  const page = await cookieHarness({ loadEnv: () => new Promise(resolve => { release = resolve; }) });
+  page.choose('accept');
+  assert.equal(page.banner, null);
+  page.mountFooter();
+  page.reopen();
+  page.choose('necessary');
+  release({ MS_CLARITY_ID: 'test123' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.trackingScripts.length, 0);
+  assert.equal(page.window.hundesalonTrackAdsConversion(), false);
+});
+
+test('cookie withdrawal stops queued and loaded trackers, and reuses tags on renewed consent', async () => {
+  const page = await cookieHarness({ loadEnv: () => ({ MS_CLARITY_ID: 'test123', GA_MEASUREMENT_ID: 'G-TEST' }) });
+  const { window, trackingScripts } = page;
+  page.mountFooter();
+  page.choose('accept');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(trackingScripts.length, 2);
+  assert.equal(window.hundesalonTrackAdsConversion(), true);
+  const gtag = window.gtag;
+  page.reopen();
+  page.choose('necessary');
+  gtag('event', 'conversion');
+  assert.equal(window.hundesalonTrackAdsConversion(), false);
+  assert.equal(window['ga-disable-G-TEST'], true);
+  assert.equal(window.dataLayer.length, 1);
+  assert.equal(window.dataLayer[0][2].analytics_storage, 'denied');
+  assert.equal(window.clarity.q.at(-1)[0], 'stop');
+  trackingScripts[0].onload();
+  const clarity = [];
+  window.clarity = (...args) => clarity.push(args);
+  page.reopen();
+  page.choose('accept');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(trackingScripts.length, 2);
+  assert.equal(window['ga-disable-G-TEST'], false);
+  assert.equal(window.dataLayer.filter(args => args[0] === 'js').length, 1);
+  assert.equal(window.hundesalonTrackAdsConversion(), true);
+  page.sync(JSON.stringify({ ...window.__hundesalonCookieConsent, analytics: false }));
+  assert.equal(clarity.at(-2)[1].analytics_Storage, 'denied');
+  assert.equal(clarity.at(-1)[0], 'stop');
+  assert.equal(window.dataLayer.at(-1)[2].ad_storage, 'denied');
+  assert.equal(window.hundesalonTrackAdsConversion(), false);
+});
+
+test('cookie settings reopen inside the standalone shop footer in all locales', async () => {
+  for (const lang of ['de', 'en', 'ru', 'uk']) {
+    const page = await cookieHarness({ lang });
+    page.choose('necessary');
+    const settings = page.mountShop();
+    assert.equal(settings.type, 'button');
+    page.reopen();
+    assert.match(page.banner.innerHTML, /data-cookie-choice="accept"/);
+    page.choose('necessary');
+    assert.equal(page.banner, null);
+    page.reopen();
+    assert.match(page.banner.innerHTML, /data-cookie-choice="necessary"/);
+  }
+});
+
+test('cookie consent honors GPC and DNT without persisting or accepting an override', async () => {
+  const grant = JSON.stringify({ essential: true, analytics: true, decidedAt: new Date().toISOString(), version: 2 });
+  for (const [lang, navigator, stored, close] of [
+    ['de', { globalPrivacyControl: true }, null, 'Schließen'],
+    ['en', { doNotTrack: '1' }, grant, 'Close'],
+    ['ru', { globalPrivacyControl: true }, grant, 'Закрыть'],
+    ['uk', { doNotTrack: '1' }, null, 'Закрити'],
+  ]) {
+    const page = await cookieHarness({ lang, navigator, stored });
+    assert.ok(!page.banner);
+    assert.equal(page.window.__hundesalonCookieConsent.analytics, false);
+    page.mountFooter();
+    page.reopen();
+    assert.match(page.banner.innerHTML, /GPC.*DNT/);
+    assert.ok(page.banner.innerHTML.includes(close));
+    assert.doesNotMatch(page.banner.innerHTML, /data-cookie-choice="accept"/);
+    page.choose('accept');
+    page.choose('close');
+    page.sync(grant);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.writes, 0);
+    assert.equal(page.trackingScripts.length, 0);
+    assert.equal(page.window.hundesalonTrackAdsConversion(), false);
+  }
+});
+
+test('cookie consent releases only the failed tracker queue and retries after a new grant', async () => {
+  const page = await cookieHarness({ loadEnv: () => ({ MS_CLARITY_ID: 'test123', GA_MEASUREMENT_ID: 'G-TEST' }) });
+  const { window, trackingScripts } = page;
+  const other = { event: 'unrelated' };
+  window.dataLayer = [other];
+  page.mountFooter();
+  page.choose('accept');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(window.hundesalonTrackAdsConversion(), true);
+  const queue = window.clarity.q;
+  trackingScripts[0].onerror();
+  assert.deepEqual(window.dataLayer, [other]);
+  assert.equal(window.hundesalonTrackAdsConversion(), false);
+  assert.equal(window.__hundesalonAnalyticsReady, false);
+  assert.equal(window.__hundesalonClarityReady, true);
+  assert.ok(queue.length > 0);
+  trackingScripts[1].onerror();
+  assert.equal(queue.length, 0);
+  assert.equal(window.__hundesalonClarityReady, false);
+  page.reopen();
+  page.choose('necessary');
+  page.reopen();
+  page.choose('accept');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(trackingScripts.length, 4);
+  assert.equal(trackingScripts[0].src, trackingScripts[2].src);
+  assert.equal(trackingScripts[1].src, trackingScripts[3].src);
+  trackingScripts[0].onerror();
+  trackingScripts[1].onerror();
+  assert.equal(window.__hundesalonClarityReady, true);
+  assert.equal(window.hundesalonTrackAdsConversion(), true);
+  trackingScripts[3].onerror();
+  assert.equal(window.__hundesalonClarityReady, false);
+  assert.equal(window.hundesalonTrackAdsConversion(), true);
 });
 
 test('opening up the weather scene leaves the private lunar buffer untouched', async () => {
@@ -2981,7 +3217,7 @@ test('both header Moon views paint a compact halo only after the lunar disk is r
 test('weather menu publishes a transition even when the widget updated its dataset first', async () => {
   const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
   const declaration = source.match(/  function syncHeaderWeatherExpandedState\([^)]*\) \{[\s\S]*?\n  \}/)[0];
-  const active = new Set(), events = [], focused = [], frames = new Map(), startingStates = [];
+  const active = new Set(), events = [], focused = [], frames = new Map(), startingStates = [], refreshed = [];
   let nextFrame = 0;
   const viewport = { innerWidth: 390,
     requestAnimationFrame: callback => { frames.set(++nextFrame, callback); return nextFrame; },
@@ -3001,9 +3237,11 @@ test('weather menu publishes a transition even when the widget updated its datas
     'document', 'window', 'emitHeaderWeatherEvent', 'syncHeaderWeatherDropdownPlacement',
     'applyHeaderWeatherSkyBackdrop',
     'syncHeaderWeatherShootingStars', 'syncHeaderWeatherToggleArrow',
+    'scheduleHeaderWeatherReadingsSync', 'syncHeaderWeatherCachedOrbPhase',
     `${declaration}\nreturn syncHeaderWeatherExpandedState;`,
   )({ body, activeElement: body }, viewport,
-    (type, expanded) => events.push([type, expanded]), () => {}, () => {}, () => {}, () => {});
+    (type, expanded) => events.push([type, expanded]), () => {}, () => {}, () => {}, () => {},
+    target => refreshed.push(['readings', target]), target => refreshed.push(['orb', target]));
   const attributes = new Map();
   const element = selector => ({
     isConnected: true,
@@ -3045,6 +3283,7 @@ test('weather menu publishes a transition even when the widget updated its datas
   sync(host);
   paintFrame();
   assert.equal(header.hasAttribute('data-weather-curtain-open'), false, 'a pending opening cannot resurrect the curtain');
+  assert.deepEqual(refreshed, [['readings', host], ['orb', host]], 'only closing a visible curtain refreshes the preview');
 });
 
 test('a late curtain timer keeps the exiting panel while its opacity is still changing', async () => {
@@ -3100,12 +3339,13 @@ test('a late curtain timer keeps the exiting panel while its opacity is still ch
 test('mobile weather menu uses the visual viewport with the header collapsed', async () => {
   const source = await readFile(path.join(root, 'assets/js/site-shell.js'), 'utf8');
   const declaration = source.match(/  function syncHeaderWeatherDropdownPlacement\([^)]*\) \{[\s\S]*?\n  \}/)[0];
-  const position = new Map();
+  const frameStyle = new Map(), panelStyle = new Map();
+  const style = values => ({
+    getPropertyValue: name => values.get(name),
+    setProperty: (name, value) => values.set(name, value),
+  });
   const parent = { offsetHeight: 80, getBoundingClientRect: () => ({ top: 65, height: 80 }) };
-  const dropdown = { offsetParent: parent, style: {
-    getPropertyValue: name => position.get(name),
-    setProperty: (name, value) => position.set(name, value),
-  } };
+  const dropdown = { parentElement: { offsetParent: parent, style: style(frameStyle) }, style: style(panelStyle) };
   const row = { getBoundingClientRect: () => ({ width: 390, height: 40, bottom: 194 }) };
   const headerProperties = new Map(), headerAttributes = new Set();
   const header = { ...row, offsetHeight: 184, querySelectorAll: () => [row],
@@ -3120,12 +3360,20 @@ test('mobile weather menu uses the visual viewport with the header collapsed', a
   };
   const sync = new Function('window', `${declaration}\nreturn syncHeaderWeatherDropdownPlacement;`)(window);
   sync(host);
-  assert.deepEqual(Object.fromEntries(position), { top: '-31.00px', 'max-height': '480.00px' });
+  // The frame leaves 16px above the panel and the panel leaves 10px below.
+  assert.equal(frameStyle.get('top'), '-25.00px');
+  assert.equal(panelStyle.get('max-height'), '474.00px');
+  window.visualViewport.height = 330; // keyboard opens without changing viewport width
+  sync(host);
+  assert.equal(frameStyle.get('top'), '-25.00px');
+  assert.equal(panelStyle.get('max-height'), '304.00px');
+  window.visualViewport.height = 500;
   assert.equal(headerProperties.get('--weather-curtain-distance'), '184px');
 
   window.innerWidth = 1440;
   sync(host);
-  assert.deepEqual(Object.fromEntries(position), { top: '139.00px', 'max-height': 'min(78dvh, 310.00px)' });
+  assert.equal(frameStyle.get('top'), '145.00px');
+  assert.equal(panelStyle.get('max-height'), 'min(78dvh, 304.00px)');
 });
 
 test('weather menu arrow stays inside its pill and animates only actual expanded-state changes', async t => {
@@ -3543,7 +3791,9 @@ test('a failed resynchronization retains the last valid monotonic clock instead 
   const h = await serverClockHarness(); await h.sync(true);
   h.clock.tick += 4000; h.clock.wall -= 3600000; h.respond(async () => { throw new Error('offline'); });
   await h.sync(true); assert.equal(h.now(), h.base + 4000);
-  assert.equal(h.requests.length, 4, 'all existing sources may fail without clearing a valid anchor'); assert.equal(h.timers.size, 0);
+  assert.equal(h.requests.length, 2, 'one same-origin time source per attempt');
+  for (const { url } of h.requests) assert.equal(new URL(url).origin, 'https://clock.example');
+  assert.equal(h.timers.size, 0);
 });
 
 test('source samples compensate monotonic RTT and HTTP cache Age independently of the device clock', async () => {
@@ -3849,72 +4099,30 @@ test('blocked preference storage does not stop shell setup or language navigatio
   assert.equal(headerInitialized, true);
 
   const navigateBody = source.match(/const navigateToLanguage = async \(\) => \{([\s\S]*?)\n      \};/)[1];
-  const navigate = new Function('localStorage', 'window', 'closeLangDropdown', 'item', 'buildLanguageUrl', 'context', 'playWeatherLocaleSwitchAnimation', 'remountWeatherPreviewForLanguage', 'wait', `${common}\nreturn async () => {${navigateBody}};`)(
+  assert.doesNotMatch(navigateBody, /mountHeaderWeatherWidget|remountWeatherPreviewForLanguage/);
+  const navigate = new Function('localStorage', 'window', 'closeLangDropdown', 'item', 'buildLanguageUrl', 'context', 'playWeatherLocaleSwitchAnimation', `${common}\nreturn async () => {${navigateBody}};`)(
     storage, window, () => {}, { getAttribute: () => 'en' }, () => '/en/index.html', context,
-    async () => {}, async () => {}, async () => {},
+    async () => {},
   );
   await navigate();
   assert.equal(window.location.href, '/en/index.html');
 });
 
-test('local weather gateways keep API requests same-origin while static previews retain their bridge', async () => {
-  const declarations = await solarShellDeclarations([
-    'isHeaderWeatherStaticLocalPreview', 'resolveHeaderWeatherPublicEndpoint', 'installHeaderWeatherLocalApiBridge',
-  ]);
-  const create = new Function('window', 'URL', 'HEADER_WEATHER_PUBLIC_API_ORIGIN', 'HEADER_WEATHER_LOCAL_API_PATHS', `
-    ${declarations}; return {
-      isStatic: isHeaderWeatherStaticLocalPreview,
-      endpoint: resolveHeaderWeatherPublicEndpoint,
-      install: installHeaderWeatherLocalApiBridge,
-    };
-  `);
-  const publicOrigin = 'https://hundesalon-nika.com';
-  const requests = [
-    '/api/weather?latitude=51.16&longitude=6.87&timezone=Europe%2FBerlin&lang=ru',
-    '/reverse-geocode?latitude=51.16&longitude=6.87&lang=ru',
-  ];
-  for (const { origin, bridge } of [
-    { origin: 'http://localhost:5502', bridge: true },
-    { origin: 'http://127.0.0.1:5500', bridge: true },
-    { origin: 'http://127.0.0.1:5514', bridge: false },
-    { origin: 'http://localhost:5514', bridge: false },
-    { origin: 'http://[::1]:5514', bridge: false },
-    { origin: 'http://127.0.0.1:8788', bridge: false },
-    { origin: 'https://preview-test.trycloudflare.com', bridge: false },
-    { origin: publicOrigin, bridge: false },
-  ]) {
-    const calls = [], result = Symbol('native-open-result');
-    class XMLHttpRequest {
-      open(...args) { calls.push({ receiver: this, args }); return result; }
-    }
-    const nativeOpen = XMLHttpRequest.prototype.open;
-    const window = { location: new URL(`${origin}/ru/`), XMLHttpRequest };
-    const api = create(window, URL, publicOrigin, new Set(['/api/weather', '/reverse-geocode']));
-    assert.equal(api.isStatic(), bridge, `${origin}: gateway and static preview must be distinguished`);
-    for (const request of requests) {
-      assert.equal(api.endpoint(request), bridge ? new URL(request, publicOrigin).href : request,
-        `${origin}: fetch endpoint and its encoded query must use the expected backend`);
-    }
-    api.install();
-    const installed = XMLHttpRequest.prototype.open;
-    if (bridge) assert.notEqual(installed, nativeOpen, origin);
-    else assert.equal(installed, nativeOpen, `${origin}: an API-capable origin must keep native XHR`);
-    assert.equal(Boolean(window.__headerWeatherLocalApiBridgeInstalled), bridge, origin);
-    api.install();
-    assert.equal(XMLHttpRequest.prototype.open, installed, `${origin}: installation must be idempotent`);
-    const xhr = new XMLHttpRequest();
-    for (const request of requests) for (const absolute of [false, true]) {
-      const url = absolute ? new URL(request, origin).href : request;
-      const args = ['GET', url, false, undefined, undefined];
-      assert.equal(xhr.open(...args), result);
-      const actual = calls.at(-1);
-      assert.equal(actual.receiver, xhr, 'the bridge must preserve the native receiver');
-      assert.deepEqual(actual.args, ['GET', bridge ? new URL(request, publicOrigin).href : url, ...args.slice(2)],
-        `${origin}: relative and absolute API requests must preserve queries and arguments`);
-    }
-    for (const url of ['/assets/js/main.js?v=qa', '/api/maps-config?check=1', 'https://outside.example/api/weather?lang=ru']) {
-      assert.equal(xhr.open('GET', url, true), result);
-      assert.deepEqual(calls.at(-1).args, ['GET', url, true], `${origin}: unrelated requests must remain untouched`);
+test('weather requests stay on the selected origin, including static previews', async () => {
+  const sources = await Promise.all(['assets/js/site-shell.js', '3d-weather-codrops-main/src/weather-service.mjs']
+    .map(file => readFile(path.join(root, file), 'utf8')));
+  for (const source of sources) {
+    assert.doesNotMatch(source, /installHeaderWeatherLocalApiBridge|geocoding-api\.open-meteo\.com|api\.met\.no/);
+    const paths = [...source.matchAll(/['"](\/api\/weather(?:\?[^'"]*)?)['"]/g)].map(match => match[1]);
+    for (const lookup of ['places', 'reverse']) {
+      const endpoint = paths.find(p => p.includes('lookup=' + lookup));
+      assert.ok(endpoint, lookup);
+      for (const origin of ['http://127.0.0.1:5500', 'http://127.0.0.1:8796', 'https://preview.invalid', 'https://hundesalon-nika.com']) {
+        const url = new URL(endpoint, origin);
+        assert.equal(url.origin, origin);
+        assert.equal(url.searchParams.get('lookup'), lookup);
+      }
     }
   }
+  assert.doesNotMatch(sources[0], /HEADER_WEATHER_PUBLIC_API_ORIGIN|__headerWeatherLocalApiBridgeInstalled/);
 });

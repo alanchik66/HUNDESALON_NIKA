@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { onRequestPost } from '../dist/functions/info-auto-reply.js';
+import { onRequestPost } from '../functions/info-auto-reply.js';
 const messages = new Map();
 const realFetch = globalThis.fetch;
 let captured;

@@ -10,7 +10,6 @@ export const COPY_ENTRIES = Object.freeze([
   'en',
   'ru',
   'uk',
-  'functions',
   '3d-weather-codrops-main/dist-widget',
   '.well-known',
   '_headers',

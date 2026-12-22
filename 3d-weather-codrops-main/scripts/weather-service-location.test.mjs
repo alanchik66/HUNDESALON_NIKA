@@ -29,56 +29,28 @@ after(() => {
   else delete globalThis.localStorage;
 });
 
-function photon(osm_id, name, state, countrycode, coordinates, type = 'locality', osm_key = 'place') {
-  return {
-    properties: { osm_id, osm_type: 'N', name, state, country: 'Provider country', countrycode, type, osm_key },
-    geometry: { coordinates },
-  };
-}
-
-test('weather search shows the Sahara and genuine namesakes without provider duplicates or streets', async () => {
-  const desert = photon(1, 'Sahara', 'Tamanrasset', 'DZ', [9.8, 22.25], 'other');
-  desert.properties.osm_value = 'region';
-  const settlement = photon(2, 'Сахара', 'Woblast Brest', 'BY', [23.7423667, 52.0056333]);
-  // Distinct administrative records must not collapse even if their centroids round together.
-  const distinct = photon(3, 'Сахара', 'Woblast Hrodna', 'BY', [23.7423668, 52.0056332]);
-  const address = photon(4, 'Сахара', 'Oblast Kharkiv', 'UA', [36.23942, 50.00076], 'house', 'building');
+test('local place search keeps namesakes, deduplicates entries and never sends input to a public geocoder', async () => {
+  const calls = [];
   respond = url => {
-    if (url.hostname === 'photon.komoot.io') {
-      return [200, { features: url.searchParams.get('q') === 'Sahara' ? [desert, desert] : [settlement, distinct, address] }];
-    }
-    if (url.searchParams.get('name') === 'Sahara') {
-      return [200, { results: [{ id: 5, name: 'Sahara', admin1: 'Comayagua', country_code: 'HN',
-        latitude: 14.45, longitude: -87.63, feature_code: 'PPL' }] }];
-    }
-    return [200, url.hostname === 'nominatim.openstreetmap.org' ? [] : { results: [] }];
+    calls.push(url.origin + url.pathname);
+    assert.equal(url.searchParams.get('lookup'), 'places');
+    const city = { name: 'Hamm', country_code: 'DE', admin1: 'NRW', latitude: 51.68, longitude: 7.82, timezone: 'Europe/Berlin' };
+    return [200, { results: [city, city, { ...city, latitude: 53.55, longitude: 10.05, admin1: 'Hamburg' }] }];
   };
-  const results = await service.searchLocations('Сахара', { locale: 'de-DE' });
-  assert.deepEqual(results.map(({ name, region, countryCode }) => [name, region, countryCode]), [
-    ['Sahara', 'Tamanrasset', 'DZ'],
-    ['Sahara', 'Comayagua', 'HN'],
-    ['Sakhara', 'Woblast Brest', 'BY'],
-    ['Sakhara', 'Woblast Hrodna', 'BY'],
-  ]);
-  assert.equal(results[0].country, 'Algerien');
-  assert.equal(results[2].country, 'Belarus');
+  const rows = await service.searchLocations('Hamm', { locale: 'de' });
+  assert.deepEqual(calls, ['https://weather.test/api/weather']);
+  assert.deepEqual(rows.map(p => p.region), ['NRW', 'Hamburg']);
+  assert.equal(rows[0].country, 'Deutschland');
 });
 
-test('locale-aware weather search prefers provider translations and preserves Cyrillic choices', async () => {
+test('place names and locale survive Ukrainian lookup', async () => {
   respond = url => {
-    const language = url.searchParams.get('language');
-    return [200, { results: url.hostname === 'geocoding-api.open-meteo.com' ? [{
-      id: 20, latitude: 52.0056, longitude: 23.7424, country_code: 'BY',
-      name: language === 'en' ? 'Znamenski' : 'Знаменскі',
-      admin1: language === 'en' ? 'Brest Region' : 'Брэсцкая вобласць',
-    }] : [] }];
+    assert.equal(url.searchParams.get('language'), 'uk');
+    return [200, { results: [{ name: 'Київ', country_code: 'UA', latitude: 50.45, longitude: 30.52, timezone: 'Europe/Kyiv' }] }];
   };
-  const [german] = await service.searchLocations('Знаменскі', { locale: 'de' });
-  const [ukrainian] = await service.searchLocations('Знаменскі', { locale: 'uk' });
-  assert.deepEqual([german.name, german.region], ['Znamenski', 'Brest Region']);
-  assert.equal(ukrainian.name, 'Знаменскі');
-  assert.equal(service.formatPlaceName('Знаменскі сельскі Савет', 'de-DE', 'BY'), 'Znamenski selski Savet');
-  assert.equal(service.formatPlaceName('Знаменскі сельскі Савет', 'ru', 'BY'), 'Знаменскі сельскі Савет');
+  const [place] = await service.searchLocations('Київ', { locale: 'uk' });
+  assert.equal(place.name, 'Київ');
+  assert.equal(place.timezone, 'Europe/Kyiv');
 });
 
 test('weather refresh and both cache paths preserve the latest selected identity for the same coordinates', async () => {
@@ -87,10 +59,14 @@ test('weather refresh and both cache paths preserve the latest selected identity
   const fixture = {
     location: { name: 'Provider district', region: 'Provider region', country: 'Provider country', tz_id: 'UTC' },
     current: { temp_c: 14, last_updated_epoch: Math.floor(now / 1000) },
-    forecast: { forecastday: Array.from({ length: 4 }, (_, day) => ({
+    forecast: { forecastday: Array.from({ length: 5 }, (_, day) => ({
       date: new Date(start + day * 86400000).toISOString().slice(0, 10),
       day: { maxtemp_c: 15, mintemp_c: 9 },
     })) },
+  };
+  fixture.weatherMeta = {
+    cloudCover: 88, skyProfile: 'thin-high', skyOpticalThickness: 0.4,
+    satelliteClouds: { pixel: { time: new Date(now - 29 * 60000).toISOString() }, mask: { time: new Date(now - 90000).toISOString() } },
   };
   let requests = 0;
   respond = url => {
@@ -117,8 +93,33 @@ test('weather refresh and both cache paths preserve the latest selected identity
     assert.equal(url.searchParams.get('timezone'), 'Europe/Minsk');
     return [404, { error: 'Offline fixture' }];
   };
-  const stale = await service.getCurrentWeather({ ...secondSelection, name: 'Latest selection' }, { locale: 'de', forceRefresh: true, timezone: 'Europe/Berlin' });
-  assert.equal(stale.stale, true);
-  assert.equal(stale.location.name, 'Latest selection');
-  assert.equal(stale.location.tz_id, 'UTC');
+  const offline = await service.getCurrentWeather(secondSelection, { locale: 'de', forceRefresh: true });
+  assert.equal(offline.stale, true);
+  assert.equal(storage.size, 0);
+  const originalNow = Date.now;
+  Date.now = () => now + 2 * 60000;
+  try {
+    const stale = await service.getCurrentWeather({ ...secondSelection, name: 'Latest selection' }, { locale: 'de', timezone: 'Europe/Berlin' });
+    assert.equal(stale.weatherMeta.cloudCover, 88);
+    assert.equal(stale.weatherMeta.skyOpticalThickness, undefined);
+    assert.deepEqual(Object.keys(stale.weatherMeta.satelliteClouds), ['mask']);
+    assert.equal(stale.stale, true);
+    assert.equal(stale.location.name, 'Latest selection');
+    assert.equal(stale.location.tz_id, 'UTC');
+  } finally { Date.now = originalNow; }
+  service.forgetLocation();
+  await assert.rejects(service.getCurrentWeather(secondSelection, { locale: 'de' }));
+});
+
+test('a provider outage cannot activate a commercial or third-party fallback', async () => {
+  const calls = [];
+  respond = url => {
+    calls.push(url);
+    return [503, {}];
+  };
+  await assert.rejects(service.getCurrentWeather({ latitude: 51.681212, longitude: 7.820555, name: 'Hamm' }));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].origin + calls[0].pathname, 'https://weather.test/api/weather');
+  assert.equal(calls[0].searchParams.get('location'), '51.68,7.82');
+  assert.equal(storage.size, 0);
 });

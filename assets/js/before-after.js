@@ -68,7 +68,10 @@ class BeforeAfterSlider {
           loading="${imageLoading}"
           decoding="async"
         >
-        <div class="before-after-slider" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-label="${escapeHtml(this.options.sliderLabel)}"></div>
+        <div class="before-after-slider" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-label="${escapeHtml(this.options.sliderLabel)}">
+          <span class="site-icon-arrow site-icon-arrow-left" aria-hidden="true"></span>
+          <span class="site-icon-arrow site-icon-arrow-right" aria-hidden="true"></span>
+        </div>
         <div class="before-after-label before-after-label-before">${escapeHtml(this.options.beforeLabel)}</div>
         <div class="before-after-label before-after-label-after">${escapeHtml(this.options.afterLabel)}</div>
         ${this.options.badge ? `<div class="before-after-badge">${escapeHtml(this.options.badge)}</div>` : ''}

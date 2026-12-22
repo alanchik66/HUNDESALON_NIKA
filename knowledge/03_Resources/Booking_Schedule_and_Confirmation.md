@@ -1,13 +1,27 @@
 ---
 type: resource
 status: verified
-updated: 2026-11-26
+updated: 2026-12-16
 tags: [booking, calendar, regression]
 ---
 
 # Booking schedule and preserved confirmations
 
 Project: [[01_Projects/HUNDESALON_NIKA]]. Verified from the local release candidate on 2026-11-22; this records implementation contracts, not new business policy or evidence of live Calendar/account setup.
+
+## Фотография при выборе породы
+
+Проверено 16 декабря 2026 года для [[01_Projects/HUNDESALON_NIKA]]. Порядок пород в локализованных списках различается. В форме записи изображение определяется по ключу породы или идентификатору метаданных из `assets/js/price-booking.js` и `assets/js/animal-breed-photo-data.js`. Прямое сопоставление по номеру строки может дать снимок другого животного. Для общих категорий без изображения область фото скрывается.
+
+В `assets/js/site-select.js` событие `site-select:preview` обновляет снимок в `assets/js/page-modules.js` без изменения подтверждённой породы и стоимости. Выбор сохраняется при подтверждении. Регрессионная проверка — `tools/booking-select-refresh.test.mjs`.
+
+## Пауза онлайн-записи
+
+Проверено 16 декабря 2026 года в локальной сборке и гостевом превью [[01_Projects/HUNDESALON_NIKA]]. Показ страницы и кнопок задаёт `sections.booking`. Поле `bookingStage` указывает первый недоступный шаг. Скрытый раздел имеет приоритет. Прайс и расчёт услуг сохраняют собственную настройку видимости.
+
+При `submit` клиент может собрать заказ и проверить сводку. Время при этом не резервируется. Сервер отклоняет новые заявки, загрузку фото и создание или возобновление оплаты. Статус и обработка ранее оплаченного заказа остаются доступны. Пауза на сайте сама по себе не отзывает ранее выданные ссылки у платёжного провайдера.
+
+Настройки владельца описаны в `docs/SITE_ADMIN.md`. Источники и проверки — `functions/_lib/site-settings.js`, `functions/_lib/public-site-settings.js`, `functions/_lib/site-settings.test.js`, `functions/payment-flow.test.js` и `tools/booking-submit.test.mjs`. Обработка оплаты проверена с тестовыми ответами.
 
 ## New booking requests
 

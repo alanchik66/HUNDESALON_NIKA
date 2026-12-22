@@ -1,7 +1,8 @@
+import { MAX_AGE_MS, fetchBytes, isFresh, observedTime } from '../_lib/weather-satellite.js';
+
 const WMS = 'https://view.eumetsat.int/geoserver/msg_fes/wms';
 const BBOX = [5, 47, 16, 55.8];
 const SIZE = 384;
-const MAX_AGE_MS = 75 * 60_000;
 const CAPABILITIES_LIMIT = 128 * 1024;
 const PNG_LIMIT = 192 * 1024;
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -20,48 +21,6 @@ function sourceUrl(parameters) {
   const url = new URL(WMS);
   url.search = new URLSearchParams({ service: 'WMS', version: '1.3.0', ...parameters });
   return url;
-}
-
-async function fetchBytes(url, mime, limit, signal, expectedTime) {
-  const response = await fetch(url, { signal, redirect: 'manual', headers: { Accept: mime.join(', ') } });
-  const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim();
-  // GeoServer can return a nearby frame with HTTP 200 and reports the actual time in Warning.
-  const times = (response.headers.get('warning') || '').matchAll(/Nearest value used:\s*time=([^\s,"]+)/gi);
-  const differentFrame = expectedTime && Array.from(times).some(([, stamp]) => Date.parse(stamp) !== Date.parse(expectedTime));
-  if (response.status !== 200 || !mime.includes(contentType) || differentFrame ||
-      Number(response.headers.get('content-length')) > limit || !response.body) {
-    await response.body?.cancel();
-    throw new Error('Invalid satellite response');
-  }
-  const reader = response.body.getReader();
-  const bytes = new Uint8Array(limit);
-  let used = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) return bytes.subarray(0, used);
-      if (used + value.length > limit) {
-        await reader.cancel();
-        throw new Error('Satellite response exceeds size limit');
-      }
-      bytes.set(value, used);
-      used += value.length;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-function isFresh(time, now) {
-  return Number.isFinite(time) && time <= now && now - time < MAX_AGE_MS;
-}
-
-function observedTime(metadata, name, now) {
-  const layer = metadata.match(new RegExp(`<Name>(?:msg_fes:)?${name}</Name>([\\s\\S]*?)</Layer>`))?.[1];
-  const dimension = layer?.match(/<Dimension\b(?=[^>]*\bname="time")[^>]*>/)?.[0];
-  const stamp = dimension?.match(/\bdefault="(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z)"/)?.[1];
-  const time = Date.parse(stamp);
-  return isFresh(time, now) ? time : null;
 }
 
 async function fetchPng(layer, time, signal) {
@@ -101,7 +60,7 @@ export async function onRequest({ request, waitUntil }) {
   if (requestUrl.search) return json({ error: 'query_not_supported' }, 400);
 
   const cache = globalThis.caches?.default;
-  const cacheKey = new Request(new URL('/api/satellite-clouds?cache=v3', requestUrl));
+  const cacheKey = new Request(new URL('/api/satellite-clouds?cache=v4', requestUrl));
   const previous = await cache?.match(cacheKey).catch(() => null);
   if (previous?.ok && isFresh(Date.parse(previous.headers.get('X-Observed-At')), Date.now())) {
     return previous;
@@ -126,7 +85,12 @@ export async function onRequest({ request, waitUntil }) {
     const remaining = Math.floor((MAX_AGE_MS - (Date.now() - time)) / 1000);
     if (remaining <= 0) return json({ error: 'satellite_unavailable' }, 503);
     const response = json({
-      source: 'eumetsat-msg', observedAt, bbox: BBOX, width: SIZE, height: SIZE, maskPng, cloudTopPng,
+      source: 'eumetsat-msg',
+      attribution: 'Contains modified EUMETSAT Meteosat MSG data ' + observedAt.slice(0, 4),
+      license: 'https://creativecommons.org/licenses/by/4.0/',
+      sources: ['clm', ...(cloudTopPng ? ['cth'] : [])].map(layer =>
+        'https://view.eumetsat.int/productviewer/productDetails/msg_fes:' + layer),
+      observedAt, bbox: BBOX, width: SIZE, height: SIZE, maskPng, cloudTopPng,
     }, 200, Math.min(remaining, cloudTopPng ? 600 : 120), observedAt);
     if (cache) {
       const store = cache.put(cacheKey, response.clone()).catch(() => {});

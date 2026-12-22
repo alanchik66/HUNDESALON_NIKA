@@ -211,15 +211,15 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /* ========== THEME TOGGLE ========== */
+  // The standalone reviews page also follows the saved theme without a toggle.
+  try {
+    if (localStorage.getItem('theme') === 'light') document.body.classList.add('light');
+  } catch {
+    // Theme persistence is optional when browser storage is blocked.
+  }
+
   const themeToggle = document.getElementById('theme-toggle');
   if (themeToggle) {
-    let saved = null;
-    try {
-      saved = localStorage.getItem('theme');
-    } catch {
-      // Theme persistence is optional when browser storage is blocked.
-    }
-    if (saved === 'light') document.body.classList.add('light');
     themeToggle.textContent = '';
     themeToggle.setAttribute('aria-label', getThemeToggleLabel(document.body.classList.contains('light')));
 
@@ -936,6 +936,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     syncMobileNavLayout();
     mobileNav.querySelectorAll('a[href]').forEach((link, index) => {
+      if (!link.querySelector('.site-icon-arrow')) {
+        const arrow = document.createElement('span');
+        arrow.className = 'site-icon-arrow site-icon-arrow-right';
+        arrow.setAttribute('aria-hidden', 'true');
+        link.appendChild(arrow);
+      }
       link.style.setProperty('--menu-item-delay', `${Math.min(index, 12) * 14}ms`);
     });
     refreshMobileNavScrollbar();
@@ -1562,7 +1568,7 @@ document.addEventListener('DOMContentLoaded', () => {
         Math.abs(pointerGlowVelocityX) < 0.08 &&
         Math.abs(pointerGlowVelocityY) < 0.08;
 
-      if (!pointerGlowActive || (isSettled && pointerGlow.classList.contains('is-idle'))) {
+      if (!pointerGlowActive || isSettled) {
         pointerGlowRafId = null;
         return;
       }
@@ -1679,15 +1685,32 @@ document.addEventListener('DOMContentLoaded', () => {
     trigger.setAttribute('aria-haspopup', 'true');
     trigger.setAttribute('aria-expanded', 'false');
 
-    const setOpen = isOpen => {
+    let hoverPreview = false;
+    const setOpen = (isOpen, preview = false) => {
+      hoverPreview = preview;
       dropdown.classList.toggle('is-open', isOpen);
       trigger.setAttribute('aria-expanded', String(isOpen));
     };
 
+    dropdown.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'mouse' && !dropdown.classList.contains('is-open')) setOpen(true, true);
+    });
+    dropdown.addEventListener('pointerleave', () => {
+      if (hoverPreview && !dropdown.contains(document.activeElement)) setOpen(false);
+    });
+    dropdown.addEventListener('focusout', event => {
+      if (!dropdown.contains(event.relatedTarget)) setOpen(false);
+    });
     trigger.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
-      setOpen(!dropdown.classList.contains('is-open'));
+      setOpen(hoverPreview || !dropdown.classList.contains('is-open'));
+    });
+    trigger.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowDown' && event.key !== ' ') return;
+      event.preventDefault();
+      setOpen(true);
+      menuLinks[0]?.focus();
     });
 
     menuLinks.forEach(link => {
@@ -1699,7 +1722,9 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape' || !dropdown.classList.contains('is-open')) return;
+      if (dropdown.contains(document.activeElement)) trigger.focus({ preventScroll: true });
+      setOpen(false);
     });
   };
 

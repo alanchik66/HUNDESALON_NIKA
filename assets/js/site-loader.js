@@ -23,6 +23,7 @@
   let bodyObserver = null;
   let finished = false;
   let deadline = null;
+  let pendingWeatherCard = null;
   let scene = null;
   let sceneReady = Promise.resolve();
   let sceneDisposed = false;
@@ -57,16 +58,16 @@
     overlay?.remove();
   };
 
-  const finish = (reason = 'skip') => {
-    removeLegacyPreloaders();
-    if (finished) return;
-    finished = true;
-    window.clearTimeout(deadline);
-    bodyObserver?.disconnect();
-    document.removeEventListener('error', onResourceError, true);
-    window.removeEventListener('error', onResourceError);
-    for (const cleanup of pendingCleanups) cleanup();
-    pendingCleanups.clear();
+  // Give the entrance a short head start. Slow artwork must never keep
+  // readable content hidden or claim that all resources are ready.
+  let revealed = false;
+  let revealTimer = null;
+  let revealDue = false;
+  let contentReady = false;
+  const reveal = () => {
+    if (revealed) return;
+    revealed = true;
+    window.clearTimeout(revealTimer);
     // Dispose the complete entrance before revealing the page or resuming its renderers.
     try { scene?.stop?.(); } catch {}
     if (overlay) {
@@ -81,22 +82,49 @@
     removeOverlay();
     root.classList.remove('site-loading');
     root.classList.remove('site-loading-hidden');
+    document.body?.classList.add('site-loaded');
+  };
+
+  const finish = (reason = 'skip') => {
+    removeLegacyPreloaders();
+    if (finished) return;
+    finished = true;
+    window.clearTimeout(deadline);
+    bodyObserver?.disconnect();
+    document.removeEventListener('error', onResourceError, true);
+    window.removeEventListener('error', onResourceError);
+    for (const cleanup of pendingCleanups) cleanup();
+    pendingCleanups.clear();
+    reveal();
     root.dataset.siteReady = 'true';
     root.dataset.siteReadyReason = reason;
-    document.body?.classList.add('site-loaded');
     resolveReady(Object.freeze({ reason, failedResources: [...failedResources] }));
   };
 
-  window.NikaSiteLoader = Object.freeze({ ready, finish, get active() { return showEntrance && !finished; } });
+  window.NikaSiteLoader = Object.freeze({ ready, finish, get active() { return showEntrance && !revealed; } });
   if (showEntrance) {
     root.classList.add('site-loading');
     root.classList.toggle('site-loading-hidden', document.hidden);
   }
+  const readWeatherState = host => {
+    try { return host?.__weatherWidgetInstance?.getState?.(); }
+    catch { return { error: true }; }
+  };
   // This is an emergency release, never an assertion that pending resources are ready.
-  deadline = window.setTimeout(() => finish('timeout'), 15000);
+  deadline = window.setTimeout(() => {
+    // On a slow first paint the data can arrive before React commits the
+    // card. Only an active request or a pending commit gets one grace period.
+    const host = pendingWeatherCard;
+    const state = readWeatherState(host);
+    if (!document.hidden && host?.isConnected && !state?.error && (state?.loading || state?.weather?.current)) {
+      deadline = window.setTimeout(() => finish('timeout'), 5000);
+      return;
+    }
+    finish('timeout');
+  }, 15000);
 
   const mount = () => {
-    if (!showEntrance || !document.body || finished || overlay) return;
+    if (!showEntrance || !document.body || revealed || overlay) return;
     removeLegacyPreloaders();
     bodyObserver?.disconnect();
     overlay = document.createElement('div');
@@ -110,6 +138,12 @@
     stage.setAttribute('aria-hidden', 'true');
     overlay.append(stage);
     document.body.prepend(overlay);
+    revealTimer = window.setTimeout(() => {
+      revealDue = true;
+      // The header can still be waiting for a footer script, even when the
+      // hero is already visible to the parser. Never bypass its first render.
+      if (contentReady) reveal();
+    }, 1000);
     try {
       if (!window.NikaPawScene?.mount) throw new Error('Entrance scene unavailable.');
       scene = window.NikaPawScene.mount(stage);
@@ -117,7 +151,7 @@
       sceneReady = settle(scene?.ready, 'entrance-atlas').then(loaded => {
         // The scene retains its CSS footprints when atlas decoding fails.
         // false is a settled fallback, never evidence that the atlas is cached.
-        if (loaded === false && !finished) failedResources.add('entrance-atlas');
+        if (loaded === false && !revealed) failedResources.add('entrance-atlas');
       });
     } catch { failedResources.add('entrance-scene'); }
   };
@@ -179,6 +213,77 @@
     });
   };
 
+  // Warm the same versioned modules used by the panel, including the first
+  // rain import's retry key. Do not mount a hidden panel, WebGL or workers.
+  const prepareWeatherMenu = async shell => {
+    const entry = new URL(shell.src);
+    const names = [
+      'header-weather-sky-motion', 'header-weather-sun-scene', 'header-weather-moon-scene',
+      'header-weather-satellite-clouds', 'header-weather-rain-integration', 'header-weather-rain-layer',
+      'weather-forecast-tile-scenes', 'weather-forecast-tile-renderer', 'weather-forecast-lightning',
+      'weather-forecast-night', 'weather-procedural-clouds', 'weather-cloud-motion', 'weather-snowfield',
+    ];
+    const tasks = names.map(name => {
+      const url = new URL(name + '.js', entry);
+      url.search = entry.search;
+      if (name.startsWith('header-weather-rain-')) url.searchParams.set('rain-retry', '0');
+      return settle(import(url.href), 'weather-menu');
+    });
+    // Warm the worker's own entry without installing its message listener
+    // on window or allocating a second lunar surface during the entrance.
+    if (window.Worker && window.fetch) {
+      const worker = new URL('header-weather-moon-worker.js', entry);
+      worker.search = entry.search;
+      tasks.push(settle(window.fetch(worker.href).then(response => {
+        if (!response.ok) throw new Error('Lunar worker unavailable');
+        return response.arrayBuffer();
+      }), 'weather-menu'));
+    }
+    await Promise.all(tasks);
+  };
+
+  // React starts the initial weather request *after* mounting. The shell's
+  // ready event alone does not mean that observations have reached the DOM.
+  const weatherCardReady = host => new Promise(resolve => {
+    const observer = new MutationObserver(check);
+    pendingWeatherCard = host;
+    function done() {
+      pendingWeatherCard = null;
+      observer.disconnect();
+      window.removeEventListener('site-shell:weather-ready', check);
+      pendingCleanups.delete(done);
+      resolve();
+    }
+    function check() {
+      const state = readWeatherState(host);
+      if (!host.isConnected || host.dataset.weatherMounted === 'false' || state?.error) {
+        failedResources.add('weather-data');
+        done();
+      } else if (state?.weather?.current && host.shadowRoot?.querySelector('.weather-header-card')) {
+        done();
+      } else if (host.shadowRoot) {
+        observer.observe(host.shadowRoot, { childList: true, subtree: true });
+      }
+    }
+    pendingCleanups.add(done);
+    window.addEventListener('site-shell:weather-ready', check);
+    check();
+  });
+
+  const prepareWeather = () => {
+    const tasks = [];
+    try { tasks.push(settle(window.SiteShell?.prepareCriticalAssets?.(), 'weather-modules')); }
+    catch { failedResources.add('weather-modules'); }
+    if (!showEntrance) return;
+    const shell = document.querySelector('script[src*="/site-shell.js"]');
+    const host = document.querySelector('.header-weather-widget[data-weather-widget]');
+    if (shell?.src && host) {
+      tasks.push(settle(prepareWeatherMenu(shell), 'weather-menu'));
+      tasks.push(settle(weatherCardReady(host), 'weather-data'));
+    }
+    return Promise.all(tasks);
+  };
+
   const preparePage = () => {
     removeLegacyPreloaders();
     mount();
@@ -195,13 +300,14 @@
       return box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 &&
         box.top < window.innerHeight && box.left < window.innerWidth;
     }).sort((first, second) => imagePriority(first) - imagePriority(second)).slice(0, 6);
+    const content = Promise.all([pageContentReady(), prepareWeather()]).then(() => {
+      contentReady = true;
+      if (revealDue) reveal();
+    });
     Promise.all([
-      pageContentReady(),
+      content,
       settle(document.fonts?.ready, 'fonts'),
       sceneReady,
-      // Load the shared weather module graph without mounting another Canvas or API call.
-      // Visual weather readiness remains local: its render loop is paused by this entrance.
-      settle(Promise.resolve().then(() => window.SiteShell?.prepareCriticalAssets?.()), 'weather-modules'),
       ...criticalImages.map(prepareImage),
     ]).then(() => {
       if (finished) return;
@@ -215,7 +321,7 @@
   };
 
   document.addEventListener('visibilitychange', () => {
-    if (!finished && showEntrance) root.classList.toggle('site-loading-hidden', document.hidden);
+    if (!revealed && showEntrance) root.classList.toggle('site-loading-hidden', document.hidden);
   });
   window.addEventListener('pagehide', () => finish('skip'), { once: true });
   window.addEventListener('pageshow', event => {

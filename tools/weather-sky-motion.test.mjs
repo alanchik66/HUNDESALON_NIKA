@@ -23,6 +23,49 @@ test('daytime Moon follows its own horizon and a below-horizon Moon remains an e
   assert.equal(night.starOpacity, 1);
 });
 
+test('Hamm twilight lights the high deck from opposite horizons without showing a hidden Sun', () => {
+  const hamm = { latitude: 51.68, longitude: 7.82 };
+  const sky = { mode: 'overcast', starCloudCover: 1, lowCloudCover: 0, visibilityKm: 59.7 };
+  function sample(utc, atmosphere = {}) {
+    const timeMs = Date.parse(`2026-12-18T${utc}:00Z`);
+    return withSkyPresentation(presentation(false), { ...hamm, timeMs }, astronomy, { ...sky, ...atmosphere });
+  }
+  const dawn = sample('07:12'), dusk = sample('15:38');
+  assert.equal(dawn.sun.opacity, 0);
+  assert.equal(dusk.sun.opacity, 0);
+  const east = dawn.backdrop.twilight, west = dusk.backdrop.twilight;
+  assert.ok(east.x < .5 && west.x > .5 && east.evening < west.evening);
+  assert.ok(east.strength > .9 && west.strength > .9);
+  for (const layer of [{ mode: 'fog' }, { mode: 'storm' }, { mode: 'rain' }, { mode: 'snow' },
+    { lowCloudCover: 100 }, { visibilityKm: .25 }, { columnOpticalThickness: 25 }]) {
+    assert.ok(sample('15:38', layer).backdrop.twilight.strength < .4 * west.strength);
+  }
+  assert.equal(sample('11:30').backdrop.twilight, null);
+  assert.equal(sample('16:20').backdrop.twilight, null);
+});
+
+test('only nearby sunrise and sunset observations calibrate the light, never the ephemeris or another forecast', () => {
+  const latitude = 51.68, longitude = 7.82;
+  for (const [event, utc] of [['dayStart', '07:27'], ['dayEnd', '15:23']]) {
+    const timeMs = Date.parse(`2026-12-18T${utc}:00Z`);
+    const original = astronomy.solarPosition(timeMs, latitude, longitude);
+    const adjust = time => astronomy.solarLightingPosition(original, timeMs, latitude, longitude, { [event]: time });
+    const light = adjust(timeMs);
+    assert.ok(Math.abs(light.elevationDeg + .833) < 1e-8);
+    assert.equal(light.azimuthDeg, original.azimuthDeg);
+    assert.equal(adjust(timeMs - 86400000), original);
+    assert.equal(adjust(timeMs + 3600000), original);
+    const view = presentation(true);
+    view.sun.timeline = { [event]: timeMs };
+    const geo = { latitude, longitude, timeMs };
+    const current = withSkyPresentation(view, geo, astronomy);
+    const forecast = withSkyPresentation(view, { ...geo, appearanceTimeMs: timeMs }, astronomy);
+    assert.deepEqual(current.backdrop, astronomy.solarSkyBackdrop(light));
+    assert.deepEqual(forecast.backdrop, astronomy.solarSkyBackdrop(original));
+    assert.deepEqual(current.sun.sky, forecast.sun.sky);
+  }
+});
+
 test('a direct Sun needs daylight at the selected time and a break in the overcast', () => {
   const hamm = { latitude: 51.68, longitude: 7.82, timeMs: Date.parse('2026-12-01T07:23:00Z') };
   const clear = withSkyPresentation(presentation(true), hamm, astronomy, { mode: 'clear', starCloudCover: 0 });
@@ -685,4 +728,33 @@ test('the actual shell passes physical sky visibility to both source lifecycles 
   apply(stack, true, {}, forecast, withSkyPresentation(forecast.presentation, forecast.geoState, clock));
   assert.equal(times.at(-1), selectedTime);
   assert.equal(satellite.at(-1).scene.appearanceTimeMs, selectedTime);
+});
+
+test('subpixel sky movement reuses the measured lane across 120 display callbacks', () => {
+  const h = motionHarness();
+  applySkyPosition(h.overlay, { sky: { x: .5, y: .4 } });
+  h.advance(1000);
+  applySkyPosition(h.overlay, { sky: { x: .5004, y: .4004 } });
+  h.overlay.getBoundingClientRect = () => assert.fail('forced layout between clock updates');
+  let lastX = .501;
+  for (let frame = 0; frame < 120; frame++) {
+    h.advance(1000 / 120);
+    const center = skyOpticalCenter(h.overlay);
+    assert.ok(center.x <= lastX);
+    lastX = center.x;
+  }
+  assert.ok(Math.abs(lastX - .4996) < .00001);
+});
+
+test('a dense deck dims the disc continuously and local optical depth only affects current weather', () => {
+  const geo = { latitude: 51.65, longitude: 7.8, timeMs: Date.parse('2026-12-17T11:30:00Z') };
+  const disc = (cover, tau, context = geo) => withSkyPresentation(presentation(true), context, astronomy, {
+    mode: 'overcast', starCloudCover: cover, columnOpticalThickness: tau,
+  }).sun;
+  assert.equal(disc(.5, 10.78).opacity, disc(0).opacity);
+  assert.ok(disc(.75).opacity > disc(.88).opacity);
+  assert.ok(disc(.88).opacity > disc(.94).opacity);
+  assert.ok(disc(.94).opacity < .01);
+  assert.equal(disc(.88, 10.78).active, false);
+  assert.equal(disc(.88, 10.78, { ...geo, appearanceTimeMs: geo.timeMs }).opacity, disc(.88).opacity);
 });

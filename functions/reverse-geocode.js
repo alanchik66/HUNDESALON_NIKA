@@ -1,3 +1,4 @@
+import { nearbyPlaces } from './_lib/weather-places.js';
 import {
   applyCorsResponseHeaders,
   enforceRateLimit,
@@ -5,13 +6,7 @@ import {
   jsonResponse,
 } from './_lib/http-security.js';
 
-const NOMINATIM_REVERSE_ENDPOINT = 'https://nominatim.openstreetmap.org/reverse';
-const PHOTON_REVERSE_ENDPOINT = 'https://photon.komoot.io/reverse';
 const REVERSE_CACHE_TTL_SECONDS = 5 * 60;
-const CLIENT_CACHE_TTL_SECONDS = 60;
-const PROVIDER_TIMEOUT_MS = 8000;
-const PROVIDER_USER_AGENT =
-  'HundesalonNikaWeather/1.0 (+https://hundesalon-nika.com/kontakty.html)';
 const OSM_ATTRIBUTION_URL = 'https://www.openstreetmap.org/copyright';
 
 function finiteNumber(value) {
@@ -203,56 +198,12 @@ export function normalizePhotonReverse(payload, coordinates) {
   };
 }
 
-async function fetchJson(url, options = {}) {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
-  try {
-    const response = await fetch(url, {
-      ...options,
-      signal: controller.signal,
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': PROVIDER_USER_AGENT,
-        Referer: 'https://hundesalon-nika.com/',
-        ...(options.headers || {}),
-      },
-    });
-    if (!response.ok) {
-      throw new Error(`Provider returned ${response.status}`);
-    }
-    return await response.json();
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
-
-async function fetchNominatimReverse(coordinates, language) {
-  const url = new URL(NOMINATIM_REVERSE_ENDPOINT);
-  url.searchParams.set('lat', coordinates.latitude.toFixed(6));
-  url.searchParams.set('lon', coordinates.longitude.toFixed(6));
-  url.searchParams.set('format', 'jsonv2');
-  url.searchParams.set('addressdetails', '1');
-  url.searchParams.set('zoom', '18');
-  url.searchParams.set('layer', 'address');
-  url.searchParams.set('accept-language', language);
-  return fetchJson(url);
-}
-
-async function fetchPhotonReverse(coordinates, language) {
-  const url = new URL(PHOTON_REVERSE_ENDPOINT);
-  url.searchParams.set('lat', coordinates.latitude.toFixed(6));
-  url.searchParams.set('lon', coordinates.longitude.toFixed(6));
-  url.searchParams.set('lang', language);
-  url.searchParams.set('limit', '1');
-  return fetchJson(url);
-}
-
 function apiResponse(payload, { cacheStatus = 'MISS', method = 'GET' } = {}) {
   return new Response(method === 'HEAD' ? null : JSON.stringify(payload), {
     status: 200,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': `private, max-age=${CLIENT_CACHE_TTL_SECONDS}, stale-while-revalidate=240`,
+      'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
       'X-Geocode-Cache': cacheStatus,
       Vary: 'Accept-Language',
@@ -303,14 +254,17 @@ export async function onRequest(context) {
     return respond(jsonResponse({ error: 'Valid lat and lon values are required' }, 400));
   }
 
+  coordinates.latitude = Number(coordinates.latitude.toFixed(2));
+  coordinates.longitude = Number(coordinates.longitude.toFixed(2));
   const language = normalizeLanguage(
     url.searchParams.get('lang') ||
       url.searchParams.get('accept-language') ||
       request.headers.get('Accept-Language')
   );
+  const refine = url.searchParams.get('nearby') === '1';
   const cache = getDefaultCache();
   const cacheKey = new Request(
-    `https://reverse-geocode-cache.hundesalon-nika.internal/v3/${coordinates.latitude.toFixed(5)}/${coordinates.longitude.toFixed(5)}/${language}`
+    `https://reverse-geocode-cache.hundesalon-nika.internal/v5/${refine ? 'nearby' : 'single'}/${coordinates.latitude.toFixed(2)}/${coordinates.longitude.toFixed(2)}/${language}`
   );
   const cachedPayload = await readCachedPayload(cache, cacheKey);
   if (cachedPayload) {
@@ -326,34 +280,20 @@ export async function onRequest(context) {
     return respond(rateLimitResponse);
   }
 
-  let normalized = null;
-  try {
-    normalized = normalizeNominatimReverse(
-      await fetchNominatimReverse(coordinates, language),
-      coordinates
-    );
-  } catch {
-    normalized = null;
-  }
-
-  if (!normalized) {
-    try {
-      normalized = normalizePhotonReverse(
-        await fetchPhotonReverse(coordinates, language),
-        coordinates
-      );
-    } catch {
-      normalized = null;
-    }
-  }
-
-  if (!normalized) {
-    return respond(jsonResponse({ error: 'Reverse geocoding providers are temporarily unavailable' }, 502));
-  }
+  const localities = await nearbyPlaces(context, coordinates, language, refine);
+  const [place] = localities;
+  if (!place) return respond(jsonResponse({ error: 'No nearby locality' }, 404));
+  const normalized = {
+    label: place.name, name: place.name, display_name: [place.name, place.region, place.country].filter(Boolean).join(', '),
+    address: { city: place.name, state: place.region, country: place.country, country_code: place.countryCode.toLowerCase() },
+    provider: 'geonames', attribution: 'GeoNames', attribution_url: 'https://www.geonames.org/',
+    precision: 'locality', display_precision: 'city', timezone: place.timezone,
+  };
 
   const payload = {
     ...normalized,
     payload: normalized,
+    ...(refine ? { nearby: localities } : {}),
   };
   storeCachedPayload(context, cache, cacheKey, payload);
   return respond(apiResponse(payload, { method: request.method }));

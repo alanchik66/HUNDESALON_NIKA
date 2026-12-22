@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { buildBrandedEmail } from '../dist/functions/_lib/email-template.js';
+import { buildBrandedEmail } from '../functions/_lib/email-template.js';
 const browser = await chromium.launch({ headless: true });
 try {
   for (const useOrigin of [false, true]) {

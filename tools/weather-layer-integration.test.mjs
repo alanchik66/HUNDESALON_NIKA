@@ -53,10 +53,28 @@ function layerFactory(){
 const host={__weatherWidgetData:{current:{condition:{code:1183,text:'Light rain'},precip_mm:1,wind_kph:10,wind_degree:90}}};
 
 test('current precipitation uses an explicit hourly rate and forecasts retain their own category without inventing a rate',()=>{
-  const current=headerWeatherRainOptions({...host,__weatherCurrentMeta:{weatherCode:61,precipitation:2,precipitationRateMmPerHour:2,windSpeedKph:22,windDirection:240}});
-  assert.deepEqual(current,{kind:'rain',precipitationMm:2,intensity:'light',showers:false,windKph:22,windDegree:240});
+  const meta = { weatherCode: 61, precipitation: 2, precipitationRateMmPerHour: 2,
+    windSpeedKph: 22, windDirection: 240, windGustKph: 41 };
+  const current = headerWeatherRainOptions({ ...host, __weatherCurrentMeta: meta });
+  assert.deepEqual(current, {
+    kind: 'rain', precipitationMm: 2, intensity: 'light', showers: false,
+    rainEvidence: { weatherCode: 61, conditionCode: 1183, text: 'light rain', form: undefined, peakTier: undefined },
+    windKph: 10, windDegree: 90, windGustKph: 41, verticalWindMps: null,
+  });
+  const currentAt = (wind_kph, wind_degree) => headerWeatherRainOptions({
+    ...host, __weatherCurrentMeta: meta,
+    __weatherWidgetData: { current: { ...host.__weatherWidgetData.current, wind_kph, wind_degree } },
+  });
+  const missingWind = currentAt(null, null);
+  const calmNorth = currentAt(0, 0);
+  assert.deepEqual([missingWind.windKph, missingWind.windDegree], [22, 240]);
+  assert.deepEqual([calmNorth.windKph, calmNorth.windDegree], [0, 0]);
   const forecast={day:{condition:{code:1240,text:'Rain showers'},totalprecip_mm:24,avgwind_kph:15,maxwind_kph:35,wind_degree:120}};
-  assert.deepEqual(headerWeatherRainOptions(host,forecast),{kind:'rain',precipitationMm:null,intensity:'light',showers:true,windKph:15,windDegree:120});
+  assert.deepEqual(headerWeatherRainOptions(host,forecast),{
+    kind:'rain',precipitationMm:null,intensity:'light',showers:true,windKph:15,windDegree:120,windGustKph:null,verticalWindMps:null,
+    rainEvidence: { weatherCode: null, conditionCode: 1240, text: 'rain showers', form: undefined, peakTier: undefined },
+  });
+  assert.equal(headerWeatherRainOptions(host, { day: { ...forecast.day, rainDensityTier: 3 } }).rainEvidence.peakTier, 3);
   assert.equal(headerWeatherRainOptions(host,{day:{condition:{code:1210,text:'Light snow'},totalprecip_mm:8}}).kind,'none');
   assert.equal(headerWeatherRainOptions(host,{day:{condition:{code:1072,text:'Patchy freezing drizzle'},totalprecip_mm:2}}).kind,'drizzle');
   assert.equal(headerWeatherRainOptions(host,{day:{condition:{code:1000,text:'Clear'},totalprecip_mm:0}}).kind,'none');
@@ -71,10 +89,31 @@ test('precipitation windows normalize rates while missing intervals and dry weat
   assert.equal(headerWeatherRainOptions({...host,__weatherCurrentMeta:{source:'dwd-bright-sky',weatherCode:63,precipitation:3}}).precipitationMm,null);
   assert.equal(headerWeatherRainOptions({...host,__weatherCurrentMeta:{weatherCode:99,precipitation:null,precipitationIntervalSeconds:900},__weatherWidgetData:{current:{condition:{code:1276,text:'Thunderstorm with hail'},precip_mm:0}}}).precipitationMm,null,'unknown authoritative amount cannot become legacy zero');
   assert.equal(headerWeatherRainOptions({...host,__weatherCurrentMeta:{weatherCode:0,precipitationRateMmPerHour:4}}).kind,'none','past accumulation does not override an explicitly clear condition');
+  assert.equal(headerWeatherRainOptions({...host,__weatherCurrentMeta:{weatherCode:45,precipitationRateMmPerHour:4}}).kind,'none','fog and an accumulated reading do not create falling droplets');
   for(const invalid of [null,undefined,'',false,true,[],{},NaN,Infinity,-1]){
     assert.doesNotThrow(()=>headerWeatherRainOptions({...host,__weatherCurrentMeta:{weatherCode:63,precipitation:invalid,precipitationIntervalSeconds:invalid,precipitationRateMmPerHour:invalid}}));
     assert.equal(headerWeatherRainOptions({...host,__weatherCurrentMeta:{weatherCode:63,precipitationRateMmPerHour:invalid}}).precipitationMm,null);
   }
+});
+
+test('snow retains elapsed time at low refresh and bounds an interrupted clock', async () => {
+  const advance = new Function(declaration(await scene, 'advancePrecipitationTime') + ';return advancePrecipitationTime;')();
+  for (const hz of [5, 10, 30, 60, 120]) {
+    const motion = { elapsed: 0 };
+    for (let frame = 0; frame < hz; frame++) advance(motion, 1 / hz, 1);
+    assert.ok(Math.abs(motion.elapsed - 1) < 1e-10);
+    assert.equal(advance(motion, 6, 1), .4);
+  }
+});
+
+test('native observations never substitute sea-level pressure or borrow surface pressure across dates', () => {
+  const current = { temp_c: 0, pressure_mb: 976, condition: { code: 1183 } };
+  const data = { current, weatherMeta: { pressureMsl: 976, surfacePressure: 911 } };
+  const live = headerWeatherRainOptions(null, null, data);
+  assert.equal(live.surfacePressure, 911);
+  assert.equal(live.temperatureC, 0);
+  assert.equal(headerWeatherRainOptions(null, { day: current }, data).surfacePressure, undefined);
+  assert.equal(headerWeatherRainOptions(null, null, { current }).surfacePressure, undefined);
 });
 
 test('a newly committed dry observation supersedes a cached rain observation', () => {
@@ -83,14 +122,15 @@ test('a newly committed dry observation supersedes a cached rain observation', (
   const cachedRain = { ...host, __weatherCurrentMeta: { weatherCode: 65, precipitationRateMmPerHour: 12 } };
   assert.equal(headerWeatherRainOptions(cachedRain).kind, 'rain');
   assert.deepEqual(headerWeatherRainOptions(cachedRain, null, clearWeather), {
-    kind: 'none', precipitationMm: null, intensity: 'light', showers: false, windKph: 6, windDegree: 0,
+    kind: 'none', precipitationMm: null, intensity: 'light', showers: false, windKph: 6, windDegree: null,
+    windGustKph: null, verticalWindMps: null,
   });
 });
 
 test('precipitation categories preserve drizzle, showers and hail in every locale, with snow and ice pellets excluded',()=>{
   const classify=(code,text='')=>headerWeatherRainOptions({__weatherWidgetData:{current:{condition:{code,text}}}});
   for(const code of [51,53,55,56,57,1072,1150,1153,1168,1171])assert.equal(classify(code).kind,'drizzle');
-  for(const code of [96,99])assert.equal(classify(code).kind,'hail');
+  for(const code of [89,90,96,99])assert.equal(classify(code).kind,'hail');
   for(const text of ['Hail','Hagel','Град','Град із дощем'])assert.equal(classify(NaN,text).kind,'hail');
   assert.equal(classify(1273,'Thunderstorm with hail').kind,'hail','generic provider thunder code retains explicit hail text');
   for(const code of [71,73,75,77,85,86,1237,1261,1264,1279,1282])assert.equal(classify(code).kind,'none');
@@ -98,6 +138,7 @@ test('precipitation categories preserve drizzle, showers and hail in every local
   for(const code of [1069,1204,1207,1249,1252])assert.equal(classify(code).kind,'mixed');
   for(const text of ['Rain and snow','Wet snow','Schneeregen','Мокрый снег','Мокрий сніг'])assert.equal(classify(NaN,text).kind,'mixed');
   assert.equal(classify(67,'Freezing rain').kind,'rain');
+  assert.equal(classify(67,'Freezing rain').rainEvidence.form,'freezing-rain');
   const mixed=headerWeatherRainOptions({...host,__weatherCurrentMeta:{weatherCode:67,precipitationKind:'mixed'}});
   assert.equal(mixed.kind,'mixed');assert.equal(mixed.intensity,'light');
   for(const [code,intensity] of [[61,'light'],[63,'moderate'],[65,'heavy'],[80,'light'],[81,'moderate'],[82,'violent'],[96,'light'],[97,'heavy'],[99,'heavy'],[1195,'heavy']])assert.equal(classify(code).intensity,intensity);
@@ -112,6 +153,31 @@ test('the shared header label retains hail and heavy thunderstorms in all four l
     assert.equal(resolve({code:97,lang}),thunder);
     assert.equal(resolve({code:1276,lang,text:'Moderate or heavy rain with thunder'}),thunder);
   }
+});
+
+test('replacing the initial rain canvas does not dispose its live worker', async () => {
+  const { region, attrs } = regionFixture();
+  const first = { dataset: { weatherLayer: 'rain' } };
+  const second = { dataset: { weatherLayer: 'rain' } };
+  let disposals = 0;
+  const api = await machine(async () => ({
+    createHeaderWeatherRainLayer() {
+      region.children.push(first);
+      return {
+        get canvas() { return region.children[0]; },
+        update() {},
+        dispose() { disposals++; },
+      };
+    },
+  }));
+  api.syncHeaderWeatherRain(region, { host });
+  await flush();
+  region.children[0] = second;
+  api.disposeHeaderWeatherRain(first);
+  assert.equal(attrs.get('data-weather-native-rain'), 'ready');
+  assert.equal(disposals, 0);
+  api.disposeHeaderWeatherRain(second);
+  assert.equal(disposals, 1);
 });
 
 test('legacy rain remains until a successful native create and pending updates commit the latest forecast only',async()=>{
@@ -129,18 +195,18 @@ test('legacy rain remains until a successful native create and pending updates c
   assert.equal(h.attrs.has('data-weather-native-precipitation'),false);assert.equal(factory.disposals,1);
 });
 
-test('full glass has its own lifecycle and leaves weather renderer suppression to the local air layer', async () => {
+test('legacy glass requests are ignored and airborne rain owns renderer suppression', async () => {
   const full = regionFixture(), air = regionFixture(), factory = layerFactory(), machineApi = await machine(async () => factory.module);
   machineApi.syncHeaderWeatherRain(full.region, { host, surface: 'menu' });
-  machineApi.syncHeaderWeatherRain(air.region, { host, glassRegion: full.region });
+  machineApi.syncHeaderWeatherRain(air.region, { host });
   await flush();
-  assert.equal(full.attrs.get('data-weather-native-glass'), 'ready');
+  assert.equal(full.attrs.has('data-weather-native-glass'), false);
   assert.equal(full.attrs.has('data-weather-native-rain'), false);
   assert.equal(full.root.children.length, 0);
   assert.equal(air.attrs.get('data-weather-native-rain'), 'ready');
   assert.equal(air.attrs.has('data-weather-native-glass'), false);
-  assert.equal(factory.creates[0].surface, 'menu');
-  assert.equal(factory.creates[1].glassRegion, full.region);
+  assert.equal(factory.creates.length, 1);
+  assert.equal(factory.creates[0].kind, 'rain');
   machineApi.disposeHeaderWeatherRain(full.region);
   assert.equal(full.attrs.has('data-weather-native-glass'), false);
   assert.equal(air.attrs.get('data-weather-native-rain'), 'ready');
@@ -183,6 +249,37 @@ test('the real React readiness hook defaults to legacy and restores it after a n
   h.attrs.set('data-weather-native-rain','ready');observers[0].callback();assert.equal(updates.at(-1),true);
   h.attrs.delete('data-weather-native-rain');observers[0].callback();assert.equal(updates.at(-1),false);cleanup();assert.equal(observers[0].disconnected,true);
   hook({current:null},false);assert.equal(updates.at(-1),false);
+});
+
+test('managed rain waits for first handoff and still falls back on a stalled or failed layer',async()=>{
+  const h=regionFixture(),timers=new Map();
+  let state=false,cleanup,sync,id=0;
+  const React={useState:()=>[state,value=>{state=value;}],useEffect:callback=>{cleanup??=callback();}};
+  class Observer{constructor(callback){sync=callback;}observe(){}disconnect(){sync=null;}}
+  const hook=new Function('React','MutationObserver','setTimeout','clearTimeout',
+    `${declaration(await scene,'useHeaderNativeRain')};return useHeaderNativeRain;`)(
+    React,Observer,(fn,ms)=>{assert.equal(ms,4000);timers.set(++id,fn);return id;},key=>timers.delete(key)
+  );
+  const ref={current:{closest:()=>h.region}};
+  const render=()=>hook(ref,true,true,true);
+  assert.equal(render(),null,'a dry frame cannot start a second renderer');
+  h.attrs.set('data-weather-native-rain','loading');sync();
+  assert.equal(render(),null);
+  assert.equal(timers.size,1);
+  h.attrs.set('data-weather-native-rain','ready');sync();
+  assert.equal(render(),'rain');
+  assert.equal(timers.size,0);
+  h.attrs.delete('data-weather-native-rain');sync();
+  assert.equal(render(),false,'a failed working layer immediately uses the fallback');
+  cleanup();cleanup=null;state=null;
+  render();timers.values().next().value();
+  assert.equal(render(),false,'missing controller cannot leave the scene pending');
+  h.attrs.set('data-weather-native-rain','ready');sync();
+  assert.equal(render(),'rain','a late native handoff still works');
+  cleanup();cleanup=null;state=false;
+  h.attrs.clear();render();cleanup();
+  assert.equal(timers.size,0);
+  assert.equal(sync,null);
 });
 
 test('actual rainy and lightning React branches suppress only legacy rain after native readiness',async()=>{

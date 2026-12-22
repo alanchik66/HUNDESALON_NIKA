@@ -193,18 +193,18 @@ export async function getGoogleAccessToken(env, scopes, subject = '') {
   return token;
 }
 
-export async function getGoogleOAuthAccessToken(env) {
+export async function getGoogleOAuthAccessToken(env, { fresh = false } = {}) {
   const directToken = getEnvValue(env, 'GOOGLE_OAUTH_ACCESS_TOKEN');
   const clientId = getEnvValue(env, 'GOOGLE_OAUTH_CLIENT_ID');
   const clientSecret = getEnvValue(env, 'GOOGLE_OAUTH_CLIENT_SECRET');
   const refreshToken = getEnvValue(env, 'GOOGLE_OAUTH_REFRESH_TOKEN');
 
   if (!hasUsableValue(clientId) || !hasUsableValue(clientSecret) || !hasUsableValue(refreshToken)) {
-    return hasUsableValue(directToken) ? directToken : '';
+    return !fresh && hasUsableValue(directToken) ? directToken : '';
   }
 
   const cacheKey = `oauth|${clientId}|${refreshToken.slice(-12)}`;
-  const cached = googleTokenCache.get(cacheKey);
+  const cached = fresh ? null : googleTokenCache.get(cacheKey);
   const nowSeconds = Math.floor(Date.now() / 1000);
   if (cached && cached.expiresAt - 90 > nowSeconds) {
     return cached.token;
@@ -213,6 +213,7 @@ export async function getGoogleOAuthAccessToken(env) {
   const tokenResponse = await safeJsonFetch(GOOGLE_TOKEN_URL, {
     method: 'POST',
     headers: FORM_HEADERS,
+    ...(fresh ? { redirect: 'error' } : {}),
     body: new URLSearchParams({
       client_id: clientId,
       client_secret: clientSecret,
@@ -226,10 +227,12 @@ export async function getGoogleOAuthAccessToken(env) {
   }
 
   const token = tokenResponse.body.access_token;
-  googleTokenCache.set(cacheKey, {
-    token,
-    expiresAt: nowSeconds + Number(tokenResponse.body.expires_in || 3600),
-  });
+  if (!fresh) {
+    googleTokenCache.set(cacheKey, {
+      token,
+      expiresAt: nowSeconds + Number(tokenResponse.body.expires_in || 3600),
+    });
+  }
   return token;
 }
 

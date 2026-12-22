@@ -8,6 +8,7 @@
   const offerInputs = { badge: byId('offer-badge'), title: byId('offer-name'), description: byId('offer-description') };
   const api = '/api/admin/';
   let snapshot = null;
+  let bookingDraft = null;
   let active = 'settings';
   let busy = false;
   let session = 0;
@@ -120,7 +121,7 @@
   }
 
   function hasUnsavedChanges() {
-    return pageDirty || offerEditor?.dirty || mediaEditor?.dirty || comparisonEditor?.dirty || mediaFormHasDraft() || comparisonFormHasDraft();
+    return bookingDraft !== null || pageDirty || offerEditor?.dirty || mediaEditor?.dirty || comparisonEditor?.dirty || mediaFormHasDraft() || comparisonFormHasDraft();
   }
 
   function updateGuard() {
@@ -185,6 +186,10 @@
     closeMediaEditor();
     closeComparisonEditor();
     snapshot = null;
+    bookingDraft = null;
+    byId('booking-settings').hidden = true;
+    byId('booking-current').textContent = '';
+    byId('booking-stage').value = 'entry';
     currentPage = null;
     pagesLoaded = false;
     pageConflict = false;
@@ -193,6 +198,7 @@
     closeOffer();
     setPageDirty(false);
     for (const id of ['settings-rows', 'priority-setting', 'offers-list', 'offer-section', 'page-fields', 'page-select', 'page-list', 'page-preview-fields', 'page-versions', 'media-list', 'media-page', 'comparison-list']) byId(id).replaceChildren();
+    byId('google-check-status')?.replaceChildren();
     byId('page-search').value = '';
     byId('page-field-search').value = '';
     byId('page-links').hidden = true;
@@ -263,6 +269,59 @@
     return label;
   }
 
+  const bookingStage = byId('booking-stage');
+  function renderBooking() {
+    const section = snapshot.settings.find(setting => setting.key === 'booking');
+    const current = snapshot.bookingStage;
+    const savedStep = [...bookingStage.options].find(option => option.value === current);
+    const panel = byId('booking-settings');
+    panel.hidden = !section || (!savedStep && current !== 'open');
+    if (panel.hidden) return;
+
+    const saved = byId('booking-current');
+    saved.dataset.stage = section.enabled ? current : 'hidden';
+    saved.textContent = (section.enabled ? 'Сейчас ' : 'После показа раздела ') +
+      (savedStep ? 'пауза перед шагом «' + savedStep.textContent + '»' : 'включён приём заявок');
+    byId('booking-hidden').hidden = section.enabled;
+
+    const selected = bookingDraft ?? current;
+    const open = selected === 'open';
+    byId('booking-open').checked = open;
+    byId('booking-pause').checked = !open;
+    byId('booking-step').hidden = open;
+    if (!open) bookingStage.value = selected;
+    byId('booking-effect').textContent = open
+      ? 'Все этапы доступны. Отправка заявки и предоплата зависят от подключения почты и платёжного сервиса.'
+      : bookingStage.selectedOptions[0].dataset.effect;
+    byId('booking-draft').textContent = bookingDraft ? 'Изменения не сохранены' : '';
+    byId('booking-save').disabled = !bookingDraft;
+    byId('booking-reset').hidden = !bookingDraft;
+    updateGuard();
+  }
+
+  byId('booking-settings').addEventListener('change', () => {
+    message('');
+    const stage = byId('booking-open').checked ? 'open' : bookingStage.value;
+    bookingDraft = stage === snapshot.bookingStage ? null : stage;
+    renderBooking();
+  });
+  byId('booking-reset').addEventListener('click', () => {
+    bookingDraft = null;
+    renderBooking();
+    byId(snapshot.bookingStage === 'open' ? 'booking-open' : 'booking-pause').focus();
+  });
+  byId('booking-save').addEventListener('click', () => {
+    if (bookingDraft) saveSetting({ bookingStage: bookingDraft }, 'Онлайн-запись', bookingDraft === 'open' ? 'booking-open' : 'booking-pause');
+  });
+  byId('booking-visibility').addEventListener('click', () => {
+    byId('search').value = '';
+    byId('filter').value = 'all';
+    renderSettings();
+    const control = document.querySelector('[data-focus-key="setting:booking"]');
+    control.focus({ preventScroll: true });
+    control.scrollIntoView({ block: 'center' });
+  });
+
   function renderSettings() {
     const query = byId('search').value.trim().toLocaleLowerCase('ru');
     const filter = byId('filter').value;
@@ -272,13 +331,14 @@
     priority.replaceChildren();
     for (const setting of snapshot.settings) {
       if (filter !== 'all' && setting.enabled !== (filter === 'on')) continue;
-      if (![setting.label, setting.group, setting.description].join(' ').toLocaleLowerCase('ru').includes(query)) continue;
-      const control = toggleControl(setting.label, setting.enabled, setting.editable, enabled => {
-        saveSetting({ key: setting.key, enabled }, setting.label, 'setting:' + setting.key);
+      const label = setting.key === 'booking' ? 'Показывать раздел «Онлайн-запись»' : setting.label;
+      if (![label, setting.group, setting.description].join(' ').toLocaleLowerCase('ru').includes(query)) continue;
+      const control = toggleControl(label, setting.enabled, setting.editable, enabled => {
+        saveSetting({ key: setting.key, enabled }, label, 'setting:' + setting.key);
       }, 'setting:' + setting.key);
       const pinned = setting.key === 'promotions' && !query && filter === 'all';
       const name = element(pinned ? 'div' : 'td');
-      name.append(element('span', setting.label, 'field-title'), element('span', setting.description, 'detail'));
+      name.append(element('span', label, 'field-title'), element('span', setting.description, 'detail'));
       if (pinned) {
         priority.replaceChildren(name, control);
         priority.hidden = false;
@@ -337,7 +397,9 @@
   byId('material-save').onclick = () => saveSetting({ matte: Number(materialLevel.value) }, 'Материал', 'material');
 
   function applySnapshot(next) {
+    if (next.bookingStage !== snapshot?.bookingStage) bookingDraft = null;
     snapshot = next;
+    renderBooking();
     materialLevel.value = next.matte;
     previewMaterial();
     renderSettings();
@@ -351,6 +413,18 @@
 
   async function saveSetting(change, label, focusKey) {
     if (busy || !snapshot) return;
+    const showingBooking = change.key === 'booking' && change.enabled;
+    if (change.bookingStage === 'open' || (showingBooking && snapshot.bookingStage === 'open')) {
+      if (showingBooking) renderSettings();
+      const hidden = !snapshot.settings.find(setting => setting.key === 'booking')?.enabled;
+      const question = hidden && !showingBooking
+        ? 'Когда вы покажете раздел, клиенты смогут отправлять заявки и переходить к предоплате при подключённых сервисах.'
+        : 'Клиенты смогут отправлять заявки и переходить к предоплате при подключённых сервисах. Продолжить?';
+      if (!await confirmDiscard(question, { title: 'Включить приём заявок?', stay: 'Отмена', action: 'Включить' })) {
+        restoreFocus(focusKey);
+        return;
+      }
+    }
     setBusy(true);
     message('Сохраняем…');
     try {
@@ -435,6 +509,31 @@
     message('');
     if (view === 'pages' && !pagesLoaded) loadPages();
     if (view === 'media') loadMedia();
+  });
+  byId('google-check')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    if (busy) return;
+    button.disabled = true;
+    message('Проверяем подключение…', false, 'google-check-status');
+    const labels = {
+      ok: 'доступ есть',
+      not_checked: 'не проверено',
+      not_configured: 'не настроено',
+      refresh_failed: 'не удалось обновить авторизацию',
+      access_denied: 'нет доступа',
+      not_found: 'ресурс не найден',
+      unavailable: 'временно недоступно',
+    };
+    try {
+      const { ok, checks } = await request('google-integration-check', 'POST');
+      const report = [['Авторизация Google', 'oauth'], ['Таблица', 'sheets'], ['Календарь', 'calendar']]
+        .map(([label, key]) => label + ': ' + (labels[checks[key]] || 'неизвестно')).join('. ');
+      if (!byId('console').hidden) message(report + '.', !ok, 'google-check-status');
+    } catch (error) {
+      if (!byId('console').hidden) message(problem(error), true, 'google-check-status');
+    } finally {
+      button.disabled = false;
+    }
   });
   byId('retry').addEventListener('click', start);
   byId('search').addEventListener('input', renderSettings);

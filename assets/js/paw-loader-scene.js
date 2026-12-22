@@ -257,21 +257,39 @@
       }
       // Project each pose around the toes. A planar transform keeps WebKit's
       // compositor from stretching the receding sprite during interpolation.
-      const liftDepth = foot.height * (reduced ? .24 : .88);
-      const pitch = (reduced ? 18 : 46) * Math.PI / 180;
-      const movement = (advance, lift = 0, tilt = 0, scaleX = 1, scaleY = 1) => {
+      const liftDepth = foot.height * (reduced ? .24 : foot.front ? .83 : .92);
+      const pitch = (reduced ? 18 : foot.front ? 42 : 46) * Math.PI / 180;
+      const movement = (advance, lift = 0, tilt = 0, scaleX = 1, scaleY = 1, turn = 0) => {
         const distanceScale = 280 / (280 + liftDepth * lift);
         return transform(foot, start.x + (target.x - start.x) * advance,
-          start.y + (target.y - start.y) * advance, start.angle,
+          start.y + (target.y - start.y) * advance, start.angle + turn,
           distanceScale * scaleX, distanceScale * Math.cos(pitch * tilt) * scaleY);
       };
+      // One smooth transfer from toe-off to placement. Sample it once per
+      // step so the compositor never restarts easing midway through a swing.
+      const swing = (offset, lift, tilt) => {
+        const t = (offset - .04) / (.225 - .04);
+        const advance = t * t * (3 - 2 * t);
+        const turn = -foot.side * (reduced ? 1 : foot.front ? 4 : 2) * Math.sin(Math.PI * advance);
+        return {
+          transform: movement(advance, lift, tilt, 1 - .02 * lift, 1 - (reduced ? .02 : .04) * lift, turn),
+          opacity: 1 - (reduced ? .04 : .12) * lift, offset,
+        };
+      };
       const animation = animate(foot.node, [
-        { transform: movement(0), opacity: 1, offset: 0, easing: 'ease-out' },
-        { transform: movement(0, 0, .75), opacity: 1, offset: .045, easing: 'ease-in' },
-        { transform: movement(0, .34, 1, .99, .98), opacity: reduced ? .98 : .94, offset: .08, easing: 'ease-in' },
-        { transform: movement(.50, 1, .75, .98, reduced ? .98 : .95), opacity: reduced ? .96 : .88, offset: .14 },
-        { transform: movement(.92, .58, .44, .99, .98), opacity: reduced ? .98 : .93, offset: .195, easing: 'ease-out' },
-        { transform: movement(1, .20, .23, .99), opacity: .99, offset: .225, easing: 'ease-in' },
+        { transform: movement(0), opacity: 1, offset: 0, easing: 'ease-in' },
+        { transform: movement(0, 0, .78), opacity: 1, offset: .03 },
+        swing(.04, .08, .89),
+        swing(.06, .32, 1),
+        swing(.08, .59, .98),
+        swing(.10, .81, .94),
+        swing(.12, .95, .88),
+        swing(.14, 1, .81),
+        swing(.16, .94, .72),
+        swing(.18, .77, .60),
+        swing(.20, .51, .46),
+        swing(.215, .31, .33),
+        swing(.225, .18, .23),
         { transform: movement(1, 0, 0, 1.012, .995), opacity: 1, offset: .25, easing: 'ease-out' },
         { transform: movement(1), opacity: 1, offset: .285 },
         { transform: movement(1), opacity: 1, offset: 1 },

@@ -209,6 +209,9 @@ function enhanceSiteSelect(select) {
   }
 
   let hasBreedDraft = false;
+  const previewBreed = value => {
+    select.dispatchEvent(new CustomEvent('site-select:preview', { detail: value }));
+  };
   let firstBreedEdit = null;
   const restoreBreedValue = () => {
     hasBreedDraft = false;
@@ -231,6 +234,7 @@ function enhanceSiteSelect(select) {
     if (bookingSearch && wasOpen) {
       bookingSearch.dispatchEvent(new Event('site-select:clear-search'));
       restoreBreedValue();
+      previewBreed(select.value);
     }
   };
 
@@ -332,6 +336,10 @@ function enhanceSiteSelect(select) {
     getMenuScrollport().scrollTop = 0;
   }, Boolean(bookingSearch));
   if (bookingSearch) {
+    optionList.addEventListener('pointerover', event => {
+      const option = event.target.closest('.site-select__option');
+      if (option && !option.hidden && option.dataset.value) previewBreed(option.dataset.value);
+    });
     bookingSearch.addEventListener('compositionstart', () => {
       if (!hasBreedDraft) bookingSearch.value = '';
     });
@@ -393,6 +401,12 @@ function enhanceSiteSelect(select) {
       }
     });
     filterOptions();
+    if (bookingSearch) {
+      // The confirmed native option can be hidden while filtering. Preview the
+      // first visible match without committing it or changing the quote.
+      const searching = !menu.hidden && hasBreedDraft && bookingSearch.value.trim();
+      previewBreed(searching ? optionList.querySelector('[data-value]:not([hidden])')?.dataset.value : select.value);
+    }
     if (wrapper.classList.contains('is-open')) {
       requestAnimationFrame(() => {
         positionMenu();
@@ -439,6 +453,8 @@ function enhanceSiteSelect(select) {
   };
 
   trigger.addEventListener('click', () => {
+    // WebKit can leave focus on the page after a tap, so Escape misses the open list.
+    if (!searchInput && document.activeElement !== trigger) focusTrigger();
     wrapper.classList.contains('is-open') ? closeMenu() : openMenu(!bookingSearch);
   });
 
@@ -477,6 +493,7 @@ function enhanceSiteSelect(select) {
 
   const focusMenuOption = option => {
     if (!option) return;
+    if (bookingSearch) previewBreed(option.dataset.value);
     if (bookingSearch && document.activeElement === bookingSearch) {
       optionList.querySelector('[data-search-active]')?.removeAttribute('data-search-active');
       option.setAttribute('data-search-active', '');

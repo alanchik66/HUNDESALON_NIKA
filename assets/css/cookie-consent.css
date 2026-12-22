@@ -6,10 +6,16 @@
   /* Keep consent controls above the floating help launcher. */
   z-index: 2147483000;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 30%);
   gap: 18px;
   align-items: center;
-  width: min(720px, calc(100vw - 28px));
+  box-sizing: border-box;
+  width: min(720px, calc(100vw - 2 * clamp(14px, 3vw, 34px)));
+  max-height: calc(100vh - 2 * clamp(14px, 3vw, 34px));
+  max-height: calc(100dvh - 2 * clamp(14px, 3vw, 34px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   padding: 18px;
   color: #fff7e8;
   background:
@@ -25,8 +31,30 @@
   animation: cookieConsentIn 260ms ease both;
 }
 
-.cookie-consent--leaving {
-  animation: cookieConsentOut 220ms ease both;
+.cookie-consent-settings {
+  display: block;
+  max-width: 100%;
+  min-height: 44px;
+  margin-inline: auto;
+  padding: 0.35em 0.8em;
+  font: inherit;
+  font-size: max(1em, 14px);
+  color: var(--accent-gold, #f4d28b);
+  text-decoration: underline;
+  text-underline-offset: 0.23em;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+body.light .cookie-consent-settings {
+  color: var(--soft-link, #5f4419);
+}
+
+.cookie-consent__body a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
 }
 
 /* Keep active dialogs unobstructed; the pending choice returns on close. */
@@ -56,15 +84,13 @@ body.header-weather-expanded .cookie-consent {
 }
 
 .cookie-consent__actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
   gap: 10px;
-  justify-content: flex-end;
 }
 
 .cookie-consent__btn {
-  min-height: 42px;
-  padding: 0 18px;
+  min-height: 44px;
+  padding: 8px 12px;
   color: #12110d;
   cursor: pointer;
   background: linear-gradient(135deg, #f7dfa2, #c99b42);
@@ -74,14 +100,58 @@ body.header-weather-expanded .cookie-consent {
   text-shadow: var(--text-vol-pill);
 }
 
-.cookie-consent__btn--ghost {
-  color: #f6dfad;
-  background: rgba(255, 255, 255, 0.06);
+.cookie-consent-settings:focus-visible,
+.cookie-consent__body a:focus-visible,
+.cookie-consent__btn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
 }
 
 .cookie-consent__btn:focus-visible {
-  outline: 2px solid #f7dfa2;
-  outline-offset: 3px;
+  outline-color: #f7dfa2;
+}
+
+body.light .cookie-consent {
+  color: var(--soft-ink);
+  font-family: var(--soft-font);
+  background: var(--soft-surface);
+  border-color: transparent;
+  border-radius: 1.65rem;
+  box-shadow: var(--soft-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+body.light .cookie-consent__body strong {
+  color: var(--soft-ink);
+}
+
+body.light .cookie-consent__body p {
+  color: var(--soft-muted);
+}
+
+/* Give both consent choices the same visual weight. */
+body.light .cookie-consent__btn {
+  min-height: 44px;
+  color: var(--soft-ink);
+  font-family: inherit;
+  font-weight: 600;
+  background: var(--soft-surface);
+  border-color: transparent;
+  border-radius: 2rem;
+  box-shadow: var(--soft-control);
+}
+
+body.light .cookie-consent__btn:focus-visible {
+  outline-color: var(--soft-link);
+}
+
+body.light .cookie-consent__btn:is(:hover, :focus-visible) {
+  background: var(--soft-fill);
+}
+
+body.light .cookie-consent__btn:active {
+  box-shadow: var(--soft-inset);
 }
 
 @keyframes cookieConsentIn {
@@ -95,23 +165,14 @@ body.header-weather-expanded .cookie-consent {
   }
 }
 
-@keyframes cookieConsentOut {
-  to {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-}
-
 @media (width <= 680px) {
   .cookie-consent {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 14px;
   }
 
   .cookie-consent__actions {
-    justify-content: stretch;
-  }
-
-  .cookie-consent__btn {
-    flex: 1 1 160px;
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   }
 }

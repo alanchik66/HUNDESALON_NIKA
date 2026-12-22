@@ -96,12 +96,33 @@ export function createNavPlasma() {
   const now = () => performance.now();
 
 
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) startTouchLoop();
-  });
+  // The full mobile weather curtain covers the navigation. Pausing CSS alone
+  // leaves both SMIL turbulence and the JS touch highlights running underneath.
+  const compact = window.matchMedia('(max-width: 900px)');
+  const filters = document.getElementById('plasma-filters');
+  let suspended = false;
+  function syncPlasmaVisibility() {
+    const covered = compact.matches && document.body.classList.contains('header-weather-expanded');
+    const pause = document.hidden || covered;
+    if (pause === suspended) return;
+    suspended = pause;
+    if (pause) {
+      if (touchRaf) cancelAnimationFrame(touchRaf);
+      touchRaf = 0;
+      filters?.pauseAnimations?.();
+    } else {
+      filters?.unpauseAnimations?.();
+      if (allTouchPoints.length) startTouchLoop();
+    }
+  }
+  document.addEventListener('visibilitychange', syncPlasmaVisibility);
+  window.addEventListener('site-shell:weather-toggle', syncPlasmaVisibility);
+  window.addEventListener('site-shell:weather-ready', syncPlasmaVisibility);
+  compact.addEventListener?.('change', syncPlasmaVisibility);
+  syncPlasmaVisibility();
 
   function tickTouches(ts) {
-    if (document.hidden) {
+    if (suspended || document.hidden) {
       touchRaf = 0;
       return;
     }
@@ -143,7 +164,7 @@ export function createNavPlasma() {
   }
 
   function startTouchLoop() {
-    if (!touchRaf) touchRaf = requestAnimationFrame(tickTouches);
+    if (!touchRaf && !suspended) touchRaf = requestAnimationFrame(tickTouches);
   }
 
   const removeTouchPoints = root => {

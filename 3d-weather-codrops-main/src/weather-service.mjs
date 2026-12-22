@@ -5,7 +5,7 @@
  * Existing dependency runtimes remain explicitly vendored build inputs.
  */
 import { n as e } from '../dist-widget/rolldown-runtime-CwX0HnDi.mjs';
-import { hasCompleteForecast, WEATHER_REFRESH_INTERVAL_MS, isCurrentWeatherFresh, parseWeatherCurrentTime } from './weather-lifecycle.mjs?v=20261201-weather-live-v1';
+import { hasCompleteForecast, WEATHER_REFRESH_INTERVAL_MS, isCurrentWeatherFresh, currentSatelliteFrames } from './weather-lifecycle.mjs?v=20261201-weather-live-v1';
 function t(e, t) {
   return function () {
     return e.apply(t, arguments);
@@ -2017,71 +2017,15 @@ function searchPlaceVariant(row, locale) {
   return { ...location, name, region, country, countryCode, label: parts.join(', '), query: parts.join(', ') };
 }
 
-const FORECAST_SEARCH_ADDRESS_TYPES = new Set(['house', 'building', 'address', 'street', 'road', 'poi']);
-const FORECAST_SEARCH_ADDRESS_KEYS = new Set(['addr', 'amenity', 'building', 'craft', 'highway', 'leisure', 'office', 'shop', 'tourism']);
-
-function isForecastSearchAddress(type, key) {
-  return FORECAST_SEARCH_ADDRESS_TYPES.has(type) || FORECAST_SEARCH_ADDRESS_KEYS.has(key);
-}
-
-var compiledWeatherConfiguration = {
-    BASE_URL: `./`,
-    DEV: !1,
-    MODE: `production`,
-    PROD: !0,
-    REACT_APP_WEATHER_API_KEY: ``,
-    SSR: !1,
-    VITE_API_BASE: `/api`,
-    VITE_USE_API_ROUTE: `true`,
-    VITE_WEATHER_API_BASE: `https://api.weatherapi.com/v1`,
-    VITE_WEATHER_API_KEY: ``,
-  },
-  un = compiledWeatherConfiguration.VITE_USE_API_ROUTE === `true`,
-  dn = compiledWeatherConfiguration.VITE_API_BASE || `/api`,
-  fn = compiledWeatherConfiguration.VITE_WEATHER_API_BASE || `https://api.weatherapi.com/v1`,
-  pn =
-    compiledWeatherConfiguration.VITE_WEATHER_API_KEY || compiledWeatherConfiguration.REACT_APP_WEATHER_API_KEY || ``,
-  mn = `https://geocoding-api.open-meteo.com/v1/search`,
-  hn = `https://geocoding-api.open-meteo.com/v1/reverse`,
-  gn = `https://api.open-meteo.com/v1/forecast`,
-  _n = `/reverse-geocode`,
+// Only first-party requests. Browser storage must not retain places or old provider responses.
+let memoryReading;
+const dn = '/api',
+  mn = '/api/weather?forecast_contract=four-day-v3&lookup=places',
+  _n = '/api/weather?forecast_contract=four-day-v3&lookup=reverse',
   yn = new Set([`ru`, `uk`, `de`, `en`]),
-  q = {
-    clearDay: `//cdn.weatherapi.com/weather/64x64/day/113.png`,
-    clearNight: `//cdn.weatherapi.com/weather/64x64/night/113.png`,
-    partlyCloudyDay: `//cdn.weatherapi.com/weather/64x64/day/116.png`,
-    partlyCloudyNight: `//cdn.weatherapi.com/weather/64x64/night/116.png`,
-    cloudyDay: `//cdn.weatherapi.com/weather/64x64/day/119.png`,
-    cloudyNight: `//cdn.weatherapi.com/weather/64x64/night/119.png`,
-    overcastDay: `//cdn.weatherapi.com/weather/64x64/day/122.png`,
-    overcastNight: `//cdn.weatherapi.com/weather/64x64/night/122.png`,
-    fogDay: `//cdn.weatherapi.com/weather/64x64/day/248.png`,
-    fogNight: `//cdn.weatherapi.com/weather/64x64/night/248.png`,
-    drizzleDay: `//cdn.weatherapi.com/weather/64x64/day/296.png`,
-    drizzleNight: `//cdn.weatherapi.com/weather/64x64/night/296.png`,
-    rainDay: `//cdn.weatherapi.com/weather/64x64/day/308.png`,
-    rainNight: `//cdn.weatherapi.com/weather/64x64/night/308.png`,
-    showerDay: `//cdn.weatherapi.com/weather/64x64/day/353.png`,
-    showerNight: `//cdn.weatherapi.com/weather/64x64/night/353.png`,
-    snowDay: `//cdn.weatherapi.com/weather/64x64/day/338.png`,
-    snowNight: `//cdn.weatherapi.com/weather/64x64/night/338.png`,
-    thunderDay: `//cdn.weatherapi.com/weather/64x64/day/389.png`,
-    thunderNight: `//cdn.weatherapi.com/weather/64x64/night/389.png`,
-  },
   bn = `Location not found. Please check your spelling and try again.`,
   xn = /^\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*$/,
   Sn = new Map(),
-  J = e => Math.round(Number(e || 0) * 10) / 10,
-  Y = e => J((Number(e || 0) * 9) / 5 + 32),
-  Cn = e => J(Number(e || 0) * 0.621371),
-  wn = e => J(Number(e || 0) * 0.621371),
-  Tn = e => J(Number(e || 0) * 0.0393701),
-  En = e => J(Number(e || 0) * 0.0295299830714),
-  Dn = e => {
-    let t = ((Number(e || 0) % 360) + 360) % 360,
-      n = [`N`, `NNE`, `NE`, `ENE`, `E`, `ESE`, `SE`, `SSE`, `S`, `SSW`, `SW`, `WSW`, `W`, `WNW`, `NW`, `NNW`];
-    return n[Math.round(t / 22.5) % n.length];
-  },
   X = (e = bn) => {
     let t = Error(e);
     return ((t.code = `LOCATION_NOT_FOUND`), t);
@@ -2145,7 +2089,7 @@ var compiledWeatherConfiguration = {
   Ln = async ({ latitude: e, longitude: t }, n = `en`) => {
     let r = Z(n),
       i = await axios.get(_n, {
-        params: { lat: e, lon: t, format: `jsonv2`, addressdetails: 1, zoom: 18, 'accept-language': r },
+        params: { lat: e.toFixed(2), lon: t.toFixed(2), format: `jsonv2`, addressdetails: 1, zoom: 18, 'accept-language': r },
         headers: { Accept: `application/json` },
         timeout: 1e4,
       }),
@@ -2214,55 +2158,6 @@ var compiledWeatherConfiguration = {
     if (a) Sn.set(i, a);
     return o;
   },
-  Rn = e => (e ? e.replace(`T`, ` `) : ``),
-  zn = e => {
-    let t = Date.parse(e);
-    return Math.floor(Number.isNaN(t) ? Date.now() / 1e3 : t / 1e3);
-  },
-  Bn = (e, t) => {
-    let n = Number(t) === 1;
-    return e === 0
-      ? { text: `Clear sky`, icon: n ? q.clearDay : q.clearNight, code: 1e3 }
-      : e === 1
-        ? { text: `Mainly clear`, icon: n ? q.partlyCloudyDay : q.partlyCloudyNight, code: 1e3 }
-        : e === 2
-          ? { text: `Partly cloudy`, icon: n ? q.partlyCloudyDay : q.partlyCloudyNight, code: 1003 }
-          : e === 3
-            ? { text: `Overcast`, icon: n ? q.overcastDay : q.overcastNight, code: 1009 }
-            : [45, 48].includes(e)
-              ? { text: `Fog`, icon: n ? q.fogDay : q.fogNight, code: 1030 }
-              : [51, 53, 55, 56, 57].includes(e)
-                ? { text: `Drizzle`, icon: n ? q.drizzleDay : q.drizzleNight, code: 1153 }
-                : [61, 63, 65, 66, 67].includes(e)
-                  ? { text: `Rain`, icon: n ? q.rainDay : q.rainNight, code: 1183 }
-                  : [80, 81, 82].includes(e)
-                    ? { text: `Rain showers`, icon: n ? q.showerDay : q.showerNight, code: 1240 }
-                    : [71, 73, 75, 77, 85, 86].includes(e)
-                      ? { text: `Snow`, icon: n ? q.snowDay : q.snowNight, code: 1210 }
-                      : [96, 99].includes(e)
-                        ? { text: `Thunderstorm with hail`, icon: n ? q.thunderDay : q.thunderNight, code: e === 99 ? 1276 : 1273 }
-                      : [95, 97].includes(e)
-                        ? { text: `Thunderstorm`, icon: n ? q.thunderDay : q.thunderNight, code: 1273 }
-                        : { text: `Cloudy`, icon: n ? q.cloudyDay : q.cloudyNight, code: 1006 };
-  },
-  Vn = async (e, t = `en`) => {
-    let n = Z(t),
-      r = (await axios.get(mn, { params: { name: e, count: 1, language: n, format: `json` }, timeout: 1e4 })).data
-        ?.results?.[0];
-    if (!r) throw X();
-    return {
-      latitude: r.latitude,
-      longitude: r.longitude,
-      name: r.name,
-      region: r.admin1 || r.admin2 || ``,
-      country: r.country || ``,
-      countryCode: r.country_code || ``,
-      timezone: r.timezone || ``,
-    };
-  },
-  pn_search = `https://photon.komoot.io/api/`,
-  _n_search = `https://nominatim.openstreetmap.org/search`,
-  _ua_search = `HUNDESALON-NIKA/1.0 (https://hundesalon-nika.com; weather-search)`,
   _searchAliasMap = new Map([
     [`гавайи`, `Hawaii, United States`],
     [`гавайи остроа`, `Hawaii, United States`],
@@ -2309,10 +2204,6 @@ var compiledWeatherConfiguration = {
       .normalize('NFC')
       .replace(/\s*,\s*/g, ', ')
       .replace(/\s+/g, ` `),
-  _searchLanguages = e => {
-    let t = Z(e);
-    return Array.from(new Set([t, `en`, `de`, ``]));
-  },
   _dedupeSearchResults = rows => {
     const result = [], byProvider = new Map(), byCoordinate = new Map();
     for (const row of rows) {
@@ -2335,7 +2226,7 @@ var compiledWeatherConfiguration = {
     }
     return result;
   },
-  _mapOpenMeteoSearchRow = (e, t) => {
+  _mapPlace = (e, t) => {
     const latitude = coordinateNumber(e?.latitude, 90), longitude = coordinateNumber(e?.longitude, 180);
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
     return {
@@ -2359,107 +2250,10 @@ var compiledWeatherConfiguration = {
       }),
     };
   },
-  _mapPhotonSearchRow = e => {
-    let t = e?.properties || {},
-      n = coordinateNumber(e?.geometry?.coordinates?.[1], 90),
-      r = coordinateNumber(e?.geometry?.coordinates?.[0], 180);
-    if (!Number.isFinite(n) || !Number.isFinite(r) || isForecastSearchAddress(t.type, t.osm_key)) return null;
-    let i = t.name || t.city || t.county || t.state || ``,
-      a = t.state || t.county || t.district || ``,
-      o = t.country || ``;
-    return {
-      id: `${n},${r}`,
-      providerId: t.osm_id && t.osm_type ? `osm:${String(t.osm_type).toLowerCase().slice(0, 1)}:${t.osm_id}` : '',
-      featureType: t.osm_value || t.type || '',
-      name: i,
-      region: a,
-      country: o,
-      countryCode: String(t.countrycode || ``)
-        .trim()
-        .toUpperCase(),
-      timezone: ``,
-      latitude: n,
-      longitude: r,
-      label: [i, a, o].filter(Boolean).join(`, `),
-      query: [i, a, o].filter(Boolean).join(`, `),
-    };
-  },
-  _mapNominatimSearchRow = e => {
-    let t = e?.address || {},
-      n = coordinateNumber(e?.lat, 90),
-      r = coordinateNumber(e?.lon, 180);
-    if (!Number.isFinite(n) || !Number.isFinite(r) ||
-      isForecastSearchAddress(e?.addresstype || e?.type, e?.category || e?.class)) return null;
-    let i = Q(
-        e?.name,
-        t.name,
-        t.city,
-        t.town,
-        t.village,
-        t.municipality,
-        t.county,
-        t.state,
-        t.region,
-        e?.display_name?.split(`,`)?.[0]
-      ),
-      a = Q(t.state, t.region, t.state_district, t.county, t.municipality),
-      o = Q(t.country);
-    return {
-      id: `${n},${r}`,
-      providerId: e?.osm_id && e?.osm_type ? `osm:${String(e.osm_type).toLowerCase().slice(0, 1)}:${e.osm_id}` : '',
-      featureType: e?.addresstype || e?.type || '',
-      name: i || ``,
-      region: a || ``,
-      country: o || ``,
-      countryCode: String(t.country_code || ``)
-        .trim()
-        .toUpperCase(),
-      timezone: ``,
-      latitude: n,
-      longitude: r,
-      label: [i, a, o].filter(Boolean).join(`, `),
-      query: [i, a, o].filter(Boolean).join(`, `),
-    };
-  },
-  _fetchOpenMeteoSearch = async (query, locale) => {
-    const results = [];
-    const needsLatinVariant = locale === 'de' || locale === 'en';
-    for (const language of _searchLanguages(locale)) {
-      const params = { name: query, count: 12, format: 'json' };
-      if (language) params.language = language;
-      try {
-        const response = await axios.get(mn, { params, timeout: 1e4 });
-        for (const result of response.data?.results || []) {
-          const row = _mapOpenMeteoSearchRow(result, query);
-          if (row) results.push(row);
-        }
-        if (results.length && (!needsLatinVariant || _dedupeSearchResults(results).every(place =>
-          ['name', 'region'].every(field => !place.variants.some(variant => SEARCH_CYRILLIC.test(variant[field] || '')) ||
-            place.variants.some(variant => isLatinSearchText(variant[field])))))) break;
-      } catch {}
-    }
-    return results;
-  },
-  _fetchPhotonSearch = async (e, t) => {
-    try {
-      let n = await axios.get(pn_search, { params: { q: e, limit: 12, lang: Z(t) }, timeout: 1e4 });
-      return (n.data?.features || []).map(_mapPhotonSearchRow).filter(Boolean);
-    } catch {
-      return [];
-    }
-  },
-  _fetchNominatimSearch = async (e, t) => {
-    try {
-      let n = Z(t),
-        r = await axios.get(_n_search, {
-          params: { q: e, format: `jsonv2`, addressdetails: 1, limit: 12, 'accept-language': n + ',en,de' },
-          headers: { Accept: `application/json` },
-          timeout: 1e4,
-        });
-      return (Array.isArray(r.data) ? r.data : []).map(_mapNominatimSearchRow).filter(Boolean);
-    } catch {
-      return [];
-    }
+  _localPlaces = async (query, locale) => {
+    const params = { name: query, language: Z(locale) };
+    const response = await axios.get(mn, { params, timeout: 8000 });
+    return (response.data?.results || []).map(place => _mapPlace(place, query)).filter(Boolean);
   },
   _rankSearchResults = (rows, query, alias, locale) => {
     const queryKey = _normSearchKey(query);
@@ -2486,7 +2280,7 @@ var compiledWeatherConfiguration = {
         ? e.explicitMeta
         : $({ latitude: e.explicitMeta.latitude, longitude: e.explicitMeta.longitude }, t);
     let n = Fn(e.query);
-    return n ? $(n, t) : Vn(e.query, t);
+    return n ? $(n, t) : (await _localPlaces(e.query, t))[0];
   },
   Un = (e, t, selected = false) =>
     !e?.location || !t
@@ -2516,176 +2310,10 @@ var compiledWeatherConfiguration = {
       return e;
     }
   },
-  Gn = (e, t) => {
-    const temperature = value => (typeof value === 'number' || (typeof value === 'string' && value.trim())) && Number.isFinite(Number(value)) ? Number(value) : null;
-    const weatherCode = temperature(e.weather_code?.[t]);
-    const gustKph = temperature(e.wind_gusts_10m_max?.[t]);
-    let n = temperature(e.temperature_2m_max?.[t]),
-      r = temperature(e.temperature_2m_min?.[t]),
-      i = n === null || r === null ? null : J((n + r) / 2),
-      a = Number(e.precipitation_sum?.[t] ?? 0),
-      o = Number(e.snowfall_sum?.[t] ?? 0),
-      s = temperature(e.wind_speed_10m_max?.[t]),
-      c = Number(e.uv_index_max?.[t] ?? 0),
-      l = Number(e.precipitation_probability_max?.[t] ?? 0),
-      u = weatherCode === null ? { text: '', code: null, icon: '' } : Bn(weatherCode, 1);
-    return {
-      date: e.time?.[t] || '',
-      date_epoch: e.time?.[t] ? zn(`${e.time[t]}T12:00`) : null,
-      day: {
-        maxtemp_c: n === null ? null : J(n),
-        maxtemp_f: n === null ? null : Y(n),
-        mintemp_c: r === null ? null : J(r),
-        mintemp_f: r === null ? null : Y(r),
-        avgtemp_c: i,
-        avgtemp_f: i === null ? null : Y(i),
-        maxwind_mph: s === null ? null : Cn(s),
-        maxwind_kph: s === null ? null : J(s),
-        gust_mph: gustKph === null ? null : Cn(gustKph),
-        gust_kph: gustKph === null ? null : J(gustKph),
-        totalprecip_mm: J(a),
-        totalprecip_in: Tn(a),
-        totalsnow_cm: J(o),
-        avgvis_km: null,
-        avgvis_miles: null,
-        avghumidity: null,
-        daily_will_it_rain: +(l > 0),
-        daily_chance_of_rain: Math.round(l),
-        daily_will_it_snow: +(o > 0),
-        daily_chance_of_snow: o > 0 ? Math.max(Math.round(l), 1) : 0,
-        weatherCode,
-        condition: u,
-        uv: J(c),
-      },
-    };
-  },
-  Kn = (e, t, n) => {
-    const r = n.current || {};
-    const validAt = parseWeatherCurrentTime(r.time, n.utc_offset_seconds);
-    const numeric = value => (typeof value === 'number' || typeof value === 'string' && value.trim() !== '') && Number.isFinite(Number(value));
-    if (validAt === null || !numeric(r.temperature_2m) || !numeric(r.weather_code)) throw Error('Invalid current weather observation.');
-    const precipitation = numeric(r.precipitation) && Number(r.precipitation) >= 0 ? Number(r.precipitation) : null;
-    const interval = numeric(r.interval) ? Number(r.interval) : null;
-    const precipitationIntervalSeconds = Number.isInteger(interval) && interval > 0 && interval <= 3600 ? interval : null;
-    const rate = precipitation !== null && precipitationIntervalSeconds !== null ? precipitation * (3600 / precipitationIntervalSeconds) : null;
-    let i = n.daily || {},
-      a = Number(r.is_day ?? 1),
-      o = Number(r.temperature_2m ?? 0),
-      s = numeric(r.apparent_temperature) ? Number(r.apparent_temperature) : null,
-      c = numeric(r.wind_speed_10m) ? Number(r.wind_speed_10m) : null,
-      l = numeric(r.wind_gusts_10m) ? Number(r.wind_gusts_10m) : null,
-      u = numeric(r.visibility) ? Number(r.visibility) / 1e3 : null,
-      d = numeric(r.pressure_msl) ? Number(r.pressure_msl) : null,
-      f = numeric(r.relative_humidity_2m) ? Number(r.relative_humidity_2m) : null,
-      p = r.cloud_cover == null || !Number.isFinite(Number(r.cloud_cover)) ? null : Number(r.cloud_cover),
-      m = Number(r.precipitation ?? 0),
-      h = Bn(Number(r.weather_code), a),
-      g = r.time,
-      _ = Array.from({ length: Math.min(i.time?.length || 0, 4) }, (e, t) => Gn(i, t)),
-      v = _[0]?.day;
-    return (
-      {
-        location: {
-          name: t.name || e,
-          region: t.region || n.timezone || ``,
-          country: t.country || ``,
-          country_code: t.countryCode || ``,
-          lat: t.latitude,
-          lon: t.longitude,
-          tz_id: n.timezone || t.timezone || ``,
-          localtime_epoch: Math.floor(validAt / 1000),
-          localtime: Rn(g),
-        },
-        current: {
-          last_updated_epoch: Math.floor(validAt / 1000),
-          last_updated: Rn(g),
-          temp_c: J(o),
-          temp_f: Y(o),
-          is_day: a,
-          condition: h,
-          wind_mph: c === null ? null : Cn(c),
-          wind_kph: c === null ? null : J(c),
-          wind_degree: Number(r.wind_direction_10m ?? 0),
-          wind_dir: Dn(r.wind_direction_10m ?? 0),
-          pressure_mb: d === null ? null : J(d),
-          pressure_in: d === null ? null : En(d),
-          precip_mm: J(m),
-          precip_in: Tn(m),
-          humidity: f === null ? null : Math.round(f),
-          cloud: p === null ? null : Math.round(p),
-          feelslike_c: s === null ? null : J(s),
-          feelslike_f: s === null ? null : Y(s),
-          vis_km: u === null ? null : J(u),
-          vis_miles: u === null ? null : wn(u),
-          uv: v?.uv ?? 0,
-          gust_mph: l === null ? null : Cn(l),
-          gust_kph: l === null ? null : J(l),
-        },
-        forecast: { forecastday: _ },
-        weatherMeta: { source: 'open-meteo', providerLabel: 'Open-Meteo', attributionUrl: 'https://open-meteo.com/',
-          weatherCode: Number(r.weather_code), precipitation, precipitationIntervalSeconds,
-          precipitationRateMmPerHour: Number.isFinite(rate) ? rate : null,
-          time: g, validAt, fetchedAt: Date.now(), timezone: n.timezone || t.timezone || '' },
-        cached: !1,
-      }
-    );
-  },
   qn = async (e, options = {}) => {
-    let t = (await axios.get(`${dn}/weather`, { params: { location: e, forecast_contract: `four-day-v3`, ...(options.timezone ? { timezone: options.timezone } : {}) },
+    let t = (await axios.get(`${dn}/weather`, { params: { location: e, lang: Z(options.locale), forecast_contract: `four-day-v3`, ...(options.timezone ? { timezone: options.timezone } : {}) },
       ...(options.forceRefresh ? { headers: { 'Cache-Control': 'no-cache' } } : {}), timeout: 15e3 })).data;
     return t?.rateLimited || t?.serviceUnavailable ? null : t;
-  },
-  Jn = async e =>
-    (
-      await axios.get(`${fn}/forecast.json`, {
-        params: {
-          key: pn,
-          q: e,
-          days: 4,
-          aqi: `no`,
-          alerts: `no`,
-        },
-        timeout: 1e4,
-      })
-    ).data,
-  Yn = async (e, t = {}) => {
-    let n = await Hn(e, Z(t.locale)),
-      r = await axios.get(gn, {
-        params: {
-          latitude: n.latitude,
-          longitude: n.longitude,
-          current: [
-            `temperature_2m`,
-            `relative_humidity_2m`,
-            `apparent_temperature`,
-            `is_day`,
-            `precipitation`,
-            `weather_code`,
-            `cloud_cover`,
-            `pressure_msl`,
-            `wind_speed_10m`,
-            `wind_direction_10m`,
-            `wind_gusts_10m`,
-            `visibility`,
-          ].join(`,`),
-          daily: [
-            `weather_code`,
-            `temperature_2m_max`,
-            `temperature_2m_min`,
-            `precipitation_sum`,
-            `precipitation_probability_max`,
-            `snowfall_sum`,
-            `wind_speed_10m_max`,
-            `wind_gusts_10m_max`,
-            `uv_index_max`,
-          ].join(`,`),
-          forecast_days: 4,
-          timezone: `auto`,
-        },
-        timeout: 1e4,
-      });
-    const location = e.explicitMeta?.name ? { latitude: n.latitude, longitude: n.longitude } : n;
-    return Kn(e.query, location, r.data);
   },
   weatherService = {
     formatPlaceName: formatSearchPlaceName,
@@ -2693,8 +2321,7 @@ var compiledWeatherConfiguration = {
       let n = Pn(e),
         r = n.query,
         i = Z(t.locale),
-        a = `hn_weather_resilience_v4:${i}:${r}`,
-        previousCacheKey = `hn_weather_resilience_v3:${i}:${r}`,
+        a = i + ':' + r,
         selected = e => n.explicitMeta?.name ? Un(e, n.explicitMeta, true) : e,
         o = (e, t = !1) => {
           if (!e?.data?.current || !e.data.location || !Array.isArray(e.data.forecast?.forecastday)) return null;
@@ -2702,31 +2329,23 @@ var compiledWeatherConfiguration = {
             r = Number(e.expiresAt),
             i = Number(e.savedAt);
           if (!Number.isFinite(i) || i > n || !hasCompleteForecast(e.data, i)) return null;
+          const data = currentSatelliteFrames(e.data, n);
+          // Ask for fresh frames first. Offline, keep the unaffected weather fields.
+          if (data !== e.data) return t && n - i < 7200000 ? selected(data) : null;
           if (Number.isFinite(r) && r > n && n - i < WEATHER_REFRESH_INTERVAL_MS &&
             isCurrentWeatherFresh(e.data, n) && hasCompleteForecast(e.data, n))
              return selected({ ...e.data, cached: true, fromCache: true, stale: false, cacheSavedAt: i });
-           if (t && Number.isFinite(i) && n - i < 1728e5) return selected(e.data);
+           if (t && Number.isFinite(i) && n - i < 7200000) return selected(e.data);
           return null;
         },
-        s = e => {
-          if (typeof localStorage > `u`) return null;
-          try {
-            let t = localStorage.getItem(a) ?? (e ? localStorage.getItem(previousCacheKey) : null);
-            if (!t) return null;
-            let n = JSON.parse(t);
-            return o(n, e);
-          } catch {
-            return null;
+        s = stale => memoryReading?.key === a ? o(memoryReading, stale) : null,
+        c = value => {
+          if (!isCurrentWeatherFresh(value, Date.now())) throw Error('Current weather timestamp is stale or invalid.');
+          const savedAt = Date.now();
+          if (!value.stale && hasCompleteForecast(value, savedAt)) {
+            memoryReading = { key: a, savedAt, expiresAt: savedAt + WEATHER_REFRESH_INTERVAL_MS, data: value };
           }
-        },
-        c = e => {
-          if (!isCurrentWeatherFresh(e, Date.now())) throw Error('Current weather timestamp is stale or invalid.');
-          // A partial response can update current readings without replacing the last complete forecast.
-           if (!e || e.stale || !hasCompleteForecast(e, Date.now()) || typeof localStorage > `u`) return selected(e);
-          try {
-            localStorage.setItem(a, JSON.stringify({ savedAt: Date.now(), expiresAt: Date.now() + WEATHER_REFRESH_INTERVAL_MS, data: e }));
-          } catch {}
-           return selected(e);
+          return selected(value);
         },
         l = s(!1),
         u = s(!0),
@@ -2743,72 +2362,29 @@ var compiledWeatherConfiguration = {
           }
           return null;
         },
-        f = async () => {
-          let e;
-          for (let t = 0; t < 3; t++)
-            try {
-              return await Yn(n, { locale: i });
-            } catch (n) {
-              if (((e = n), !kn(n) || t === 2)) break;
-              await new Promise(e => setTimeout(e, 350 * (t + 1)));
-            }
-          throw e;
+        load = async () => {
+          const point = Fn(r);
+          const query = point ? point.latitude.toFixed(2) + ',' + point.longitude.toFixed(2) : r;
+          const response = await qn(query, { ...t, timezone: n.explicitMeta?.timezone || '' });
+          if (!response) throw Error('Weather temporarily unavailable');
+          return c(await Wn(response, n, i));
         };
       if (l && !t.forceRefresh) return l;
-      if (un)
-        try {
-          let e = await qn(r, { ...t, timezone: n.explicitMeta?.timezone || `` });
-          if (e) return c(await Wn(e, n, i));
-        } catch (e) {
-          if (On(e)) {
-            let t = d(e);
-            if (t) return t;
-            throw e.response?.data?.error ? Error(e.response.data.error) : X();
-          }
-          if (!kn(e)) {
-            let t = d(e);
-            if (t) return t;
-            throw e;
-          }
-        }
-      if (pn)
-        try {
-          return c(await Wn(await Jn(r), n, i));
-        } catch (e) {
-          if (On(e)) {
-            let t = d(e);
-            if (t) return t;
-            throw e.response?.data?.error ? Error(e.response.data.error) : X();
-          }
-          if (!kn(e)) {
-            let t = d(e);
-            if (t) return t;
-            throw e;
-          }
-        }
       try {
-        return c(await f());
-      } catch (e) {
-        let t = d(e);
-        if (t) return t;
-        throw On(e)
-          ? X()
-          : e.response?.data?.reason
-            ? Error(e.response.data.reason)
-            : Error(`Unable to load weather data right now.`);
+        return await load();
+      } catch (error) {
+        const previous = d(error);
+        if (previous) return previous;
+        throw error;
       }
     },
+    forgetLocation: () => { memoryReading = undefined; Sn.clear(); },
     searchLocations: async (e, t = {}) => {
       const query = Nn(e), locale = Z(t.locale), alias = _searchAliasMap.get(_normSearchKey(query));
       const queries = new Map([query, alias].filter(Boolean).map(value => [_normSearchKey(value), value]));
       const rows = [];
-      for (const [key, value] of queries) {
-        const results = await _fetchOpenMeteoSearch(value, locale);
-        if (_dedupeSearchResults(results).length < 6 || (alias && key === _normSearchKey(alias))) {
-          results.push(...await _fetchPhotonSearch(value, locale));
-        }
-        if (_dedupeSearchResults(results).length < 4) results.push(...await _fetchNominatimSearch(value, locale));
-        rows.push(...results);
+      for (const value of queries.values()) {
+        rows.push(...await _localPlaces(value, locale));
       }
       return _rankSearchResults(_dedupeSearchResults(rows), query, alias, locale).slice(0, 12);
     },
@@ -2826,7 +2402,7 @@ var compiledWeatherConfiguration = {
           e => {
             t(e);
           },
-          { enableHighAccuracy: !0, timeout: 1e4, maximumAge: 0 }
+          { enableHighAccuracy: false, timeout: 1e4, maximumAge: 0 }
         );
       }),
   },

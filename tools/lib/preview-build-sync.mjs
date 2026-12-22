@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -56,6 +57,7 @@ export async function createPreviewBuildSync({ root, output, journal, localOnly 
   let observation;
   let observedAt = 0;
   let nextVerification = 0;
+  let nextWindCheck = 0;
   let nextRun = 0;
   let failures = 0;
   let active = false;
@@ -77,6 +79,23 @@ export async function createPreviewBuildSync({ root, output, journal, localOnly 
     }
   };
 
+  // Only a preview with a locally seeded wind cache opts into NOAA updates.
+  // Download outside the build, then activate the whole snapshot in one swap.
+  const previewInputs = async () => {
+    const input = await fingerprintPreviewBuildInputs(root);
+    const cache = await stat(path.join(sourceOutput, 'cloud-wind.json.gz')).catch(() => null);
+    if (!cache || !(await stat(path.join(root, 'tools/refresh-cloud-wind.mjs')).catch(() => null))) return input;
+    const now = Date.now();
+    if (now >= nextWindCheck && !stopping) {
+      nextWindCheck = now + 3600000;
+      void run('Wind refresh', ['tools/refresh-cloud-wind.mjs'])
+        .catch(() => report({ event: 'wind-refresh-unavailable' }));
+    }
+    if (now - cache.mtimeMs > 18 * 3600000 || now < cache.mtimeMs) return input;
+    const hash = createHash('sha256').update(input.fingerprint + ':wind:' + cache.mtimeMs + ':' + cache.size);
+    return { ...input, cloudWind: true, fingerprint: hash.digest('hex') };
+  };
+
   const build = async input => {
     const date = new Date().toISOString().slice(0, 10).replaceAll('-', '');
     const version = `${date}-prod-${input.gitRevision.slice(0, 12)}-${input.fingerprint.slice(0, 8)}`;
@@ -94,7 +113,10 @@ export async function createPreviewBuildSync({ root, output, journal, localOnly 
         HUNDESALON_PREVIEW_BUILD_ID: path.basename(workspace),
         DEPLOY_ASSET_VERSION: version,
       });
-      if (stopping || (await fingerprintPreviewBuildInputs(root)).fingerprint !== input.fingerprint) return false;
+      if (input.cloudWind) {
+        await run('Preview cloud wind', ['tools/refresh-cloud-wind.mjs', '--stage', path.basename(workspace)]);
+      }
+      if (stopping || (await previewInputs()).fingerprint !== input.fingerprint) return false;
       if ((await readFile(path.join(candidate, stamp), 'utf8')).trim() !== version ||
           !(await readFile(path.join(candidate, 'ru/index.html'), 'utf8')).includes(version)) {
         throw new Error('Preview candidate version does not match the build.');
@@ -121,7 +143,7 @@ export async function createPreviewBuildSync({ root, output, journal, localOnly 
     active = true;
     try {
       await mkdir(output, { recursive: true });
-      const input = await fingerprintPreviewBuildInputs(root);
+      const input = await previewInputs();
       if (observation !== input.fingerprint) {
         observation = input.fingerprint;
         observedAt = Date.now();

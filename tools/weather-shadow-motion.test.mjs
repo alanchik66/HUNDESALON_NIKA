@@ -9,16 +9,20 @@ import { mountNativeSunRecovery } from '../assets/js/header-weather-sun-recovery
 const styles = readFile(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8').then(source => {
   const pending = [parse(source, { ecmaVersion: 'latest', sourceType: 'script' })];
   const starfieldNames = new Set(['STARFIELD_FAINT', 'STARFIELD_BRIGHT']);
-  const starfieldLiterals = new Map();
+  const styleLiterals = new Map();
   let template;
   while (pending.length) {
     const node = pending.pop();
     if (node.type === 'VariableDeclarator' && node.id?.name === 'HEADER_WEATHER_TRANSPARENT_STYLES') {
       template = node.init;
+    } else if (node.type === 'VariableDeclarator' && node.id?.name === 'HEADER_WEATHER_SKY_BACKDROP_STYLES') {
+      assert.equal(node.init.type, 'TemplateLiteral');
+      assert.equal(node.init.expressions.length, 0);
+      styleLiterals.set(node.id.name, node.init.quasis[0].value.cooked);
     } else if (node.type === 'VariableDeclarator' && starfieldNames.has(node.id?.name)) {
       assert.equal(node.init?.type, 'Literal', `${node.id.name} must remain a literal CSS field`);
       assert.equal(typeof node.init.value, 'string');
-      starfieldLiterals.set(node.id.name, node.init.value);
+      styleLiterals.set(node.id.name, node.init.value);
     }
     for (const value of Object.values(node)) {
       if (Array.isArray(value)) pending.push(...value.filter(item => item?.type));
@@ -26,12 +30,12 @@ const styles = readFile(new URL('../assets/js/site-shell.js', import.meta.url), 
     }
   }
   assert.equal(template?.type, 'TemplateLiteral');
-  assert.equal(starfieldLiterals.size, starfieldNames.size);
+  assert.equal(styleLiterals.size, starfieldNames.size + 1);
   // Read template quasis through the JavaScript AST; never execute source or use brace regexes.
   assert.ok(template.quasis.every(quasi => typeof quasi.value.cooked === 'string'));
   return postcss.parse(template.quasis.map((quasi, index) => {
     const expression = template.expressions[index];
-    const value = expression ? starfieldLiterals.get(expression.name) ?? '0' : '';
+    const value = expression ? styleLiterals.get(expression.name) ?? '0' : '';
     return quasi.value.cooked + value;
   }).join(''));
 });
@@ -151,6 +155,7 @@ test('night star fields are finite, nonrepeating, disjoint populations with vali
       const backgrounds = rules.flatMap(rule => rule.nodes.filter(node => node.type === 'decl' && ['background', 'background-image'].includes(node.prop)));
       assert.equal(backgrounds.length, 1, `${area}::${pseudo} must have one starfield background`);
       const declaration = backgrounds[0];
+      assert.equal(lastDeclaration(rules, 'background-size').value, '48px 48px');
       assert.equal(lastDeclaration(rules, 'background-repeat').value, 'no-repeat', 'repeating single-point tiles create a dotted lattice');
       assert.doesNotMatch(declaration.value, /\/\s*[\d.]+px\s+[\d.]+px/u, 'a finite sky cannot contain pixel-sized repeat cells');
       // Long background lists exceed the lexer's bounded iteration guard. Split
@@ -168,6 +173,8 @@ test('night star fields are finite, nonrepeating, disjoint populations with vali
         const center = layer.match(/circle\s+at\s+([\d.]+)%\s+([\d.]+)%/u);
         assert.ok(center, 'each star must have an explicit nonrepeating position');
         const point = center.slice(1).map(Number);
+        assert.ok(layer.endsWith(point.map(n => n + '%').join(' ')), 'each finite patch stays anchored to its star');
+        assert.ok(point.every(p => Math.min(p, 100 - p) * .48 > 1.25), 'the full halo fits inside the patch');
         assert.ok(point.every(value => value > 0 && value < 100));
         assert.ok(!positions.some(other => other[0] === point[0] && other[1] === point[1]), 'before/after populations cannot paint the same star twice');
         positions.push(point);
@@ -194,7 +201,7 @@ test('night star fields are finite, nonrepeating, disjoint populations with vali
   assert.doesNotMatch(scene, /className:\s*`weather-app__stars-scene weather-app__stars-scene--header-panel`/u, 'CSS fields own header stars; a second header star canvas must not return');
 });
 
-test('dropdown foreground surfaces leave the stars visible over the readable glass backdrop', async () => {
+test('dropdown foreground surfaces leave the sky visible over an opaque backing', async () => {
   const root = await styles;
   for (const part of ['hero', 'body', 'forecast-list', 'detail-card', 'forecast-pill']) {
     const rules = matchingRules(root, selector => selector === `.weather-header-dropdown__${part}`);
@@ -203,16 +210,422 @@ test('dropdown foreground surfaces leave the stars visible over the readable gla
     assert.equal(lastDeclaration(rules, 'background-image').value, 'none', part);
   }
   const menu = matchingRules(root, selector => selector === '.weather-header-dropdown');
-  assert.equal(lastDeclaration(menu, '--weather-dropdown-transparency').value, '0.08');
-  assert.equal(lastDeclaration(menu, '--weather-dropdown-matte').value, '0.05');
-  assert.equal(lastDeclaration(menu, 'background-color').value, 'rgb(5 10 9 / calc(1 - var(--weather-dropdown-transparency)))');
+  assert.equal(lastDeclaration(menu, 'background-color').value, '#091310');
+  assert.equal(lastDeclaration(menu, 'backdrop-filter').value, 'none');
+  assert.equal(lastDeclaration(menu, 'overflow-y').value, 'auto');
+  assert.equal(lastDeclaration(menu, 'overflow-x').value, 'hidden');
+});
+
+test('sunlit forecast gaps have their own sky only for clear and partly cloudy days', async () => {
+  const root = await styles;
+  const backgrounds = matchingRules(root, selector =>
+    selector.includes('.weather-header-dropdown__forecast-pill[data-forecast-period='));
+  const skies = backgrounds.filter(rule => rule.nodes.some(node =>
+    node.prop === 'background-image' && node.value.includes('linear-gradient(')));
+  assert.equal(skies.length, 1);
+  assert.match(skies[0].selector, /\[data-forecast-period='day'\]:is\(\[data-forecast-weather='clear'\], \[data-forecast-weather='partly-cloudy'\]\)$/);
+  assert.equal(lastDeclaration(skies, 'background-image').important, true);
+});
+
+test('continuous skies and forecast tiles have no dark edge masks or label bands', async () => {
+  const root = await styles;
+  const rules = end => matchingRules(root, selector => selector.endsWith(end));
+  for (const layer of ['.weather-header-dropdown__scene', '.weather-sky-backdrop',
+    '.weather-scene-recovery:has(> [data-weather-cloud-procedural-ready]):has([data-weather-cloud-ceiling])', 'canvas.weather-header-dropdown__forecast-art']) {
+    const matches = rules(layer);
+    assert.ok(matches.length, layer);
+    for (const key of ['mask-image', '-webkit-mask-image']) {
+      assert.equal(lastDeclaration(matches, key)?.value ?? 'none', 'none', layer);
+    }
+  }
+  assert.equal(lastDeclaration(rules('canvas.weather-header-dropdown__forecast-art'), 'inline-size').value, '100%');
+  assert.equal(lastDeclaration(rules('.weather-header-dropdown__forecast-pill[data-forecast-date]::after'), 'content').value, 'none');
+  assert.equal(lastDeclaration(rules('> .weather-forecast-card__glass-backdrop'), 'display').value, 'none');
+  const label = rules(':is(.weather-forecast-card__weekday, .weather-forecast-card__condition)');
+  assert.match(lastDeclaration(label, 'text-shadow').value, /rgb/);
+});
+
+test('details and compact periods share regular type and the metric palette without shrinking the touch row', async () => {
+  const root = await styles;
+  const rules = end => matchingRules(root, selector => selector.endsWith(end));
+  for (const [detail, period] of [
+    ['.weather-header-dropdown__detail-card > span', '.weather-forecast-card__period[data-forecast-period-choice] > .weather-forecast-card__period-label'],
+    ['.weather-header-dropdown__detail-card > strong', '.weather-forecast-card__period > strong'],
+  ]) {
+    const metrics = rules(detail);
+    const controls = rules(period);
+    assert.equal(lastDeclaration(controls, 'font-weight').value, '400');
+    for (const property of ['color', 'text-shadow']) {
+      const expected = lastDeclaration(metrics, property);
+      assert.ok(expected, property);
+      assert.equal(lastDeclaration(controls, property), expected, period + ' shares ' + property);
+    }
+  }
+  assert.equal(lastDeclaration(rules('.weather-header-dropdown__detail-card > :is(span, strong)'), 'font-weight').value, '400');
+  const label = rules('.weather-forecast-card__period > .weather-forecast-card__period-label');
+  const reading = rules('.weather-forecast-card__period > strong');
+  assert.equal(lastDeclaration(label, 'order').value, '-1');
+  assert.equal(lastDeclaration(rules('.weather-forecast-card__periods > .weather-forecast-card__period'), 'gap').value, '.7px');
+  assert.equal(lastDeclaration(label, 'font-size').value, 'clamp(8.4px, 2.31vw, 8.75px)');
+  assert.equal(lastDeclaration(reading, 'font-size').value, 'clamp(11.2px, 3.08vw, 11.9px)');
+  const pill = rules('.weather-header-dropdown__forecast-pill[data-forecast-date]');
+  assert.match(lastDeclaration(pill, 'padding').value, /var\(--forecast-controls-height\)/);
+  assert.equal(lastDeclaration(pill, 'min-block-size').value, '0');
+});
+
+test('forecast and detail glass transmit the sky without decorative circles', async () => {
+  const root = await styles;
+  const normal = end => matchingRules(root, selector => selector.endsWith(end))
+    .filter(rule => rule.parent.type === 'root');
+  const pill = '.weather-header-dropdown__forecast-pill[data-forecast-date]';
+  const details = '.weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card';
+  assert.equal(lastDeclaration(normal(details), 'border-color').value, 'transparent');
+  assert.equal(lastDeclaration(normal(details), 'box-shadow').value, 'none');
+  const pane = details + '::before';
+  // WebKit can apply the base pseudo-element reset despite the descendant exclusion.
+  const resets = matchingRules(root, selector => selector.includes('.weather-app *:not(') && selector.endsWith('::before'));
+  assert.ok(resets.some(rule => rule.selector.includes('.weather-header-dropdown__detail-card,')));
+  assert.equal(lastDeclaration(normal(pane), 'pointer-events').value, 'none');
+  assert.equal(lastDeclaration(normal(pane), 'z-index').value, '-1');
+  assert.equal(lastDeclaration(normal(pill + '::before'), 'background-color').value, 'rgb(224 240 250 / 10%)');
+  for (const layer of [pill + '::before', pane]) {
+    const rules = normal(layer);
+    const reflection = lastDeclaration(rules, 'background-image').value;
+    assert.match(reflection, /linear-gradient.*rgb/s);
+    assert.doesNotMatch(reflection, /radial-gradient/);
+    if (layer === pane) assert.equal(lastDeclaration(rules, 'box-shadow'), undefined);
+    else assert.match(lastDeclaration(rules, 'box-shadow').value, /inset/);
+  }
+  for (const layer of [pill, pane]) {
+    const rules = normal(layer);
+    const blur = lastDeclaration(rules, 'backdrop-filter').value;
+    assert.equal(blur, layer === pane ? 'blur(3px) saturate(1.16)' : 'none');
+    assert.equal(lastDeclaration(rules, '-webkit-backdrop-filter').value, blur);
+  }
+  const sky = normal("canvas.weather-header-dropdown__forecast-art[data-forecast-scene='ready']");
+  const opacity = lastDeclaration(sky, 'opacity');
+  assert.ok(opacity.important && Number(opacity.value) > 0 && Number(opacity.value) < 1);
+  assert.equal(lastDeclaration(normal(pill + "[data-forecast-weather='overcast']"), 'background').value, 'transparent');
+  const night = normal(pill + "[data-forecast-period='night']");
+  assert.match(lastDeclaration(night, 'background').value, /linear-gradient.*rgb\(.*\/ \d+%/);
+});
+
+test('forecast glass keeps the highlights behind the readings and removes them for accessible display modes', async () => {
+  const root = await styles;
+  const glass = '.weather-forecast-card__period > .weather-forecast-card__period-glass';
+  const base = matchingRules(root, selector => selector === glass);
+  const selected = matchingRules(root, selector => selector.includes("[aria-pressed='true'] > .weather-forecast-card__period-glass"));
+  const hit = matchingRules(root, selector => selector.endsWith('.weather-forecast-card__periods > .weather-forecast-card__period'));
+  assert.equal(lastDeclaration(hit, 'flex').value, '0 1 clamp(48px, 35%, 56px)');
+  assert.equal(lastDeclaration(hit, 'transform'), undefined);
+  assert.equal(lastDeclaration(base, 'inset').value, 'calc(15% + 2.45px) 15%');
+  assert.equal(lastDeclaration(base, 'border-radius').value, '8.4px');
+  for (const layer of [hit, base]) {
+    assert.equal(lastDeclaration(layer, 'border').value, '0');
+    assert.equal(lastDeclaration(layer, 'box-shadow').value, 'none');
+  }
+  for (const key of ['border', 'border-color', 'outline', 'box-shadow']) {
+    assert.equal(lastDeclaration(selected, key), undefined, key);
+  }
+  assert.match(lastDeclaration(base, 'background-color').value, /8%/);
+  assert.match(lastDeclaration(selected, 'background-color').value, /--forecast-glass-tint/);
+  assert.notEqual(lastDeclaration(base, 'background-position').value, lastDeclaration(selected, 'background-position').value);
+  assert.match(lastDeclaration(base, 'transition').parent.parent.params, /prefers-reduced-motion: no-preference/);
+  assert.match(lastDeclaration(base, 'background-image').value, /radial-gradient.*--forecast-glass-light/);
+  assert.equal(lastDeclaration(selected, 'background'), undefined);
+  const fallback = matchingRules(root, selector => selector.endsWith(glass))
+    .filter(rule => rule.parent.name === 'media' && rule.parent.params.includes('prefers-reduced-transparency'));
+  assert.equal(fallback.length, 1);
+  assert.match(fallback[0].parent.params, /prefers-reduced-transparency: reduce/);
+  assert.match(fallback[0].parent.params, /prefers-contrast: more/);
+  assert.equal(lastDeclaration(fallback, 'background').value, '#16252e');
+  assert.equal(lastDeclaration(fallback, 'transition').value, 'none');
+  for (const prop of ['backdrop-filter', '-webkit-backdrop-filter']) {
+    assert.equal(lastDeclaration(fallback, prop).value, 'none');
+  }
+  for (const layer of ['.weather-header-dropdown__forecast-pill[data-forecast-date]::before',
+    '.weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card::before']) {
+    const rules = matchingRules(root, selector => selector.endsWith(layer));
+    const off = rules.filter(rule => rule.parent === fallback[0].parent);
+    assert.equal(lastDeclaration(off, 'background-image').value, 'none');
+    if (layer.includes('detail-card')) {
+      for (const prop of ['backdrop-filter', '-webkit-backdrop-filter']) {
+        assert.equal(lastDeclaration(off, prop).value, 'none');
+      }
+    }
+  }
+});
+
+test('the header and menus share a single sky gradient without a bright band in the middle', async () => {
+  const sky = matchingRules(await styles, selector => selector === '.weather-sky-backdrop');
+  const background = lastDeclaration(sky, 'background').value;
+  assert.equal((background.match(/gradient\(/g) || []).length, 1);
+  assert.match(background, /--weather-sky-top\)\) 0%,\s*rgb\(var\(--weather-sky-bottom\)\) 100%/);
+  assert.equal(lastDeclaration(sky, 'background-size'), undefined);
+});
+
+test('the header sky fades completely while the menu and forecast cards retain their glass edges', async () => {
+  const root = await styles;
+  const header = '.header:has(> .weather-sky-backdrop:not([hidden]))';
+  const base = matchingRules(root, selector => selector === header);
+  const ceiling = '.header:has(.header-weather-widget[data-weather-opaque-sky])';
+  assert.ok(base.some(rule => rule.selectors.includes(ceiling)), 'the ceiling can paint before the palette arrives');
+  assert.match(lastDeclaration(base, '--header-glass-corners').value, /^0 0 [1-9]/);
+  for (const prop of ['overflow', 'clip-path', 'mask-image']) {
+    assert.equal(lastDeclaration(base, prop), undefined);
+  }
+  const sky = '.header > .weather-sky-backdrop:not([hidden])';
+  const clouds = ":host([data-weather-variant='header']) .weather-header-preview [data-weather-cloud-ceiling]";
+  const menu = '.weather-header-dropdown-frame > .weather-header-dropdown';
+  const card = '.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date]:not(:focus-visible)';
+  const detail = '.weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card::before';
+  const surfaces = [sky, clouds, menu, card, detail];
+  const edges = matchingRules(root, selector => surfaces.includes(selector));
+  const mask = lastDeclaration(edges, 'mask-image');
+  assert.deepEqual(mask.parent.selectors, surfaces);
+  assert.equal(mask.value, 'var(--weather-edge-mask)');
+  assert.equal(lastDeclaration(edges, '-webkit-mask-image').value, mask.value);
+  const fields = lastDeclaration([mask.parent], '--weather-edge-mask').value;
+  assert.match(fields, /var\(--weather-edge-floor\).*to right.*to bottom/s);
+  assert.match(fields, /to bottom, var\(--weather-edge-vertical, var\(--weather-edge-ramp\)\)/);
+  assert.equal(lastDeclaration(edges, 'mask-composite').value, 'add, intersect, add');
+  assert.equal(lastDeclaration(edges, '-webkit-mask-composite').value, 'source-over, source-in, source-over');
+  for (const [surface, width] of [[sky, 44], [clouds, 44], [menu, 22], [card, 12], [detail, 14]]) {
+    const rules = edges.filter(rule => rule.selectors.includes(surface));
+    const floor = lastDeclaration(rules, '--weather-edge-floor').value;
+    if (surface === sky || surface === clouds) {
+      assert.equal(floor, '0%', surface);
+      const vertical = lastDeclaration(rules, '--weather-edge-vertical').value.split(/,\s*/);
+      assert.equal(vertical[0], 'transparent');
+      assert.equal(vertical.at(-1), 'transparent');
+      const peak = vertical.findLastIndex(stop => stop.startsWith('#000'));
+      assert.ok(peak > 0 && vertical.length - peak >= 6);
+      let opacity = 100;
+      let position = Number.parseFloat(vertical[peak].split(' ')[1]);
+      assert.ok(position < 50, 'start fading before the social row');
+      for (const stop of vertical.slice(peak + 1, -1)) {
+        const [, alpha, at] = stop.match(/(\d+)%\) (\d+)%$/);
+        assert.ok(Number(alpha) < opacity && Number(at) > position, stop);
+        opacity = Number(alpha);
+        position = Number(at);
+      }
+      assert.ok(opacity <= 5 && position >= 90, 'soft transition to full transparency');
+    } else {
+      assert.equal(floor, surface === detail ? '35%' : '5%', surface);
+    }
+    const ramp = lastDeclaration(rules, '--weather-edge-ramp').value;
+    const stops = ramp.split(/,\s*/);
+    const start = stops.slice(0, stops.length / 2);
+    const end = stops.slice(stops.length / 2).reverse();
+    assert.equal(start[0], 'transparent');
+    assert.equal(start.at(-1), '#000 ' + width + 'px');
+    assert.deepEqual(end, start.map(stop => stop.replace(/(\d+px)$/, 'calc(100% - $1)')), surface);
+    const middle = start.slice(1, -1);
+    assert.ok(middle.length >= 4, surface);
+    let alpha = 0;
+    let distance = 0;
+    for (const stop of middle) {
+      const [, opacity, offset] = stop.match(/(\d+)%\) (\d+)px$/);
+      assert.ok(alpha < Number(opacity) && Number(opacity) < 100, stop);
+      assert.ok(distance < Number(offset) && Number(offset) < width, stop);
+      // A low floor alone is not enough if the first stops go opaque too quickly.
+      if ((surface === sky || surface === clouds) && Number(offset) <= 12) assert.ok(Number(opacity) <= 22);
+      if (surface === menu && Number(offset) <= 5) assert.ok(Number(opacity) <= 18);
+      if (surface === card && Number(offset) <= 3) assert.ok(Number(opacity) <= 25);
+      alpha = Number(opacity);
+      distance = Number(offset);
+    }
+  }
+  const accessible = edges.filter(rule => rule.parent.name === 'media');
+  assert.deepEqual(accessible[0].selectors, surfaces);
+  assert.equal(lastDeclaration(accessible, '--weather-edge-mask').value, 'none');
+  assert.match(accessible[0].parent.params, /prefers-reduced-transparency.*prefers-contrast/);
+  for (const end of [sky, clouds]) {
+    const layer = matchingRules(root, selector => selector === end);
+    assert.equal(lastDeclaration(layer, 'border-radius').value, 'var(--header-glass-corners)');
+  }
+  const covered = matchingRules(root, selector =>
+    selector === '.header:has(.header-weather-widget[data-weather-opaque-sky]) > .weather-sky-backdrop');
+  for (const property of ['mask-image', '-webkit-mask-image']) {
+    assert.equal(lastDeclaration(covered, property).value, 'none');
+  }
+  assert.equal(lastDeclaration(covered, 'visibility').value, 'hidden');
+});
+
+test('matte surfaces diffuse sky light without a dark border or a gap around forecast artwork', async () => {
+  const root = await styles;
+  const normal = end => matchingRules(root, selector => selector.endsWith(end))
+    .filter(rule => rule.parent.type === 'root');
+  const menu = normal('.weather-header-dropdown');
+  const button = normal('.weather-header-dropdown__forecast-pill[data-forecast-date]');
+  for (const layer of [menu, button]) {
+    assert.equal(lastDeclaration(layer, 'border').value, '0');
+  }
+  assert.equal(lastDeclaration(menu, 'box-shadow').value, 'none');
+  assert.equal(lastDeclaration(button, 'border-radius').value, 'inherit');
+  const pane = normal('.weather-forecast-card');
+  assert.equal(lastDeclaration(pane, 'background-color').value, 'transparent');
+  assert.equal(lastDeclaration(pane, 'box-shadow').value, 'none');
+  for (const prop of ['-webkit-backdrop-filter', 'backdrop-filter']) {
+    assert.equal(lastDeclaration(button, prop).value, 'none');
+  }
+});
+
+test('the preview keeps the snowfield mask and feathers the overcast fallback before the sky is ready', async () => {
+  const root = await styles;
+  const preview = ":host([data-weather-variant='header']) .weather-header-preview";
+  const snow = '[data-weather-layer="snow-dunes"]';
+  const exclusions = ['.weather-scene-recovery__overcast-surface', snow, `${snow} *`].join(', ');
+  const reset = matchingRules(root, selector => selector === `${preview} :where(:not(${exclusions}))`);
+  const unscoped = matchingRules(root, selector => selector === preview + ' *');
+  for (const prop of ['mask-image', '-webkit-mask-image']) {
+    assert.equal(lastDeclaration(reset, prop).value, 'none');
+    assert.equal(lastDeclaration(unscoped, prop), undefined);
+  }
+  const fallback = matchingRules(root, selector =>
+    selector === preview + ' .weather-scene-recovery__overcast-surface');
+  assert.equal(lastDeclaration(fallback, 'display').value, 'var(--header-overcast-fallback, block)');
+
+  // A translucent ceiling does not set data-weather-opaque-sky. Either
+  // shared sky source must independently retire the short recovery tint.
+  for (const owner of ['.header:has(> .weather-sky-backdrop:not([hidden]))',
+    '.header:has(.header-weather-widget[data-weather-opaque-sky])',
+    preview + ' .weather-scene-recovery:has(> [data-weather-cloud-procedural-ready]):has([data-weather-cloud-ceiling])']) {
+    const rules = matchingRules(root, selector => selector === owner);
+    assert.equal(lastDeclaration(rules, '--header-overcast-fallback').value, 'none', owner);
+  }
+  const pending = matchingRules(root, selector =>
+    selector === preview + ' .weather-scene-recovery:has([data-weather-cloud-ceiling])' ||
+    selector === preview + ' .weather-scene-recovery:has([data-weather-cloud-procedural-ready] [data-weather-cloud-ceiling])');
+  for (const prop of ['mask-image', '-webkit-mask-image']) {
+    assert.equal(lastDeclaration(pending, prop), undefined, 'preserve the side fade until the first paint');
+  }
+});
+
+test('the mobile curtain pauses the hidden arrow even when its open animation has priority', async () => {
+  const root = await styles;
+  const rules = matchingRules(root, selector =>
+    selector === ":host([data-weather-variant='header'][data-weather-curtain-open]) .weather-header-preview .weather-header-card__toggle-icon");
+  const state = lastDeclaration(rules, 'animation-play-state');
+  assert.equal(state.value, 'paused');
+  assert.ok(state.important);
+  assert.match(state.parent.parent.params, /900px/);
+});
+
+test('matte trim stays on the unscrolled frame and below forecast content without capturing taps', async () => {
+  const root = await styles;
+  const rules = end => matchingRules(root, selector => selector.endsWith(end));
+  const header = rules('.header:has(> .weather-sky-backdrop:not([hidden]))');
+  const sky = rules('.header > .weather-sky-backdrop:not([hidden])').filter(rule => rule.parent.type === 'root');
+  const frost = matchingRules(root, selector => selector === '.weather-header-dropdown-frame::before')
+    .filter(rule => rule.parent.type === 'root');
+  const fastFrost = matchingRules(root, selector =>
+    selector === ":host([data-weather-performance='fast']) .weather-header-dropdown-frame::before");
+  assert.equal(lastDeclaration(header, 'background').value, 'transparent');
+  assert.equal(lastDeclaration(header, 'box-shadow').value, 'none');
+  assert.equal(lastDeclaration(rules('.header[data-weather-curtain-open]::after'), 'backdrop-filter'), undefined);
+  const page = rules('body.header-weather-expanded .site-scroll-root > :is(main, .section, .page-offset-top, footer)');
+  assert.equal(lastDeclaration(page, 'filter'), undefined);
+  for (const prop of ['backdrop-filter', '-webkit-backdrop-filter']) {
+    assert.equal(lastDeclaration(header, prop).value, 'none');
+    assert.equal(lastDeclaration(sky, prop).value, 'blur(4px)');
+    assert.equal(lastDeclaration(frost, prop).value, 'blur(.65px)');
+    assert.equal(lastDeclaration(fastFrost, prop).value, 'none');
+    assert.ok(lastDeclaration(fastFrost, prop).important);
+  }
+  assert.equal(lastDeclaration(frost, 'position').value, 'absolute');
+  assert.equal(lastDeclaration(frost, 'inset').value, '0');
+  assert.equal(lastDeclaration(frost, 'pointer-events').value, 'none');
+  assert.equal(lastDeclaration(frost, 'border-radius').value, 'var(--weather-dropdown-radius)');
+  assert.equal(lastDeclaration(frost, 'background'), undefined);
+  assert.equal(lastDeclaration(frost, 'box-shadow'), undefined);
+  const tile = rules('.weather-header-dropdown__forecast-pill[data-forecast-date]::before')
+    .filter(rule => rule.parent.type === 'root');
+  assert.equal(lastDeclaration(tile, 'position').value, 'absolute');
+  assert.equal(lastDeclaration(tile, 'inset').value, '0');
+  assert.equal(lastDeclaration(tile, 'pointer-events').value, 'none');
+  assert.match(lastDeclaration(tile, 'box-shadow').value, /inset/);
+  assert.equal(lastDeclaration(tile, 'backdrop-filter'), undefined);
+  const resets = matchingRules(root, selector => selector.includes('.weather-app *:not'));
+  for (const reset of resets) {
+    if (!reset.nodes.some(node => node.prop === 'box-shadow' && node.important)) continue;
+    for (const selector of reset.selectors) {
+      if (selector.endsWith('::after')) assert.ok(selector.includes('.weather-header-dropdown-frame'));
+      if (selector.endsWith('::before')) assert.ok(selector.includes('.weather-header-dropdown__forecast-pill'));
+    }
+  }
+  assert.equal(lastDeclaration(tile, 'border-radius').value, 'inherit');
+  assert.equal(lastDeclaration(tile, 'z-index').value, '1');
+});
+
+test('detail cards share the forecast rim without moving the label, reading or compass', async () => {
+  const root = await styles;
+  const detail = '.weather-header-dropdown__details-grid > .weather-header-dropdown__detail-card';
+  const base = matchingRules(root, selector => selector === detail).filter(rule => rule.parent.type === 'root');
+  assert.equal(lastDeclaration(base, 'border-width').value, '0');
+  assert.ok(base.some(rule => rule.selectors.includes('.weather-forecast-card')));
+  assert.equal(lastDeclaration(base, 'border-radius').value, 'var(--forecast-card-radius)');
+  const lifecycle = await readFile(new URL('../3d-weather-codrops-main/src/weather-lifecycle.mjs', import.meta.url), 'utf8');
+  assert.match(lifecycle, /detail-card--wind > span:first-child \{ grid-area: label;/);
+  assert.match(lifecycle, /detail-card--wind \.weather-wind-compass \{[^}]*font-weight: inherit;/);
+});
+
+test('the forecast RGB rim follows the menu clock without covering the glass or handling input', async () => {
+  const root = await styles;
+  const rim = matchingRules(root, selector => selector === '.weather-forecast-card__rim');
+  assert.equal(lastDeclaration(rim, 'pointer-events').value, 'none');
+  assert.equal(lastDeclaration(rim.filter(rule => rule.parent.type === 'root'), 'border-radius').value, 'inherit');
+  assert.equal(lastDeclaration(rim, 'mask-composite').value, 'exclude');
+  assert.equal(lastDeclaration(rim, '-webkit-mask-composite').value, 'xor');
+  assert.equal(lastDeclaration(rim, 'padding').value, '1px');
+  const retina = lastDeclaration(rim, '--rim-edge');
+  assert.match(retina.parent.parent.params, /min-resolution: 2dppx/);
+  assert.match(retina.value, /rx='15' fill='none' stroke='white'/);
+  assert.equal(lastDeclaration(rim, 'inset').value, '0');
+  assert.equal(lastDeclaration(rim, 'mask').value, 'var(--rim-edge) 0 0 / 100% 100% no-repeat');
+  // WebKit can apply the header's pseudo-element reset despite the dropdown ancestor.
+  const resets = matchingRules(root, selector => selector.includes('.weather-app *:not') && selector.endsWith('::before'));
+  assert.ok(resets.some(rule => rule.selectors.some(selector => selector.endsWith('::before') &&
+    selector.includes('.weather-forecast-card__rim-segment'))));
+  const sweep = matchingRules(root, selector => selector === '.weather-forecast-card__rim > span::before');
+  assert.match(lastDeclaration(sweep, 'background').value, /--social-rgb-stops/);
+  const diameter = lastDeclaration(sweep, '--rim-diameter');
+  assert.match(diameter.parent.parent.params, /container-type: size/);
+  assert.match(diameter.value, /hypot\(200cqw, 100cqh\)/);
+  assert.equal(lastDeclaration(sweep, 'width').value, 'var(--rim-diameter)');
+  assert.equal(lastDeclaration(sweep, 'height').value, 'var(--rim-diameter)');
+  assert.match(lastDeclaration(sweep, 'inset').value, /100% - var\(--rim-diameter\) \/ 2/);
+  const animation = lastDeclaration(sweep, 'animation');
+  assert.match(animation.value, /--social-rgb-cycle/);
+  assert.doesNotMatch(animation.value, /forecastRimHue/);
+  assert.match(lastDeclaration(rim, 'animation').value, /forecastRimHue var\(--social-rgb-hue/);
+  for (const rule of matchingRules(root, selector => selector.includes('.weather-forecast-card__rim'))) {
+    rule.walkDecls(/^animation/, declaration => {
+      for (let parent = rule.parent; parent; parent = parent.parent) {
+        if (parent.name === 'media') assert.doesNotMatch(parent.params, /prefers-reduced-motion/, rule.selector);
+      }
+      assert.doesNotMatch(declaration.value, /^(?:none|paused|0m?s)(?:\s|$)/, rule.selector);
+    });
+  }
+  const daily = matchingRules(root, selector => selector === '.weather-forecast-card > .weather-forecast-card__rim > span::before');
+  assert.equal(lastDeclaration(daily, '--rim-arc').value, '180deg');
+  assert.equal(lastDeclaration(daily, 'animation-name').value, 'forecastRimOrbit');
+  assert.equal(lastDeclaration(daily, 'animation-timing-function').value, 'linear');
+  assert.match(lastDeclaration(daily, 'animation-delay').value, /--forecast-rim-phase/);
+  const phase = n => matchingRules(root, selector => selector === '.weather-forecast-card:nth-of-type(' + n + ')');
+  assert.deepEqual([2, 3, 4].map(n => lastDeclaration(phase(n), '--forecast-rim-phase').value), ['-.25', '-.5', '-.75']);
+  const orbit = keyframes(root, 'forecastRimOrbit');
+  assert.deepEqual(orbit.nodes.map(rule => lastDeclaration([rule], 'transform').value), ['rotate(39deg)', 'rotate(219deg)']);
+  const travel = keyframes(root, 'forecastRimTravel');
+  assert.deepEqual(travel.nodes.map(rule => lastDeclaration([rule], 'transform').value),
+    ['rotate(0deg)', 'rotate(180deg)', 'rotate(258deg)']);
 });
 
 test('the fine weather menu rim keeps its 12.8 second glint and animated properties unlocked', async () => {
   const root = await styles;
   const rim = matchingRules(root, selector => selector.endsWith('.weather-header-card__toggle::before'));
   assert.equal(lastDeclaration(rim, 'animation').value, 'weatherHeaderMenuRimFlow 12.8s ease-in-out infinite');
-  assert.equal(lastDeclaration(rim, 'padding').value, '0.35px');
+  assert.equal(lastDeclaration(rim, 'padding').value, '0.175px');
   assert.match(lastDeclaration(rim, 'mask').value, /content-box/);
   assert.equal(lastDeclaration(rim, 'mask-composite').value, 'exclude');
   const paint = lastDeclaration(rim, 'background').value;
@@ -252,7 +665,7 @@ test('weather dropdown fits the visual viewport with a mobile curtain or desktop
       getPropertyValue: name => properties.get(name)?.value || '',
       setProperty: (name, value, priority) => { styleWrites += 1; properties.set(name, { value, priority }); },
     });
-    const panelProperties = new Map(), headerProperties = new Map(), headerAttributes = new Set();
+    const frameProperties = new Map(), panelProperties = new Map(), headerProperties = new Map(), headerAttributes = new Set();
     let styleWrites = 0, attributeWrites = 0;
     const node = bottom => ({ getBoundingClientRect: () => ({ bottom, height: 30, width: sample.width }) });
     const navigation = node(sample.navigationBottom);
@@ -267,7 +680,8 @@ test('weather dropdown fits the visual viewport with a mobile curtain or desktop
     };
     const parent = { offsetHeight: 78, clientTop: sample.border || 0, scrollTop: sample.scroll || 0,
       getBoundingClientRect: () => ({ top: sample.parentTop, height: 78 * scale }) };
-    const dropdown = { offsetParent: parent, style: css(panelProperties) };
+    const frame = { offsetParent: parent, style: css(frameProperties) };
+    const dropdown = { parentElement: frame, style: css(panelProperties) };
     const host = { closest: () => header, shadowRoot: { querySelector: () => dropdown } };
     const window = { innerWidth: sample.width, innerHeight: 700,
       visualViewport: { offsetTop: sample.viewportTop || 0, height: sample.viewportHeight || 700 },
@@ -276,15 +690,15 @@ test('weather dropdown fits the visual viewport with a mobile curtain or desktop
     const place = new Function('window', `${declaration}; return syncHeaderWeatherDropdownPlacement;`)(window);
     const assertPlacement = () => {
       const { offsetTop, height } = window.visualViewport;
-      const expectedTop = (mobile ? offsetTop : Math.max(offsetTop, headerBottom, sample.navigationBottom)) + 10;
-      const localTop = parseFloat(panelProperties.get('top').value);
+      const expectedTop = (mobile ? offsetTop : Math.max(offsetTop, headerBottom, sample.navigationBottom)) + 16;
+      const localTop = parseFloat(frameProperties.get('top').value);
       const renderedTop = sample.parentTop + (localTop + parent.clientTop - parent.scrollTop) * scale;
       assert.ok(Math.abs(renderedTop - expectedTop) < 0.02, JSON.stringify(sample));
       const cssHeight = panelProperties.get('max-height').value;
       assert.match(cssHeight, mobile ? /^\d+\.\d+px$/ : /^min\(78dvh, \d+\.\d+px\)$/);
       const available = Number(cssHeight.match(/([\d.]+)px/)[1]);
       assert.ok(Math.abs(renderedTop + available * scale - (offsetTop + height - 10)) < 0.02);
-      assert.equal(panelProperties.get('top').priority, 'important', 'the measured anchor wins over the old CSS offset');
+      assert.equal(frameProperties.get('top').priority, 'important', 'the measured anchor wins over the old CSS offset');
       assert.equal(headerProperties.get('--weather-curtain-distance')?.value, mobile ? `${headerHeight}px` : undefined);
       assert.equal(headerAttributes.has('data-weather-curtain-ready'), mobile);
     };
@@ -468,6 +882,30 @@ test('ray overscan preserves the logical photosphere and profile while expanding
   scene.dispose();
 });
 
+test('slow full-resolution solar draws leave frames for clouds and recover the display cadence', async () => {
+  const h = await solarRecoveryHarness();
+  const scene = await h.mount(h.canvas, { sunTextureUrl: '/solar.jpg' });
+  const sizes = h.stats.sizes.length;
+  const frame = timestamp => {
+    assert.equal(h.frames.size, 1);
+    const [id, draw] = [...h.frames][0];
+    h.frames.delete(id);
+    const before = h.stats.renders;
+    draw(timestamp);
+    return h.stats.renders - before;
+  };
+  assert.equal(frame(16), 1);
+  assert.equal(frame(32), 1);
+  assert.equal(frame(152), 0);
+  assert.equal(frame(200), 0);
+  assert.equal(frame(312), 1);
+  assert.equal(frame(328), 1, 'a skipped interval must not trigger another delay');
+  assert.equal(h.stats.sizes.length, sizes, 'the renderer keeps its native resolution');
+  assert.equal(frame(480), 0);
+  scene.dispose();
+  assert.equal(h.frames.size, 0);
+});
+
 test('solar context loss shows recovery, resumes rendering after restoration and releases listeners on disposal', async () => {
   const h = await solarRecoveryHarness();
   const states = [];
@@ -582,6 +1020,34 @@ test('live Sun page lifecycle restarts one frame loop, respects an explicit stop
   h.windowListeners.get('pageshow')();
   assert.equal(scene.state, 'lost'); assert.equal(h.frames.size, 0, 'a lost GPU cannot be presented as ready after return');
   scene.dispose(); assert.equal(h.windowListeners.size, 0);
+});
+
+test('the mobile weather curtain suspends only the preview Sun and resumes at the current time', async () => {
+  for (const preview of [true, false]) {
+    const h = await solarRecoveryHarness({ headerScene: true });
+    const host = h.canvas.getRootNode().host;
+    let open = false;
+    host.hasAttribute = name => name === 'data-weather-curtain-open' && open;
+    const region = preview ? '.weather-header-preview' : '.weather-header-dropdown__hero';
+    h.canvas.closest = selector => selector === region ? {} : null;
+    const scene = await h.mount(h.canvas, {});
+    assert.equal(h.frames.size, 1, 'the desktop header and menu remain active');
+    assert.equal(h.headerObserver.targets.includes(host), preview);
+    open = true;
+    h.headerObserver.callback();
+    assert.equal(h.frames.size, preview ? 0 : 1);
+    const draws = h.stats.renders;
+    assert.equal(scene.renderFrame(), !preview);
+    if (preview) assert.equal(h.stats.renders, draws, 'direct updates cannot draw behind the curtain');
+    const later = Date.UTC(2026, 10, 5, 12);
+    h.setNow(later);
+    open = false;
+    h.headerObserver.callback();
+    assert.equal(h.frames.size, 1);
+    if (preview) assert.ok(Math.abs(scene.sunMesh.rotation.y - h.angle(later)) < 1e-12);
+    scene.dispose();
+    assert.equal(h.frames.size, 0);
+  }
 });
 
 test('header Sun visibility pauses hidden draws, preserves absolute phase and respects manual stops', async () => {
@@ -1092,6 +1558,8 @@ test('native retina and pinch zoom retain CSS dimensions, coalesce backing resiz
   assert.equal(h.canvas.height, 96 * 3);
   const priorFrames = new Set(h.frames.keys());
   const priorSizes = h.stats.sizes.length;
+  scene.resize(); scene.resize();
+  assert.equal(h.stats.sizes.length, priorSizes, 'the sky clock keeps a matching GPU backing buffer');
   h.viewport.scale = 2;
   h.windowListeners.get('resize')();
   h.viewportListeners.get('resize')();
@@ -2896,4 +3364,142 @@ test('a pending or failed GPU restoration cannot publish failed state over worki
   scene.onContextRestored();
   assert.deepEqual(notifications, ['recovery', 'ready', 'lost', 'recovery'], 'a disposed live callback cannot publish ready over the replacement animation');
   recovery.dispose();
+});
+
+test('a burst of weather label changes reads the latest values once without a trailing layout pass', async () => {
+  const source = await readFile(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
+  const code = source.slice(source.indexOf('  function scheduleHeaderWeatherReadingsSync('),
+    source.indexOf('  function bindHeaderWeatherReadingsObserver('));
+  const frames = [], readings = [];
+  const schedule = new Function('window', 'syncHeaderWeatherUnifiedReadings', code + ';return scheduleHeaderWeatherReadingsSync')(
+    { requestAnimationFrame: callback => frames.push(callback) }, host => readings.push(host.value));
+  const host = { value: 1, isConnected: true };
+  schedule(host);
+  host.value = 2;
+  schedule(host);
+  frames.shift()();
+  assert.deepEqual(readings, [2]);
+  assert.equal(frames.length, 0);
+  schedule(host);
+  host.isConnected = false;
+  frames.shift()();
+  assert.deepEqual(readings, [2]);
+});
+
+test('weather tracks available refresh and only sheds decorative work under sustained pressure', async () => {
+  const source = await readFile(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
+  const code = source.slice(source.indexOf('  function createWeatherFrameBudget('), source.indexOf('  function bindWeatherPerformance('));
+  const create = new Function(code + ';return createWeatherFrameBudget')();
+  for (const hz of [60, 75, 90, 120, 144, 165, 240]) {
+    const sample = create();
+    for (let i = 0; i < hz * 4; i++) assert.equal(sample(Math.round(i * 1000 / hz), false), '');
+  }
+  const stalled = create();
+  assert.equal(stalled(0, false), '');
+  assert.equal(stalled(4100, false), '', 'an isolated delay is ignored');
+  assert.equal(stalled(8100, false), 'fast', 'two consecutive stalls trigger immediate relief');
+  assert.equal(stalled(12100, false), 'fast', 'slow visible frames must not be mistaken for hidden time');
+  assert.equal(stalled(12350, true), 'fast', 'opening the menu retains pressure already seen in the header');
+  assert.equal(stalled(12500, false), 'fast', 'closing must not reset a struggling header to maximum load');
+  const jitter = create();
+  for (const t of [0, 100, 116, 216, 232]) assert.equal(jitter(t, false), '', 'isolated delays do not trip the consecutive stall guard');
+  const sample = create();
+  let time = 0;
+  const run = (hz, seconds, open = false) => {
+    let mode;
+    for (let frame = 0; frame < hz * seconds; frame++) mode = sample(time += 1000 / hz, open);
+    return mode;
+  };
+  assert.equal(run(120, 2), '');
+  assert.equal(sample(time += 950, false), '', 'one long hitch must not downgrade the scene');
+  assert.equal(run(90, 3), 'balanced', 'the budget accounts for an observed high refresh panel');
+  assert.equal(run(40, 2), 'fast');
+  assert.equal(run(120, 3), 'fast', 'brief recoveries should not toggle the effects');
+  assert.equal(run(120, 6), 'balanced');
+  assert.equal(run(120, 18), '');
+  assert.equal(run(15, 2, true), 'fast');
+  assert.equal(sample(time + 15, false), '', 'closing the panel resets its workload history');
+});
+
+test('the weather budget sleeps offscreen and releases all listeners on teardown', async () => {
+  const source = await readFile(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
+  const code = source.slice(source.indexOf('  function createWeatherFrameBudget('), source.indexOf('  function bindWeatherFrameMeter('));
+  let tick, observe, disconnected = false;
+  const listeners = new Map();
+  const events = {
+    addEventListener(type, cb) { listeners.set(type, cb); },
+    removeEventListener(type, cb) { assert.equal(listeners.get(type), cb); listeners.delete(type); },
+  };
+  const doc = { ...events, hidden: false }, reduced = { ...events, matches: false };
+  const host = { isConnected: true, dataset: {} };
+  const view = { ...events, matchMedia: () => reduced,
+    requestAnimationFrame(cb) { assert.equal(tick, undefined); tick = cb; return 0; },
+    cancelAnimationFrame() { tick = undefined; },
+    IntersectionObserver: class {
+      constructor(cb) { observe = shown => cb([{ isIntersecting: shown }]); }
+      observe(el) { assert.equal(el, host); }
+      disconnect() { disconnected = true; }
+    },
+  };
+  const bind = new Function('window', 'document', code + ';return bindWeatherPerformance')(view, doc);
+  bind(host); bind(host);
+  for (const now of [0, 250, 500, 750, 1000]) {
+    const next = tick;
+    tick = undefined;
+    next(now);
+  }
+  assert.equal(host.dataset.weatherPerformance, 'fast');
+  observe(false);
+  assert.equal(tick, undefined);
+  assert.equal(host.dataset.weatherPerformance, undefined);
+  observe(true);
+  assert.equal(typeof tick, 'function');
+  doc.hidden = true; listeners.get('visibilitychange')();
+  assert.equal(tick, undefined);
+  doc.hidden = false; listeners.get('visibilitychange')();
+  reduced.matches = true; listeners.get('change')();
+  assert.equal(tick, undefined);
+  reduced.matches = false; listeners.get('change')();
+  host.__stopWeatherPerformance();
+  assert.equal(tick, undefined);
+  assert.equal(listeners.size, 0);
+  assert.equal(disconnected, true);
+});
+
+test('only an opt-in preview counts actual sky and rain paints, resetting on visibility changes and teardown', async () => {
+  const source = await readFile(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
+  const code = source.slice(source.indexOf('  function bindWeatherFrameMeter('), source.indexOf('  function bindHeaderWeatherState('));
+  let tick, onVisibility, removed = 0;
+  const label = { setAttribute() {}, style: {}, remove() { removed++; } };
+  const doc = { createElement: () => label, body: { append() {} },
+    addEventListener(_, cb) { onVisibility = cb; }, removeEventListener() { onVisibility = null; } };
+  const view = { location: { hostname: 'hundesalon-nika.com', search: '?weather-fps=1' },
+    requestAnimationFrame(cb) { tick = cb; return 1; }, cancelAnimationFrame() { tick = null; } };
+  const bind = new Function('window', 'document', code + ';return bindWeatherFrameMeter')(view, doc);
+  const clouds = {}, rain = {};
+  const root = { querySelector: name => name.includes('cloud') ? clouds : rain };
+  const host = { isConnected: true, dataset: {}, shadowRoot: { querySelector: () => root } };
+  bind(host); assert.equal(tick, undefined);
+  view.location.hostname = 'preview.hundesalon-nika.com';
+  view.location.search = ''; bind(host); assert.equal(tick, undefined);
+  view.location.search = '?weather-fps=1'; bind(host);
+  tick(0);
+  for (let frame = 1; frame <= 240; frame++) {
+    view.__nikaWeatherFrame(clouds);
+    if (frame % 2 === 0) view.__nikaWeatherFrame(rain);
+    tick(frame * 1000 / 120);
+  }
+  assert.match(label.textContent, /rAF 120.*120.*60/);
+  clouds.dataset = { weatherCloudPlayback: 'native' };
+  view.__nikaWeatherFrame(clouds); tick(4000);
+  assert.match(label.textContent, /WAAPI/, 'sample uploads are not the compositor frame rate');
+  delete clouds.dataset.weatherCloudPlayback;
+  doc.hidden = true; onVisibility(); assert.equal(tick, null);
+  doc.hidden = false; onVisibility(); tick(20000); tick(22000);
+  assert.match(label.textContent, /—.*—/);
+  view.__nikaWeatherFrame(rain); tick(25000);
+  assert.match(label.textContent, /rAF 0\.3.*—.*0\.3/, 'rare callbacks must not look like a stopped layer');
+  host.__stopWeatherMeter();
+  assert.equal(removed, 1); assert.equal(onVisibility, null);
+  assert.equal(view.__nikaWeatherFrame, undefined); assert.equal(tick, null);
 });

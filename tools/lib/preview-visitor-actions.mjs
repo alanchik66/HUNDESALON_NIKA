@@ -41,6 +41,10 @@ function connectVisitorActions() {
   };
   const section = { booking: 'booking', price: 'booking', contact: 'contacts', review: 'reviews', newsletter: 'newsletter', chat: 'aiChat' };
   const disabled = new Set((document.documentElement.dataset.disabledSections || '').split(' '));
+  // During a staged pause the local form is a walkthrough. Never send its
+  // selection or contact details to the live site, even on a native submit.
+  const walkthrough = !disabled.has('booking') &&
+    ['entry', 'pet', 'schedule', 'contacts', 'submit'].includes(document.documentElement.dataset.bookingStage);
   if (!disabled.has('booking')) document.documentElement.dataset.previewLocalBooking = 'true';
   const bookingControls = '#open-booking-btn,.select-service-btn,.online-order-btn,[data-price-modal-booking],[data-client-registration-booking],[data-open-booking]';
   const selector = [
@@ -93,6 +97,10 @@ function connectVisitorActions() {
     if (el.hasAttribute(mark) || !el.isConnected) return;
     const action = actionFor(el);
     if (disabled.has(section[action]) || (action === 'price' && disabled.has('prices'))) return;
+    if (walkthrough && el.matches('#booking-modal #booking-form, [data-price-modal-booking]')) {
+      if (el.matches('form')) el.dataset.previewWalkthrough = 'true';
+      return;
+    }
     if (bookingPage && el.matches('button#open-booking-btn')) return;
     const link = document.createElement('a');
     link.href = base + (action === 'price' ? priceRoute : routes[action]);
@@ -166,6 +174,10 @@ function connectVisitorActions() {
   }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'hidden'] });
   scan(document.documentElement);
   document.addEventListener('submit', event => {
+    if (event.target.matches('#booking-form[data-preview-walkthrough]')) {
+      event.preventDefault();
+      return;
+    }
     if (!event.target.matches('#booking-form[data-preview-booking]')) return;
     event.preventDefault();
     event.stopImmediatePropagation();

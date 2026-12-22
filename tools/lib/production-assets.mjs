@@ -9,6 +9,7 @@ const normalizePath = value =>
 const PUBLIC_PATH_EXCEPTIONS = new Set(['assets/images/ads/work/logo-from-card-crown-512.png']);
 
 const SOURCE_ONLY_PREFIXES = [
+  'functions/',
   'assets/images/ads/work/',
   'assets/images/brand/cards/',
   'assets/images/brand/favicon/',
@@ -16,7 +17,6 @@ const SOURCE_ONLY_PREFIXES = [
 ];
 
 const SOURCE_ONLY_PATHS = new Set([
-  'functions/_lib/promotion-defaults.json',
   'assets/js/local-dev-refresh.js',
   'assets/images/brand/google-business-logo-square.png',
   'assets/images/brand/hero-dog-source.jpg',

@@ -30,6 +30,41 @@ html[data-motion-page-hidden] :is(.price-card, .price-section-navigation, .price
   animation-play-state: paused !important;
 }
 
+/* The tall price hero can intersect while entire subgroups are still
+   below the fold. Pause those separately and preserve their phase. */
+body.price-page .price-page-hero :is(.price-page-hero__actions, .price-page-hero__search-frame)[data-motion-offscreen]:not(:focus-within),
+body.price-page .price-page-hero :is(.price-page-hero__actions, .price-page-hero__search-frame)[data-motion-offscreen]:not(:focus-within) *,
+body.price-page .price-page-hero :is(.price-page-hero__actions, .price-page-hero__search-frame)[data-motion-offscreen]:not(:focus-within) *::before,
+body.price-page .price-page-hero :is(.price-page-hero__actions, .price-page-hero__search-frame)[data-motion-offscreen]:not(:focus-within) *::after {
+  animation-play-state: paused !important;
+}
+
+/* Pausing alone keeps a composited texture for each arrow, badge and
+   glowing canvas in the catalogue. The observer restores these decorative
+   layers 160px before a card enters view. Keep the currency accessible. */
+@media screen {
+  body.price-page .price-card[data-motion-offscreen]:not(:focus-within) :is(
+    .price-card__mobile-toggle-icon[aria-hidden='true'],
+    .price-card__badge-icon-motion[aria-hidden='true'],
+    .price-card__badge-icon-motion[aria-hidden='true'] .price-card__badge-icon,
+    canvas.site-menu-contour
+  ) {
+    visibility: hidden !important;
+    will-change: auto !important;
+    filter: none !important;
+  }
+
+  body.price-page .price-card[data-motion-offscreen]:not(:focus-within) .currency-inline {
+    /* A paused 3D spin still owns a layer per coin. Release it beyond
+       the observer's 160px margin, without hiding text or changing size. */
+    animation: none !important;
+    transform: none !important;
+    transform-style: flat !important;
+    will-change: auto !important;
+    filter: none !important;
+  }
+}
+
 /* Fine and hybrid pointers retain the measured scroll paint profile.
    Primary touch keeps authored motion; hidden and offscreen components still pause. */
 @media (hover: hover), (pointer: fine) {

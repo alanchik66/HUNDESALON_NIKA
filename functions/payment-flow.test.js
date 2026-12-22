@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { handlePaymentRequest, onRequest as configuredCheckout } from './payment.js';
 import { onRequest as webhook } from './payment-webhook.js';
 import { onRequest as orderStatus } from './payment-status.js';
-import { handleSubmission } from './sendmail.js';
+import { handleSubmission, onRequest as submit } from './sendmail.js';
+import { onRequest as upload } from './upload.js';
 import { onRequest as confirmBooking } from './api/booking-confirm.js';
 import { buildBookingConfirmationUrl } from './_lib/booking-confirmation.js';
 import { getPaymentOrder } from './_lib/payment-orders.js';
@@ -151,6 +152,11 @@ function fixture(t, options = {}) {
   return { env, calls, sqlite };
 }
 
+function setBookingPolicy(sqlite, bookingStage, sections = {}) {
+  sqlite.prepare('UPDATE site_settings SET payload = ?, revision = revision + 1 WHERE id = 1')
+    .run(JSON.stringify({ bookingStage, sections }));
+}
+
 function futureDate() {
   const date = new Date(Date.now() + 2 * 86400_000);
   // Use a weekday fixture regardless of the calendar day on which CI runs.
@@ -267,6 +273,47 @@ test('closed bookings disable new deposits without contacting providers or savin
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM payment_orders').get().count, 0);
 });
 
+test('booking, registration, upload and Checkout follow the current settings and fail closed', async t => {
+  const { env, calls, sqlite } = fixture(t);
+  const post = (handler, path, body) => handler({
+    env,
+    request: new Request(ORIGIN + path, {
+      method: 'POST',
+      headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, bookingOpen: true }),
+    }),
+  });
+  const check = async open => {
+    const config = await configuredCheckout({ env, request: new Request(ORIGIN + '/payment') });
+    assert.equal((await config.json()).onlineEnabled, open);
+    // Incomplete forms must reach normal input validation only when booking is open.
+    for (const type of ['booking', 'client_registration']) {
+      const response = await post(submit, '/sendmail', { form_type: type });
+      assert.equal(response.status, open ? 400 : 503);
+    }
+    assert.equal((await post(upload, '/upload', {})).status, open ? 415 : 503);
+    if (!open) {
+      const response = await post(configuredCheckout, '/payment', booking());
+      assert.equal(response.status, 503);
+      assert.equal((await response.json()).code, 'booking_closed');
+    }
+  };
+  setBookingPolicy(sqlite, 'submit');
+  await check(false);
+  assert.equal((await post(submit, '/sendmail', { form_type: 'contact' })).status, 400);
+  setBookingPolicy(sqlite, 'open', { booking: false });
+  await check(false);
+  sqlite.exec("UPDATE site_settings SET payload = 'invalid-json'");
+  await check(false);
+  assert.equal(calls.stripe.length, 0);
+  assert.equal(calls.availability.length, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM payment_orders').get().count, 0);
+  setBookingPolicy(sqlite, 'open');
+  await check(true);
+  assert.equal((await postCheckout(env, booking(), configuredCheckout)).status, 200);
+  assert.equal(calls.stripe.length, 1);
+});
+
 test('durable Checkout validates consents and busy slots before contacting Stripe', async t => {
   const { env, calls } = fixture(t, { busy: true });
   assert.equal((await postCheckout(env, booking({ privacy_consent: '' }))).status, 400);
@@ -285,7 +332,8 @@ test('configured Turnstile is required before a new Checkout order', async t => 
 });
 
 test('Checkout retries require the order token and immutable data; reload can resume without PII', async t => {
-  const { env, calls } = fixture(t, { stripeFailures: 1 });
+  const { env, calls, sqlite } = fixture(t, { stripeFailures: 1 });
+  setBookingPolicy(sqlite, 'open');
   const fields = booking();
   assert.equal((await postCheckout(env, fields)).status, 503);
   const before = await (await status(env, fields.request_id, fields.statusToken)).json();
@@ -296,13 +344,27 @@ test('Checkout retries require the order token and immutable data; reload can re
     resume: true,
   });
   assert.equal(denied.status, 409);
-  const resumed = await postCheckout(
-    env,
-    { request_id: fields.request_id, statusToken: fields.statusToken, resume: true },
-    closedCheckout
-  );
+  const retry = { request_id: fields.request_id, statusToken: fields.statusToken, resume: true };
+  const checkPaused = async () => {
+    const pending = await (await status(env, fields.request_id, fields.statusToken)).json();
+    assert.equal(pending.paymentStatus, 'pending');
+    assert.equal(pending.checkoutPaused, true);
+    assert.equal(Object.hasOwn(pending, 'retryable'), false);
+    assert.equal(Object.hasOwn(pending, 'checkoutUrl'), false);
+    assert.equal((await postCheckout(env, retry, configuredCheckout)).status, 503);
+  };
+  setBookingPolicy(sqlite, 'submit');
+  await checkPaused();
+  assert.equal(calls.stripe.length, 1);
+  setBookingPolicy(sqlite, 'open');
+  const resumed = await postCheckout(env, retry, configuredCheckout);
   assert.equal(resumed.status, 200);
-  assert.equal((await resumed.json()).orderId, fields.request_id);
+  const result = await resumed.json();
+  assert.equal(result.orderId, fields.request_id);
+  setBookingPolicy(sqlite, 'contacts');
+  await checkPaused();
+  setBookingPolicy(sqlite, 'open');
+  assert.equal((await (await status(env, fields.request_id, fields.statusToken)).json()).checkoutUrl, result.url);
   assert.equal(calls.stripe.length, 2);
   assert.equal(calls.stripe[0].key, calls.stripe[1].key);
   assert.deepEqual(calls.stripe[0].params, calls.stripe[1].params);
@@ -408,10 +470,15 @@ test('payment to webhook to staff confirmation works once without a browser retu
 });
 
 test('a failed customer delivery retries only the missing channel and never drops a paid order when Checkout is paused', async t => {
-  const { env, calls } = fixture(t, { clientFailures: 1 });
+  const { env, calls, sqlite } = fixture(t, { clientFailures: 1 });
   const fields = booking();
-  assert.equal((await postCheckout(env, fields)).status, 200);
+  setBookingPolicy(sqlite, 'open');
+  assert.equal((await postCheckout(env, fields, configuredCheckout)).status, 200);
   env.PAYMENTS_ONLINE_ENABLED = 'false';
+  const paused = await (await status(env, fields.request_id, fields.statusToken)).json();
+  assert.equal(paused.checkoutPaused, true);
+  assert.equal(Object.hasOwn(paused, 'checkoutUrl'), false);
+  setBookingPolicy(sqlite, 'submit');
   assert.equal((await eventRequest(env, 'checkout.session.completed', fields.request_id)).status, 503);
   assert.equal((await getPaymentOrder(env, fields.request_id)).paymentStatus, 'paid');
   assert.equal((await eventRequest(env, 'checkout.session.completed', fields.request_id)).status, 200);

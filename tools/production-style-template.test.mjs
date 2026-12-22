@@ -124,5 +124,12 @@ test('the actual maintained weather stylesheet retains every interpolation and r
   assert.ok(result.expressions > 0);
   assert.ok(result.cssBytesAfter < result.cssBytesBefore);
   assert.deepEqual(expressions(result.code), expressions(source));
-  assert.doesNotThrow(() => transformSync(result.code, { loader: 'js', minify: true, legalComments: 'none' }));
+  const target = 'HEADER_WEATHER_SKY_BACKDROP_STYLES';
+  const sky = minifyHeaderWeatherStyleTemplate(result.code, { target });
+  assert.equal(sky.expressions, 0);
+  assert.ok(sky.cssBytesAfter < sky.cssBytesBefore);
+  const css = code => code.match(/const HEADER_WEATHER_SKY_BACKDROP_STYLES = `([^`]*)`/u)[1];
+  assert.equal(normalCss(css(sky.code)), normalCss(css(source)));
+  assert.deepEqual(expressions(sky.code), expressions(source));
+  assert.doesNotThrow(() => transformSync(sky.code, { loader: 'js', minify: true, legalComments: 'none' }));
 });

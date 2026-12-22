@@ -38,7 +38,7 @@ class Element extends EventTarget {
   remove() { this.removed = true; }
 }
 
-function harness({ price = false, fonts, images = [], deferFrames = false, bodyExists = true, sessionStorage, pawScene, criticalAssets } = {}) {
+function harness({ price = false, fonts, images = [], deferFrames = false, bodyExists = true, sessionStorage, pawScene, criticalAssets, weather } = {}) {
   const timers = new Map();
   const frames = [];
   let timerId = 0;
@@ -53,7 +53,11 @@ function harness({ price = false, fonts, images = [], deferFrames = false, bodyE
     images,
     fonts,
     createElement: tagName => new Element(tagName),
-    querySelector: () => price ? {} : null,
+    querySelector: selector => {
+      if (selector === 'script[src*="/site-shell.js"]') return weather?.shell;
+      if (selector === '.header-weather-widget[data-weather-widget]') return weather?.host;
+      return price ? {} : null;
+    },
     querySelectorAll: () => document.body?.children.filter(element => element.id === 'preloader' && !element.removed) || [],
   });
   const window = Object.assign(new EventTarget(), {
@@ -70,7 +74,13 @@ function harness({ price = false, fonts, images = [], deferFrames = false, bodyE
     clearTimeout: id => timers.delete(id),
     requestAnimationFrame: fn => deferFrames ? frames.push(fn) : fn(),
   });
-  const context = { window, document, Promise };
+  const context = { window, document, Promise, URL };
+  if (weather) {
+    context.MutationObserver = weather.Observer;
+    context.importAsset = weather.importAsset;
+    window.Worker = class {};
+    window.fetch = weather.fetch;
+  }
   const listeners = { window: new Map(), document: new Map() };
   for (const [name, target] of Object.entries({ window, document })) {
     const add = target.addEventListener.bind(target);
@@ -85,7 +95,7 @@ function harness({ price = false, fonts, images = [], deferFrames = false, bodyE
       remove(type, callback, options);
     };
   }
-  vm.runInNewContext(source, context);
+  vm.runInNewContext(weather ? source.replace('import(url.href)', 'importAsset(url.href)') : source, context);
   return {
     window, document, root, timers,
     listenerCount: (target, type) => listeners[target].get(type)?.size || 0,
@@ -185,7 +195,7 @@ test('restricted session storage cannot prevent the first entrance or fail-open'
   assert.equal(page.root.dataset.siteReady, 'true');
 });
 
-test('the paw atlas and shared critical weather graph are awaited; the complete entrance is removed immediately', async () => {
+test('the paw atlas is awaited while the weather graph warms in parallel; the complete entrance is removed immediately', async () => {
   let releaseAtlas, releaseWeather;
   const steps = [];
   const pawScene = { mount(stage) {
@@ -211,6 +221,208 @@ test('the paw atlas and shared critical weather graph are awaited; the complete 
   assert.equal(page.document.querySelectorAll('#preloader').length, 0);
   page.window.dispatchEvent(new Event('pagehide'));
   assert.deepEqual(steps, ['mount', 'stop', 'dispose'], 'a completed entrance does not restart or dispose twice');
+});
+
+test('the first entrance waits for the weather graph, then opens on a failed import', async () => {
+  let rejectWeather;
+  const page = harness({ criticalAssets: () => new Promise((_, reject) => { rejectWeather = reject; }) });
+  page.domReady();
+  await flush();
+  page.advance(1000);
+  assert.equal(page.root.dataset.siteReadyReason, undefined);
+  assert.equal(page.window.NikaSiteLoader.active, true);
+  rejectWeather(new Error('Weather offline'));
+  const result = await page.window.NikaSiteLoader.ready;
+  assert.equal(result.reason, 'resource-error');
+  assert.ok(result.failedResources.includes('weather-modules'));
+  assert.equal(page.document.querySelectorAll('#preloader').length, 0);
+  assert.equal(page.timers.size, 0);
+});
+
+test('a parsed hero cannot bypass the initial weather request while footer scripts are pending', async () => {
+  let stops = 0;
+  let stopAtlas;
+  const page = harness({ pawScene: { mount: () => ({
+    ready: new Promise(resolve => { stopAtlas = resolve; }),
+    stop() { stops++; stopAtlas(false); },
+  }) } });
+  page.document.querySelector = selector => selector === 'main > .hero .hero-photo-img' ? {} : null;
+  page.advance(1000);
+  assert.equal(page.window.NikaSiteLoader.active, true);
+  assert.equal(page.root.classList.contains('site-loading'), true);
+  assert.equal(page.document.querySelectorAll('#preloader').length, 1);
+  assert.equal(page.root.dataset.siteReady, undefined);
+  page.domReady();
+  const result = await page.window.NikaSiteLoader.ready;
+  assert.equal(result.reason, 'ready');
+  assert.equal(stops, 1);
+});
+
+test('slow data, HTTP failures and stale callbacks never restart weather, empty mounts retry only three times', () => {
+  const shell = readFileSync(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
+  const timers = [];
+  let restarts = 0, errors = 0, removed = 0, painted = false;
+  const state = { loading: true };
+  const api = { getState: () => state, unmount: () => removed++ };
+  const host = { isConnected: true, dataset: { weatherMounted: 'true' }, __weatherWidgetInstance: api,
+    classList: { remove() {} }, shadowRoot: { querySelector: () => painted } };
+  const context = { window: { setTimeout: fn => timers.push(fn) },
+    mountHeaderWeatherWidget: () => restarts++, emitHeaderWeatherEvent: () => errors++ };
+  vm.runInNewContext(shell.slice(shell.indexOf('function verifyHeaderWeatherMount('),
+    shell.indexOf('async function mountHeaderWeatherWidget(')), context);
+  const check = () => context.verifyHeaderWeatherMount(host, api, 'ru');
+  check();
+  for (let i = 0; i < 5; i++) timers.shift()();
+  assert.equal(removed, 0);
+  state.loading = false;
+  state.error = new Error('Forbidden');
+  timers.shift()();
+  assert.equal(errors, 1);
+  assert.equal(timers.length, 0);
+  state.error = null;
+  context.verifyHeaderWeatherMount(host, { unmount: () => removed++ }, 'ru');
+  assert.equal(removed, 0);
+  for (let i = 0; i < 6; i++) {
+    host.__weatherWidgetInstance = api;
+    host.dataset.weatherMounted = 'true';
+    check();
+  }
+  assert.equal(removed, 3);
+  assert.equal(restarts, 3);
+  painted = true;
+  check();
+  assert.equal(host.dataset.weatherRetryCount, '0');
+});
+
+function weatherHarness(importAsset = async () => {}, fetch) {
+  const state = {};
+  const host = { isConnected: true, dataset: { weatherMounted: 'loading' },
+    __weatherWidgetInstance: { getState: () => state },
+    shadowRoot: { querySelector: selector => selector === '.weather-header-card' && state.painted },
+  };
+  let check;
+  class Observer {
+    constructor(callback) { check = callback; }
+    observe(target) { assert.equal(target, host.shadowRoot); }
+    disconnect() { check = null; }
+  }
+  const shell = { src: 'https://salon.test/assets/js/site-shell.js?v=release' };
+  const page = harness({ criticalAssets: async () => {}, weather: { importAsset, Observer, host, shell, fetch } });
+  page.domReady();
+  return { page, state, host, get check() { return check; } };
+}
+
+test('a detached widget API cannot break the entrance deadline', async () => {
+  const view = weatherHarness();
+  await flush();
+  view.host.__weatherWidgetInstance.getState = () => { throw new Error('dismounted'); };
+  view.page.advance(15000);
+  assert.equal((await view.page.window.NikaSiteLoader.ready).reason, 'timeout');
+  assert.equal(view.check, null);
+});
+
+test('a late first observation can finish painting, with a single bounded grace period', async () => {
+  for (const phase of ['loading', 'committing', 'stalled']) {
+    const view = weatherHarness();
+    const { page, state, host } = view;
+    host.dataset.weatherMounted = 'true';
+    state.loading = phase !== 'committing';
+    if (!state.loading) state.weather = { current: {} };
+    await flush();
+    page.advance(15000);
+    assert.equal(page.window.NikaSiteLoader.active, true);
+    page.advance(4999);
+    assert.equal(page.window.NikaSiteLoader.active, true);
+    if (phase !== 'stalled') {
+      Object.assign(state, { loading: false, weather: { current: {} }, painted: true });
+      view.check();
+      await flush();
+    }
+    page.advance(1);
+    const result = await page.window.NikaSiteLoader.ready;
+    assert.equal(result.reason, phase === 'stalled' ? 'timeout' : 'ready');
+    assert.equal(view.check, null);
+    assert.equal(page.listenerCount('window', 'site-shell:weather-ready'), 0);
+  }
+});
+
+test('first entrance waits for the real weather card and the menu modules, without opening a second panel', async () => {
+  const assets = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const view = weatherHarness(url => {
+    assets.push(url);
+    if (url.includes('weather-forecast-tile-scenes')) return gate;
+  }, async url => {
+    assets.push(url);
+    return { ok: true, arrayBuffer: async () => new ArrayBuffer(16) };
+  });
+  const { page, state, host } = view;
+  await flush();
+  page.advance(1000);
+  assert.ok(assets.every(url => url.startsWith('https://salon.test/assets/js/') && url.includes('?v=release')));
+  assert.ok(assets.includes('https://salon.test/assets/js/header-weather-rain-layer.js?v=release&rain-retry=0'));
+  assert.ok(assets.includes('https://salon.test/assets/js/weather-forecast-tile-renderer.js?v=release'));
+  assert.ok(assets.includes('https://salon.test/assets/js/weather-cloud-motion.js?v=release'));
+  assert.ok(assets.includes('https://salon.test/assets/js/header-weather-moon-worker.js?v=release'));
+  assert.equal(new Set(assets).size, assets.length);
+  host.dataset.weatherMounted = 'true';
+  page.window.dispatchEvent(new Event('site-shell:weather-ready'));
+  state.weather = { current: {} };
+  view.check();
+  await flush();
+  assert.equal(page.window.NikaSiteLoader.active, true);
+  state.painted = true;
+  view.check();
+  await flush();
+  assert.equal(view.check, null);
+  assert.equal(page.window.NikaSiteLoader.active, true);
+  release();
+  assert.equal((await page.window.NikaSiteLoader.ready).reason, 'ready');
+  assert.equal(page.listenerCount('window', 'site-shell:weather-ready'), 0);
+});
+
+test('missing data, API errors and skipped visits always release first-paint observers', async () => {
+  for (const reason of ['timeout', 'resource-error', 'skip']) {
+    const view = weatherHarness();
+    const { state, page } = view;
+    await flush();
+    assert.equal(page.window.NikaSiteLoader.active, true);
+    if (reason === 'timeout') page.timeout(15000);
+    else if (reason === 'skip') page.window.dispatchEvent(new Event('pagehide'));
+    else { state.error = new Error('Offline'); view.check(); }
+    assert.equal((await page.window.NikaSiteLoader.ready).reason, reason);
+    assert.equal(page.listenerCount('window', 'site-shell:weather-ready'), 0);
+    assert.equal(view.check, null);
+  }
+});
+
+test('a late font cannot hide readable content or falsely settle the readiness promise', async () => {
+  let resolveFonts;
+  const page = harness({ fonts: { ready: new Promise(resolve => { resolveFonts = resolve; }) } });
+  page.domReady();
+  await flush();
+  page.advance(1000);
+  assert.equal(page.root.classList.contains('site-loading'), false);
+  assert.equal(page.window.NikaSiteLoader.active, false);
+  assert.equal(page.root.dataset.siteReady, undefined);
+  resolveFonts();
+  assert.equal((await page.window.NikaSiteLoader.ready).reason, 'ready');
+  assert.equal(page.timers.size, 0);
+});
+
+test('the visual deadline still waits for price content, including a delayed render', async () => {
+  const page = harness({ price: true, fonts: { ready: new Promise(() => {}) } });
+  page.domReady();
+  page.advance(3000);
+  await flush();
+  assert.equal(page.window.NikaSiteLoader.active, true);
+  page.root.dataset.priceReady = 'true';
+  page.window.dispatchEvent(new Event('site:page-ready'));
+  await flush();
+  assert.equal(page.window.NikaSiteLoader.active, false);
+  assert.equal(page.root.dataset.siteReady, undefined);
+  page.window.NikaSiteLoader.finish();
 });
 
 test('a stuck atlas or weather import cannot extend the entrance deadline', async () => {
@@ -614,7 +826,7 @@ test('source previews insert version-matched classic dependencies in execution o
   assert.equal(head.children.length, 3);
 });
 
-function criticalWeatherHarness(api, meteorModules = () => Promise.resolve()) {
+function criticalWeatherHarness(api, meteorModules = () => Promise.resolve(), placement = () => Promise.resolve()) {
   const shell = readFileSync(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
   const start = shell.indexOf('  function loadHeaderWeatherWidgetLoader(');
   const end = shell.indexOf('  function enhanceHeaderWeatherCloudRenderer(', start);
@@ -627,10 +839,22 @@ function criticalWeatherHarness(api, meteorModules = () => Promise.resolve()) {
     querySelector: () => head.children.find(element => !element.removed),
   };
   const window = { Weather3DWidget: api };
-  const context = { window, document, getHeaderWeatherHost: () => host, loadHeaderWeatherMeteorModules: meteorModules, Promise };
+  const context = { window, document, getHeaderWeatherHost: () => host, loadHeaderWeatherMeteorModules: meteorModules, loadHeaderWeatherPlacement: placement, Promise };
   vm.runInNewContext(`let headerWeatherLoaderPromise = null;\n${shell.slice(start, end)}\nwindow.prepare = prepareCriticalAssets;`, context);
   return { window, document };
 }
+
+test('weather warmup waits for placement and lets the next attempt recover after a load failure', async () => {
+  let attempts = 0;
+  const page = criticalWeatherHarness({
+    load: async () => ({ preloadScene: async () => {} }),
+  }, undefined, async () => {
+    if (++attempts === 1) throw new Error('placement unavailable');
+  });
+  await assert.rejects(page.window.prepare(), /placement unavailable/);
+  await page.window.prepare();
+  assert.equal(attempts, 2);
+});
 
 test('critical weather warmup reuses one common scene import without mounting or fetching weather', async () => {
   let imports = 0, sceneImports = 0, releaseScene, releaseMeteors, meteorImports = 0, settled = false;

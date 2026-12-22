@@ -3,7 +3,7 @@
  * One-shot (for Task Scheduler): npm run seo:watch
  * Long poll until Bing scan completes: npm run seo:watch:until-done
  */
-import { spawn } from 'node:child_process';
+import { runPublicSeoAudit } from './google-search-console-audit.js';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -109,26 +109,20 @@ async function ensureCdp() {
   return false;
 }
 
-async function runGscLiveAudit() {
-  return new Promise(resolve => {
-    const child = spawn(process.execPath, ['tools/google-search-console-audit.js'], {
-      cwd: root,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    child.stdout.on('data', chunk => {
-      stdout += chunk;
-    });
-    child.on('close', code => {
-      const reportFile = path.join(root, 'tools', 'google-search-console-report.json');
-      resolve({
-        ok: code === 0,
-        exitCode: code,
-        report: readJson(reportFile, null),
-        stdoutTail: stdout.slice(-1200),
-      });
-    });
-  });
+export function analyzePublicSeo(summary) {
+  const available = !summary.error;
+  const result = !available
+    ? 'Проверка публичных страниц не завершилась.'
+    : summary.ok
+      ? 'Публичные страницы прошли техническую проверку SEO.'
+      : 'Обнаружены ошибки технической готовности страниц.';
+  return {
+    source: summary.scope,
+    indexing: summary.indexing,
+    issueCount: available ? summary.failureCount + summary.warningCount : null,
+    issues: [...summary.failures, ...summary.warnings].map(text => ({ source: summary.scope, text })),
+    recommendation: result + ' Статус индексации Google не проверен.',
+  };
 }
 
 async function watchOnce(state) {
@@ -171,20 +165,8 @@ async function watchOnce(state) {
     report.google.browserSkipped = 'Live audit only. For GSC UI: npm run seo:watch -- --gsc-browser';
   }
 
-  report.google.liveAudit = await runGscLiveAudit();
-  if (!report.google.analysis && report.google.liveAudit?.report) {
-    const failures = report.google.liveAudit.report.failures || [];
-    const warnings = report.google.liveAudit.report.warnings || [];
-    report.google.analysis = {
-      loginRequired: false,
-      issueCount: failures.length + warnings.length,
-      issues: [...failures, ...warnings].slice(0, 20).map(text => ({ source: 'live-audit', text })),
-      recommendation:
-        failures.length > 0
-          ? 'Устранить ошибки live GSC audit (canonical, JSON-LD, robots, sitemap).'
-          : 'Live GSC audit PASS — индексация и разметка в норме.',
-    };
-  }
+  report.google.liveAudit = await runPublicSeoAudit();
+  report.google.analysis ??= analyzePublicSeo(report.google.liveAudit);
   return report;
 }
 
@@ -247,15 +229,18 @@ async function mainBody() {
     console.log(report.bing.analysis.recommendation);
   }
   if (report.google?.analysis && !report.google.analysis.loginRequired) {
-    console.log('\n=== Google GSC summary ===');
+    console.log(report.google.analysis.source === 'public-seo' ? '\n=== Public SEO ===' : '\n=== Google GSC summary ===');
     console.log(report.google.analysis.recommendation);
   }
 
-  if (untilDone && report.bing?.status?.inProgress) process.exitCode = 3;
+  if (report.error || report.google?.liveAudit?.error) process.exitCode = 2;
+  else if (report.google?.liveAudit?.ok === false) process.exitCode = 1;
+  else if (untilDone && report.bing?.status?.inProgress) process.exitCode = 3;
 }
 
-main().catch(error => {
-  console.error(error);
-  process.exitCode = 1;
-});
-
+if (import.meta.main) {
+  main().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

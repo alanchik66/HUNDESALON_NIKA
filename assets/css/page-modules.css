@@ -98,6 +98,22 @@ body.price-page .price-breed-photo__source {
   backdrop-filter: blur(8px);
 }
 
+.content-article :is(h1, h2, h3),
+.news-item h3 {
+  -webkit-hyphens: auto;
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+
+@media (width <= 600px) {
+  body:not(.light) .content-article > h1:first-child {
+    font-size: clamp(1.6rem, 7.3vw, 2.25rem);
+    line-height: 1.23;
+    letter-spacing: 0.035em;
+    text-wrap: balance;
+  }
+}
+
 .content-article {
   max-width: 800px;
   margin: 0 auto;
@@ -531,24 +547,17 @@ body.services-page .service-card .price {
   min-width: 240px;
 }
 
-body.light .booking-hero {
-  border-color: #ae893a52;
-  background:
-    radial-gradient(110% 140% at 0% -10%, rgb(232 205 147 / 45%) 0%, transparent 52%),
-    linear-gradient(150deg, rgb(244 236 222 / 92%) 0%, rgb(238 226 204 / 94%) 74%);
-  box-shadow:
-    0 18px 34px rgb(116 91 42 / 18%),
-    inset 0 1px 0 rgb(255 255 255 / 88%);
-}
-
 body.light .booking-kicker {
-  border-color: #a37b2a61;
-  color: #8d692d;
-  background: #ffffff8f;
+  border-color: transparent;
+  color: var(--soft-link);
+  background: var(--soft-surface);
+  box-shadow: var(--soft-inset);
 }
 
 body.light .booking-lead {
-  color: var(--text-pearl-soft, #3a2e1e);
+  color: var(--soft-muted);
+  text-align: start;
+  letter-spacing: normal;
 }
 
 body.light .booking-container .booking-title,
@@ -572,17 +581,23 @@ body.light .social-page .section-title {
 }
 
 body.light .booking-highlights li {
-  border-color: #ae893a38;
-  background: #ffffff6b;
+  border-color: transparent;
+  background: var(--soft-surface);
+  box-shadow: var(--soft-control);
+}
+
+body.light .booking-highlights li::before {
+  background: var(--soft-accent);
+  box-shadow: var(--soft-glow);
 }
 
 body.light .booking-secondary-link {
-  color: #7f5e25;
+  color: var(--soft-link);
 }
 
 body.light .booking-secondary-link:focus-visible,
 body.light .direct-booking-btn:focus-visible {
-  outline-color: #8d692d;
+  outline-color: var(--soft-link);
 }
 
 @media (width <= 820px) {
@@ -1255,7 +1270,7 @@ body.price-page .price-page-hero[data-price-hero] .price-breed-search__filter[hi
   color: rgb(255 246 228 / 0.94);
   color-scheme: dark;
   font: inherit;
-  font-size: 0.94rem;
+  font-size: max(16px, 0.94rem);
   cursor: pointer;
   outline: none;
   transition: border-color 180ms ease, box-shadow 180ms ease, opacity 180ms ease;
@@ -2484,10 +2499,6 @@ body.booking-modal-open {
   will-change: transform, opacity;
 }
 
-body.light #booking-modal .modal-content {
-  background-color: rgb(240 230 210 / 96%);
-}
-
 #booking-modal .booking-glass-lens {
   inset: 0;
   border-radius: inherit;
@@ -2887,8 +2898,9 @@ body.light #booking-modal .modal-content {
 
 body.light #booking-modal .booking-selection__field select:not(.site-select__native) {
   color-scheme: light;
-  background-color: #fff8e8;
-  color: #302615;
+  background-color: var(--soft-surface, #dfe5e1);
+  color: var(--soft-ink, #202b27);
+  box-shadow: var(--soft-inset);
 }
 
 #booking-modal .booking-selection__field > select:not(.site-select__native):focus-visible {
@@ -4080,13 +4092,8 @@ body.light .newsletter-form input {
   background: #ffffffb8;
 }
 
-body.light .booking-file-field__control {
-  color: #24180d;
-  background: #ffffffb8;
-}
-
 body.light .booking-file-field__name {
-  color: #3a2e1ee0;
+  color: var(--soft-muted);
 }
 
 body.light #booking-modal .modal-buttons {
@@ -5186,11 +5193,27 @@ body .btn-read:hover .site-icon-arrow-right {
   box-shadow: 0 0 20px rgba(198, 161, 91, 0.4);
 }
 
+.before-after-slider .site-icon-arrow {
+  --site-arrow-bounce-peak: 2px;
+  --site-arrow-bounce-settle: 0px;
+  --site-arrow-bounce-return: 1px;
+
+  position: absolute;
+  top: calc(50% - 8px);
+  font-size: 16px;
+  pointer-events: none;
+}
+
+.before-after-slider .site-icon-arrow-left {
+  right: 1px;
+}
+
+.before-after-slider .site-icon-arrow-right {
+  left: 1px;
+}
+
 .before-after-slider::before {
-  content: '‹ ›';
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  content: '';
   position: absolute;
   top: 50%;
   left: 50%;
@@ -5205,10 +5228,6 @@ body .btn-read:hover .site-icon-arrow-right {
   transition:
     transform 0.2s ease,
     box-shadow 0.2s ease;
-  font-size: 28px;
-  color: #ffe3a0;
-  font-weight: 400;
-  letter-spacing: 2px;
 }
 
 .before-after-slider:hover::before {
@@ -5367,7 +5386,6 @@ body .btn-read:hover .site-icon-arrow-right {
   .before-after-slider::before {
     width: 52px;
     height: 52px;
-    font-size: 28px;
   }
 
   .gallery-before-after-grid {
@@ -5409,7 +5427,21 @@ body.light .before-after-label {
 }
 
 body.light .before-after-slider::before {
-  background: rgb(10 35 26 / 0.22);
+  background: rgb(239 245 241 / 92%);
+  box-shadow: inset 1px 2px 3px #fff, 0 3px 12px rgb(22 46 35 / 30%);
+}
+
+body.light .before-after-card {
+  background: var(--soft-surface);
+  border-radius: 26px;
+  border-color: transparent;
+  box-shadow: var(--soft-raised);
+}
+
+body.light .before-after-card-info {
+  background: var(--soft-surface);
+  color: var(--soft-ink);
+  overflow-wrap: anywhere;
 }
 
 .before-after-card > .before-after-container {
@@ -5427,8 +5459,14 @@ body.light .before-after-slider::before {
   border-radius: 0;
 }
 
-.before-after-card {
-  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+body:not(.light) .before-after-card {
+  border-radius: max(var(--photo-frame-radius, 16px), 20px);
+}
+
+body:not(.light) .before-after-slider::before {
+  background: rgb(4 24 17 / 88%);
+  border: 1px solid rgb(237 203 122 / 48%);
+  box-sizing: border-box;
 }
 
 /* ── Price-linked promotion --------------------------------------------- */
@@ -6037,6 +6075,7 @@ body.light .before-after-slider::before {
   resize: vertical;
   color: #fff7e5;
   font: inherit;
+  font-size: max(16px, 1em);
 }
 
 .client-registration-form__required-hint {
@@ -6134,24 +6173,13 @@ body.price-page {
 }
 
 body.light.price-page {
-  --price-morph-surface: linear-gradient(145deg, rgb(255 255 255 / 0.78), rgb(224 210 188 / 0.72));
-  --price-morph-surface-soft: linear-gradient(145deg, rgb(255 255 255 / 0.62), rgb(255 255 255 / 0.16));
-  --price-morph-edge: rgb(158 124 78 / 0.38);
-  --price-morph-edge-soft: rgb(255 255 255 / 0.62);
-  --price-morph-shadow:
-    16px 16px 34px rgb(83 65 44 / 0.2),
-    -10px -10px 26px rgb(255 255 255 / 0.68),
-    inset 1px 1px 0 rgb(255 255 255 / 0.8),
-    inset -1px -1px 0 rgb(120 93 58 / 0.14);
-  --price-morph-shadow-hover:
-    20px 20px 42px rgb(83 65 44 / 0.24),
-    -12px -12px 30px rgb(255 255 255 / 0.78),
-    inset 1px 1px 0 rgb(255 255 255 / 0.88),
-    inset -1px -1px 0 rgb(120 93 58 / 0.18);
-  --price-morph-inner-shadow:
-    inset 1px 1px 0 rgb(255 255 255 / 0.7),
-    inset -3px -3px 8px rgb(120 93 58 / 0.12),
-    5px 5px 12px rgb(83 65 44 / 0.1);
+  --price-morph-surface: var(--soft-surface);
+  --price-morph-surface-soft: none;
+  --price-morph-edge: transparent;
+  --price-morph-edge-soft: transparent;
+  --price-morph-shadow: var(--soft-raised);
+  --price-morph-shadow-hover: var(--soft-raised);
+  --price-morph-inner-shadow: var(--soft-inset);
 }
 
 body.price-page main[data-price-page] .price-page-hero,
@@ -6409,14 +6437,6 @@ body.price-page {
   );
 }
 
-body.light.price-page {
-  --price-morph-surface: linear-gradient(
-    145deg,
-    rgb(255 255 255 / var(--card-surface-alpha)),
-    rgb(224 210 188 / var(--card-surface-alpha))
-  );
-}
-
 body.light .glass-card,
 body.light .info-card,
 body.light .partner-card,
@@ -6438,12 +6458,6 @@ body.light .price-configurator__result {
   background:
     radial-gradient(circle at top right, rgb(201 168 76 / 0.07), transparent 42%),
     var(--card-surface-light);
-}
-
-body.light .booking-container.booking-hero {
-  background:
-    radial-gradient(110% 140% at 0% -10%, rgb(255 248 232 / 0.1) 0%, transparent 48%),
-    linear-gradient(150deg, rgb(255 255 255 / var(--card-surface-alpha)) 0%, rgb(239 227 205 / var(--card-surface-alpha)) 74%);
 }
 
 body.light .price-card,
@@ -6840,26 +6854,6 @@ body.price-page .price-card__badge--button[aria-expanded='true']:is(:hover, :foc
   filter: brightness(1.08);
 }
 
-body.light .price-card__badge--button[aria-expanded='true'] {
-  color: #6e5528ff;
-  background: linear-gradient(180deg, rgb(200 175 120 / 10%) 0%, rgb(200 175 120 / 4%) 100%);
-  box-shadow:
-    0 4px 20px rgb(80 60 30 / 6%),
-    0 0 12px rgb(180 155 100 / 8%),
-    inset 0 0.5px 0 rgb(255 255 250 / 40%);
-  text-shadow: var(--text-vol-pill-active);
-  filter: saturate(1.05);
-}
-
-body.light .price-card__badge--button[aria-expanded='true']:is(:hover, :focus-visible) {
-  color: #644e26f2;
-  background: linear-gradient(135deg, rgb(255 252 245 / 31%) 0%, rgb(244 233 212 / 18%) 100%);
-  box-shadow:
-    0 4px 18px rgb(80 60 30 / 6%),
-    inset 0 0.5px 0 rgb(255 255 250 / 50%);
-  filter: brightness(1.02);
-}
-
 /* PRICE LIST TITLE — the same dimensional gold material as category headings */
 
 body.price-page .price-page-hero .section-kicker {
@@ -6997,10 +6991,10 @@ body.price-page .price-breed-search__input::placeholder {
 }
 
 body.light.price-page {
-  --price-heading-gold: var(--liquid-gold);
-  --price-copy-gold: #8a5c12;
-  --price-copy-soft: #79572a;
-  --price-label-gold: #875a12;
+  --price-heading-gold: linear-gradient(var(--soft-ink), var(--soft-ink));
+  --price-copy-gold: var(--soft-ink);
+  --price-copy-soft: var(--soft-muted);
+  --price-label-gold: var(--soft-ink);
 }
 
 body.price-page .price-card__badge--button {
@@ -7456,35 +7450,6 @@ body.price-page main[data-price-page] .price-card__promotion-button:focus-visibl
   }
 }
 
-body.light.price-page main[data-price-page] .price-card {
-  background:
-    radial-gradient(circle at 18% 0%, rgb(50 150 111 / 0.1), transparent 34%),
-    linear-gradient(135deg, rgb(255 255 255 / 0.34), rgb(247 239 224 / 0.24) 62%, rgb(201 168 76 / 0.08));
-  box-shadow: 0 18px 42px rgb(83 65 44 / 0.12), 0 0 28px rgb(50 150 111 / 0.04);
-}
-
-body.light.price-page main[data-price-page] .price-card:is(:hover, :focus-within) {
-  box-shadow: 0 26px 52px rgb(83 65 44 / 0.16), 0 0 34px rgb(50 150 111 / 0.08);
-}
-
-body.light.price-page main[data-price-page] .price-card__service-option,
-body.light.price-page main[data-price-page] .price-card__promotion-button,
-body.light.price-page main[data-price-page] .price-card__chip {
-  background:
-    linear-gradient(135deg, rgb(255 255 255 / 0.34), transparent 48%),
-    linear-gradient(135deg, rgb(255 255 255 / 0.38), rgb(235 225 210 / 0.28));
-  box-shadow: 0 8px 20px rgb(83 65 44 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.24);
-}
-
-body.light.price-page main[data-price-page] .price-card__service-option--additional,
-body.light.price-page main[data-price-page] .price-card__service-option--promotion,
-body.light.price-page main[data-price-page] .price-card__promotion-button {
-  background:
-    radial-gradient(circle at 0% 0%, rgb(50 150 111 / 0.12), transparent 48%),
-    linear-gradient(135deg, rgb(218 244 232 / 0.5), rgb(226 239 228 / 0.3));
-  box-shadow: 0 8px 22px rgb(83 65 44 / 0.08), 0 0 18px rgb(50 150 111 / 0.04), inset 0 1px 0 rgb(50 150 111 / 0.1);
-}
-
 /* Variable booking duration and safe-window guidance */
 #booking-modal .booking-selection__risk {
   display: grid;
@@ -7689,8 +7654,9 @@ body.light.price-page main[data-price-page] .price-card__promotion-button {
 
 /* A single, compact type scale for the booking selector and its controls. */
 #booking-modal .booking-selection {
+  --booking-field-gap: 16px;
   font-family: var(--font-body, serif);
-  gap: 16px;
+  gap: var(--booking-field-gap);
   padding: 20px;
 }
 
@@ -7725,12 +7691,9 @@ body.light.price-page main[data-price-page] .price-card__promotion-button {
 }
 
 body.light #booking-modal .booking-selection__breed-row {
-  --booking-breed-field-fill: #fff8e8;
-  --booking-breed-rim-idle: #9c947c;
-  --booking-breed-rim-focus: #6d5936;
-  --booking-breed-rim-colors:
-    var(--booking-breed-rim-base) 0% 50%, #738c7c 58%, #328b74 65%, #4b7f9d 72%,
-    #755ea6 78%, #9a6383 84%, #9a752f 91%, var(--booking-breed-rim-base) 100%;
+  --booking-breed-field-fill: var(--soft-surface);
+  --booking-breed-rim-idle: var(--soft-muted);
+  --booking-breed-rim-focus: var(--soft-link);
 }
 
 #booking-modal .booking-selection__breed-row:focus-within {
@@ -7833,9 +7796,77 @@ body.light #booking-modal .booking-selection__breed-row {
 
 #booking-modal .booking-selection__breed {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 5px;
   align-self: start;
+}
+
+#booking-modal .booking-selection__photo {
+  position: relative;
+  grid-area: 1 / 2;
+  align-self: end;
+  width: 60px;
+  height: 44px;
+  margin: 0;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 12px;
+  background: #10251e;
+}
+
+#booking-modal .booking-selection__photo::before {
+  position: absolute;
+  inset: -18px;
+  background: center / cover no-repeat var(--breed-image);
+  filter: blur(16px) brightness(0.55);
+  content: '';
+}
+
+#booking-modal .booking-selection__photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+#booking-modal .booking-selection__photo :is(a, span) {
+  position: absolute;
+  right: 6px;
+  bottom: 5px;
+  max-width: calc(100% - 12px);
+  box-sizing: border-box;
+  padding: 3px 7px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgb(3 14 11 / 78%);
+  color: #fff3d4;
+  font: 11px / 1.3 system-ui, sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#booking-modal .booking-selection__breed:not(.is-open) .booking-selection__photo :is(a, span) {
+  display: none;
+}
+
+/* Share the list's row so the photo follows its actual height, including short searches. */
+#booking-modal .booking-selection__breed.is-open > .booking-selection__photo {
+  grid-area: 2 / 1;
+  align-self: stretch;
+  inset-inline-start: calc(100% + var(--booking-field-gap));
+  width: auto;
+  height: auto;
+  min-height: min(164px, 24dvh);
+  border-radius: 14px;
+}
+
+@media (width > 720px) {
+  #booking-modal .booking-selection__breed-row > input[data-booking-search],
+  #booking-modal .booking-selection__breed:not(.is-open) > .booking-selection__photo {
+    height: 52px;
+  }
 }
 
 #booking-modal .booking-selection__breed + .booking-selection__field {
@@ -7847,6 +7878,7 @@ body.light #booking-modal .booking-selection__breed-row {
 }
 
 #booking-modal .booking-selection__breed > .site-select__menu {
+  grid-area: 2 / 1;
   position: static;
   max-height: none;
   margin: 0;
@@ -7968,6 +8000,38 @@ body.light #booking-modal .booking-selection__breed-row {
     gap: 0.65rem;
     grid-template-columns: minmax(0, 1fr);
     padding: 0.8rem;
+  }
+
+  #booking-modal .booking-selection__breed.is-open:has(.booking-selection__photo:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) 36%;
+  }
+
+  #booking-modal .booking-selection__breed.is-open > .booking-selection__field {
+    grid-column: 1 / -1;
+  }
+
+  #booking-modal .booking-selection__breed.is-open > .booking-selection__photo {
+    grid-column: 2;
+    inset-inline-start: auto;
+    min-height: 0;
+  }
+
+  #booking-modal .booking-selection__photo [data-short] {
+    right: 3px;
+    max-width: calc(100% - 6px);
+    padding: 5px;
+    font-size: 0;
+  }
+
+  #booking-modal .booking-selection__photo [data-short]::after {
+    content: attr(data-short);
+    font-size: 10px;
+  }
+
+  #booking-modal .booking-selection__breed .site-select__option,
+  #booking-modal .booking-selection__breed .site-select__group {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 
@@ -8712,6 +8776,14 @@ body.price-page #booking-modal .step-indicator {
   backdrop-filter: blur(16px) saturate(1.15);
 }
 
+/* The price flow scrolls inside each step, leaving its progress buttons fixed. */
+body.price-page #booking-modal[data-price-booking-flow] .step-indicator {
+  border-bottom: 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 @media (max-width: 720px) {
   body.price-page {
     --price-dog-columns: 1;
@@ -9121,15 +9193,15 @@ body.price-page .price-category-modal__breed-photo a {
     width: 4.5rem;
   }
 
+  /* Let the photo and credit span both rows beside the selector. A separate
+     photo row makes the sticky header cover the first service on phones. */
   body.price-page #price-category-modal .price-category-modal__selection-header.has-breed-photo {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 0.5rem;
   }
 
   body.price-page #price-category-modal .price-category-modal__selection-header > .price-category-modal__breed-photo {
-    position: absolute;
-    top: 0.5rem;
-    right: 3.25rem;
+    align-self: center;
     display: block;
     width: 4.4rem;
   }
@@ -9138,8 +9210,8 @@ body.price-page .price-category-modal__breed-photo a {
     padding: 0;
   }
 
-  body.price-page #price-category-modal .price-category-modal__selection-head {
-    padding-right: 8rem;
+  body.price-page #price-category-modal .price-category-modal__selection-field {
+    min-width: 0;
   }
 
   body.price-page .price-category-modal__breed-photo-media {
@@ -9211,433 +9283,6 @@ body.price-page :is(
 
 body.price-modal-open .price-scroll-controls {
   display: none;
-}
-
-body.price-page .site-scroll-root main[data-price-page] {
-  width: calc(100% - 46px - env(safe-area-inset-right));
-  max-width: none;
-  margin-inline: 0;
-  padding-inline: clamp(12px, 1.5vw, 24px);
-  box-sizing: border-box;
-}
-
-/* Legacy localized containers also leave the fixed scroll-arrow rail clear. */
-body.price-page .site-scroll-root > div.container.page-offset-top {
-  padding-right: calc(var(--site-side-padding) + 46px + env(safe-area-inset-right)) !important;
-}
-
-/* Keep the assistant in the same reserved rail instead of narrowing the page. */
-body.price-page .hn-ai-chat {
-  /* Reserve space for the protruding AI badge, including display safe areas. */
-  right: calc(12px + env(safe-area-inset-right));
-}
-
-body.price-page .hn-ai-launcher {
-  width: 44px;
-  height: 44px;
-}
-
-body.price-page .custom-scrollbar-track--page {
-  right: max(21px, calc(env(safe-area-inset-right) + 19px));
-}
-
-body.price-page .custom-scrollbar-thumb--page {
-  right: max(22px, calc(env(safe-area-inset-right) + 20px));
-}
-
-/* Supplementary cards retain readable content within the available viewport. */
-body.price-page main[data-price-page] #price-section-additional .price-card {
-  grid-template-rows: auto auto auto minmax(0, 1fr);
-  min-height: 0;
-  max-height: calc(100dvh - 140px);
-  transform: none;
-}
-
-body.price-page #price-section-additional .price-card__top {
-  min-height: 0;
-}
-
-body.price-page #price-section-additional .price-card__details {
-  display: grid;
-  min-height: 0;
-}
-
-body.price-page #price-section-additional .price-card__details-inner {
-  display: grid;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-}
-
-@media (min-width: 721px) {
-  body.price-page main[data-price-page] #price-section-additional .price-card {
-    height: calc(100dvh - 140px);
-    grid-template-rows: auto auto minmax(0, 1fr);
-  }
-
-  body.price-page #price-section-additional .price-card__details {
-    grid-template-rows: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 720px) {
-  body.price-page #price-section-additional .price-card[data-price-card-expanded='true'] .price-card__details {
-    min-height: 100px;
-  }
-
-  body.price-page #price-section-additional .price-card[data-price-card-expanded='true'] .price-card__details-inner {
-    overflow-y: auto;
-  }
-}
-
-/* Content, not viewport height, determines each category's footprint. */
-body.price-page .price-size-section:is(
-  [data-price-section='small'],
-  [data-price-section='medium'],
-  [data-price-section='large'],
-  [data-price-section='giant'],
-  [data-price-section='cats-animals']
-) {
-  min-height: 0;
-  /* The collapsed header divider sits 4px below the section jump offset. */
-  padding-top: 4px;
-  padding-bottom: 56px;
-  box-sizing: border-box;
-}
-
-/* Equalize cards only against the tallest content in their group. The viewport
-   reserve belongs after navigation, never inside the visible content gaps. */
-body.price-page .price-size-section:is(
-  [data-price-section='small'],
-  [data-price-section='medium'],
-  [data-price-section='large'],
-  [data-price-section='giant']
-) {
-  grid-template-rows: auto auto auto;
-  align-content: start;
-}
-
-body.price-page .price-size-section[data-price-section='cats-animals'] {
-  grid-template-rows: auto minmax(0, 1fr);
-  align-content: stretch;
-}
-
-body.price-page .price-size-section:is(
-  [data-price-section='small'],
-  [data-price-section='medium'],
-  [data-price-section='large'],
-  [data-price-section='giant']
-) > .price-size-section__cards {
-  grid-auto-rows: 1fr;
-  align-content: start;
-  align-items: stretch;
-}
-
-body.price-page .price-size-section[data-price-section='cats-animals'] > .price-size-section__category-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(36rem + var(--price-card-grid-gap))), 1fr));
-  align-content: start;
-  align-items: stretch;
-  gap: var(--price-card-grid-gap);
-}
-
-body.price-page .price-size-section[data-price-section='cats-animals'] .price-size-section__category {
-  grid-template-rows: auto minmax(0, 1fr);
-  align-content: stretch;
-  height: 100%;
-}
-
-body.price-page
-  .price-size-section[data-price-section='cats-animals']
-  .price-size-section__category
-  .price-size-section__cards {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
-  grid-template-rows: none;
-  grid-auto-rows: 1fr;
-  align-content: stretch;
-  align-items: stretch;
-  height: 100%;
-  gap: var(--price-card-grid-gap);
-}
-
-/* Highlight interaction without moving cards out of the shared grid. */
-body.price-page main[data-price-page] .price-size-section[data-price-section='cats-animals']
-  .price-card:not(.price-card--breeds-open):is(:hover, :focus-within) {
-  transform: none;
-}
-
-body.price-page .price-size-section:is(
-  [data-price-section='small'],
-  [data-price-section='medium'],
-  [data-price-section='large'],
-  [data-price-section='giant'],
-  [data-price-section='cats-animals']
-) .price-card {
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  align-self: stretch;
-  height: 100%;
-}
-
-@media (max-width: 720px) {
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) > .price-size-section__cards,
-  body.price-page .price-size-section[data-price-section='cats-animals']
-    .price-size-section__category .price-size-section__cards {
-    grid-auto-rows: auto;
-  }
-
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant'],
-    [data-price-section='cats-animals']
-  ) .price-card {
-    grid-template-rows: repeat(4, auto);
-    align-content: start;
-  }
-
-  /* The collapsed details track is still a grid item. Compensate its gap so
-     the last visible control has the same edge inset as the badge above. */
-  body.price-page .container.page-offset-top .price-card[data-price-card-expanded='false'] {
-    padding-bottom: calc(var(--price-ui-pad) - var(--price-ui-gap));
-  }
-
-  body.price-page .price-size-section[data-price-section='cats-animals'] .price-card__top {
-    min-height: 5.25rem;
-  }
-}
-
-body.price-page .price-size-section:is(
-  [data-price-section='small'],
-  [data-price-section='medium'],
-  [data-price-section='large'],
-  [data-price-section='giant'],
-  [data-price-section='cats-animals']
-) > .price-section-navigation {
-  align-self: start;
-}
-
-/* Keep compact dog sections fully visible after category navigation on
-   wide, height-constrained desktop viewports. */
-@media (min-width: 1200px) and (max-height: 900px) {
-
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-size-section__heading {
-    gap: 0.8rem;
-    padding-block: var(--price-section-gap) 0;
-  }
-
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-size-section__cards,
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-size-section__category-grid {
-    gap: var(--price-card-grid-gap);
-  }
-
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-card {
-    gap: 0.4rem;
-    padding: 0.7rem;
-    border-radius: 22px;
-  }
-
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-card__top {
-    gap: 0.36rem;
-    min-height: 10rem;
-  }
-
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-card__badge,
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-card__badge--button {
-    min-height: 2rem;
-    padding: 0.25rem 0.58rem;
-  }
-
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-card__title {
-    font-size: clamp(1.14rem, 1.3vw, 1.32rem);
-    line-height: 1.22;
-  }
-
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-card__summary {
-    font-size: 0.92rem;
-    line-height: 1.32;
-  }
-
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-card__meta {
-    gap: 0.45rem;
-    padding-top: 0.25rem;
-  }
-
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-card__price-label {
-    font-size: 0.82rem;
-  }
-
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-card__price {
-    font-size: 1.3rem;
-  }
-
-  body.price-page .container.page-offset-top
-    .price-size-section:is(
-      [data-price-section='small'],
-      [data-price-section='medium'],
-      [data-price-section='large'],
-      [data-price-section='giant']
-    )
-    .price-card__service-options {
-    gap: 0.28rem;
-  }
-
-  body.price-page .container.page-offset-top
-    .price-size-section:is(
-      [data-price-section='small'],
-      [data-price-section='medium'],
-      [data-price-section='large'],
-      [data-price-section='giant']
-    )
-    .price-card__service-option {
-    min-height: 36px;
-    gap: 0.45rem;
-    padding: 0.28rem 0.5rem;
-    font-size: 0.92rem;
-    line-height: 1.18;
-  }
-
-  body.price-page .price-size-section:is(
-    [data-price-section='small'],
-    [data-price-section='medium'],
-    [data-price-section='large'],
-    [data-price-section='giant']
-  ) .price-card__service-option-price {
-    font-size: 0.86rem;
-  }
-
-  /* Cats and small animals use the same compact type scale and equal-card
-     geometry as dog categories. */
-  body.price-page .price-size-section[data-price-section='cats-animals'] .price-card {
-    gap: 0.4rem;
-    padding: 0.7rem;
-    border-radius: 22px;
-  }
-
-  body.price-page .price-size-section[data-price-section='cats-animals'] .price-card__top {
-    gap: 0.36rem;
-    min-height: 10rem;
-  }
-
-  body.price-page .price-size-section[data-price-section='cats-animals'] .price-card__badge,
-  body.price-page .price-size-section[data-price-section='cats-animals'] .price-card__badge--button {
-    min-height: 2rem;
-    padding: 0.25rem 0.58rem;
-  }
-
-  body.price-page .price-size-section[data-price-section='cats-animals'] .price-card__title {
-    font-size: clamp(1.14rem, 1.3vw, 1.32rem);
-    line-height: 1.22;
-  }
-
-  body.price-page .price-size-section[data-price-section='cats-animals'] .price-card__summary {
-    font-size: 0.92rem;
-    line-height: 1.32;
-  }
-
-  body.price-page .price-size-section[data-price-section='cats-animals'] .price-card__meta {
-    gap: 0.45rem;
-    padding-top: 0.25rem;
-  }
-
-  body.price-page .price-size-section[data-price-section='cats-animals'] .price-card__price-label {
-    font-size: 0.82rem;
-  }
-
-  body.price-page .price-size-section[data-price-section='cats-animals'] .price-card__price {
-    font-size: 1.3rem;
-  }
-
-  body.price-page .container.page-offset-top
-    .price-size-section[data-price-section='cats-animals']
-    .price-card__service-options {
-    gap: 0.28rem;
-  }
-
-  body.price-page .container.page-offset-top
-    .price-size-section[data-price-section='cats-animals']
-    .price-card__service-option {
-    min-height: 36px;
-    gap: 0.45rem;
-    padding: 0.28rem 0.5rem;
-    font-size: 0.92rem;
-    line-height: 1.18;
-  }
-
-  body.price-page .price-size-section[data-price-section='cats-animals'] .price-card__service-option-price {
-    font-size: 0.86rem;
-  }
-
-  body.price-page .price-size-section[data-price-section='cats-animals'][data-price-section-grid='four']
-    .price-size-section__category .price-size-section__cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
 }
 
 /* Booking wizard: keep every step label and action fully readable. */
@@ -9776,7 +9421,9 @@ body.price-page .price-size-section:is(
   }
 
   #booking-modal .booking-selection {
-    gap: 8px;
+    --booking-field-gap: 8px;
+
+    gap: var(--booking-field-gap);
     padding: 10px;
   }
 
@@ -9877,61 +9524,11 @@ body.price-page .price-size-section:is(
   }
 }
 
-body.light #booking-modal {
-  --close-glass-focus: rgb(119 80 37 / 22%);
-  --gold: var(--accent-gold-dark);
-  --accent-gold: var(--accent-gold-dark);
-  --text-primary: var(--text-dark);
-  --text-color: var(--text-dark);
-}
-
-body.light #booking-modal .modal-content {
-  background-image:
-    radial-gradient(140% 100% at 14% -16%, rgb(94 240 184 / 14%) 0%, transparent 58%),
-    radial-gradient(90% 70% at 92% 108%, rgb(52 211 153 / 9%) 0%, transparent 52%),
-    linear-gradient(165deg, var(--liquid-panel-highlight) 0%, transparent 36%),
-    linear-gradient(180deg, rgb(255 250 238 / 48%) 0%, rgb(240 230 210 / 58%) 100%);
-  background-color: rgb(240 230 210 / 96%);
-}
-
-body.light #booking-modal .step-indicator.nav-main > .filter-btn,
-body.light #booking-modal .booking-selection__service-button,
-body.light #booking-modal :is(.booking-selection__intro, .booking-selection__risk-hint, .booking-selection__timing, .booking-availability-status) {
-  color: var(--text-dark);
-}
-
-body.light #booking-modal .step-indicator.nav-main > .filter-btn:is(.active, [aria-current='true'], :hover, :focus-visible) {
-  color: var(--accent-gold-dark);
-}
-
-body.light #booking-modal :is(.booking-selection__field > select:not(.site-select__native), [data-booking-search]) {
-  color-scheme: light;
-  background-color: #fff8e8;
-  color: var(--text-dark);
-  border-color: var(--accent-gold);
-}
-
-body.light #booking-modal .site-select__trigger,
-body.light #booking-modal .booking-selection__service-button {
-  border-color: var(--accent-gold);
-}
-
-body.light #booking-modal [data-booking-search]::placeholder {
-  color: var(--text-light);
-  opacity: 1;
-}
-
 body.light #booking-modal .booking-step > h3 {
   background: none;
   color: var(--accent-gold-dark);
   -webkit-text-fill-color: currentColor;
   -webkit-text-stroke: 0;
-}
-
-/* The shared close rule sets both glyph colors !important. */
-body.light #booking-modal .modal-close {
-  color: var(--accent-gold-dark) !important;
-  -webkit-text-fill-color: currentColor !important;
 }
 
 /* Keep touch price materials stable without backdrop resampling. */
@@ -9951,7 +9548,7 @@ body.light #booking-modal .modal-close {
   }
 
   body.light.price-page .site-scroll-root main[data-price-page] :is(.price-page-hero, .price-card) {
-    background-color: rgb(247 239 224 / 0.9);
+    background-color: var(--soft-surface);
   }
 }
 
@@ -9997,8 +9594,9 @@ body.light #booking-modal .modal-close {
 }
 
 body.light #booking-modal .booking-window-actions .booking-window-action {
-  background: linear-gradient(145deg, rgb(255 255 255 / 54%), rgb(70 115 93 / 10%));
-  color: #785920;
+  background: var(--soft-surface);
+  color: var(--soft-ink);
+  box-shadow: var(--soft-control);
 }
 
 #booking-modal .booking-window-actions .booking-window-action:hover {
@@ -10014,4 +9612,309 @@ body.light #booking-modal .booking-window-actions .booking-window-action {
   width: 16px;
   height: 16px;
   filter: drop-shadow(0 0 4px rgb(212 182 103 / 32%));
+}
+
+/* In the light catalogue the card, its controls and the search tray share one surface. */
+body.light.price-page main[data-price-page] :is(.price-page-hero, .price-card, .price-breed-search__suggestions, .price-card__breed-menu),
+body.light.price-page main[data-price-page] .price-card:not(.price-card--breeds-open):is(:hover, :focus-within),
+body.light .booking-container.booking-hero,
+body.light #booking-modal .modal-content,
+body.light .client-registration-modal__content {
+  color: var(--soft-ink);
+  background: var(--soft-surface);
+  border-color: transparent;
+  box-shadow: var(--soft-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+body.light.price-page .price-page-hero[data-price-hero] .price-page-hero__search-frame {
+  background: var(--soft-surface);
+  box-shadow: var(--soft-control);
+}
+
+body.light.price-page .price-page-hero[data-price-hero] .price-page-hero__search-frame > .price-breed-search,
+body.light.price-page .price-page-hero[data-price-hero] .price-breed-search__filters,
+body.light.price-page .price-page-hero[data-price-hero] .site-select__menu {
+  background: var(--soft-surface);
+  border-color: transparent;
+}
+
+body.light.price-page .price-page-hero[data-price-hero] .site-select__menu {
+  box-shadow: var(--soft-raised);
+}
+
+body.light.price-page .price-page-hero[data-price-hero] :is(
+  .price-breed-search__input,
+  .price-breed-search__filter-select,
+  .site-select__trigger
+),
+body.light.price-page main[data-price-page] .price-size-section__weight {
+  color-scheme: light;
+  color: var(--soft-ink);
+  border-color: transparent;
+  background: var(--soft-surface);
+  box-shadow: var(--soft-inset);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+body.light.price-page main[data-price-page] :is(
+  .price-breed-search__filter-label,
+  .price-breed-search__result-count,
+  .price-breed-search__status,
+  .price-breed-search__empty,
+  .price-breed-search__suggestions-title,
+  .price-breed-search__suggestion-category,
+  .price-card__breed-menu-title,
+  .price-card__breed-list,
+  .price-card__breed-option-credit,
+  .price-card__price-label
+),
+body.light.price-page .price-breed-search__input::placeholder {
+  color: var(--soft-muted);
+}
+
+body.light.price-page main[data-price-page] :is(
+  .price-card__badge,
+  .price-card__mobile-toggle,
+  .price-card__service-option,
+  .price-card__promotion-button,
+  .price-card__chip,
+  .price-breed-search__reset,
+  .price-breed-search__suggestion
+),
+body.light.price-page main[data-price-page] .price-card__badge--button[aria-expanded] {
+  background: var(--soft-surface);
+  color: var(--soft-ink);
+  border-color: transparent;
+  box-shadow: var(--soft-control);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+body.light.price-page main[data-price-page] :is(
+  .price-card__service-option,
+  .price-breed-search__suggestion,
+  .price-card__mobile-toggle,
+  .price-breed-search__reset
+):is(:hover, :active, :focus-visible),
+body.light.price-page main[data-price-page] .price-card__badge--button[aria-expanded='true'],
+body.light.price-page main[data-price-page] .price-card__breed-option:is(:hover, :focus-visible) {
+  color: var(--soft-link);
+  background: var(--soft-surface);
+  box-shadow: var(--soft-inset);
+}
+
+body.light.price-page main[data-price-page] :is(
+  .price-card--search-target,
+  .price-card--promotion-target,
+  .price-card.is-price-selected,
+  .price-card__service-option.is-price-selected
+),
+body.light.price-page #price-category-modal .price-category-modal__service-option:has(input:checked) {
+  box-shadow: 0 0 0 2px var(--soft-accent), var(--soft-control) !important;
+}
+
+body.light #booking-modal .price-category-modal__service-option:has(input:focus-visible) {
+  outline: 2px solid var(--soft-link);
+  outline-offset: 2px;
+}
+
+/* Booking steps, selected services and the appointment calendar. */
+body.light #booking-modal {
+  --gold: var(--soft-link);
+  --text-primary: var(--soft-ink);
+  --text-color: var(--soft-ink);
+  --booking-emerald-neon: var(--soft-link);
+
+  color-scheme: light;
+  accent-color: var(--soft-link);
+}
+
+body.light #booking-modal :is(
+  .step-indicator,
+  .booking-selection,
+  .booking-selection__risk,
+  .booking-selection__services,
+  .booking-selection__extras,
+  .booking-datetime-block,
+  .booking-file-preview,
+  .booking-summary
+),
+body.light.price-page #price-category-modal :is(
+  .price-category-modal__selection,
+  .price-category-modal__panel,
+  .price-category-modal__service-fieldset,
+  .price-category-modal__service-conditions
+),
+body.light .client-registration-form__fieldset {
+  color: var(--soft-ink);
+  background: var(--soft-surface);
+  border-color: var(--glass-border);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+body.light #booking-modal .step-indicator::after {
+  background: var(--soft-accent);
+  box-shadow: none;
+}
+
+body.light #booking-modal .step-indicator.nav-main > .filter-btn,
+body.light #booking-modal .booking-selection__service-button,
+body.light.price-page #price-category-modal .price-category-modal__service-option,
+body.light .booking-file-field__button,
+body.light .booking-opening-notice__close {
+  color: var(--soft-ink);
+  background: var(--soft-surface);
+  border-color: transparent;
+  box-shadow: var(--soft-control);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+body.light #booking-modal .step-indicator.nav-main > .filter-btn:is(.active, [aria-current='true']),
+body.light #booking-modal .nav-main > .filter-btn:is(.calendar-day.active, .time-slot.active, .btn-modal-primary):not(:disabled, .is-disabled),
+body.light .booking-opening-notice .booking-opening-notice__actions > button {
+  color: var(--soft-ink);
+  background: var(--soft-fill);
+  border-color: transparent;
+  box-shadow: var(--soft-glow);
+  text-decoration: none;
+}
+
+body.light #booking-modal :is(
+  .booking-selection__timing,
+  .booking-datetime-choice__item,
+  .booking-datetime-status,
+  .booking-selection__service-button[aria-pressed='true']
+),
+body.light.price-page #price-category-modal :is(
+  .price-category-modal__context,
+  .price-category-modal__calculation,
+  .price-category-modal__dental-weight,
+  .price-category-modal__promotion
+),
+body.light .client-registration-selection,
+body.light .client-registration-modal__header {
+  background: var(--soft-surface);
+  border-color: transparent;
+  box-shadow: var(--soft-inset);
+  color: var(--soft-ink);
+}
+
+body.light #booking-modal :is(
+  .booking-field-label,
+  .form-group,
+  .price-category-modal__dental-weight
+) :is(input:not([type='file'], [type='checkbox'], [type='radio']), textarea, select:not(.site-select__native)),
+body.light #booking-modal :is([data-booking-search], .site-select__search-input),
+body.light .client-registration-form :is(.booking-field-label input, textarea),
+body.light .booking-file-field__control {
+  background: var(--soft-surface);
+  box-shadow: var(--soft-inset);
+  border-color: transparent;
+  color: var(--soft-ink);
+}
+
+body.light #booking-modal :is(
+  .booking-selection__intro,
+  .booking-selection__risk-hint,
+  .booking-availability-status,
+  .booking-datetime-block__meta,
+  .booking-datetime-block__hint,
+  .booking-summary dt,
+  .calendar-weekday,
+  .booking-pet-registration__intro
+),
+body.light #booking-modal :is(input, textarea)::placeholder,
+body.light .client-registration-form__required-hint,
+body.light .client-registration-modal__lead,
+body.light .client-registration-selection p {
+  color: var(--soft-muted);
+}
+
+body.light #booking-modal :is(.booking-datetime-block__kicker, .booking-datetime-choice__value, .booking-summary h4, .booking-summary dd),
+body.light.price-page #price-category-modal :is(
+  p,
+  li,
+  label,
+  figcaption,
+  .price-category-modal__selection-price-label,
+  .price-category-modal__calculation-label,
+  .price-category-modal__breakdown-formula,
+  .price-category-modal__service-conditions-title,
+  .price-category-modal__breed-context,
+  .price-category-modal__promotion-title,
+  .price-category-modal__breakdown-discount strong
+) {
+  color: var(--soft-ink);
+}
+
+body.light.price-page #price-category-modal .price-category-modal__breed-photo a,
+body.light.price-page #price-category-modal .price-category-modal__dental-weight p[data-state='ineligible'] {
+  color: var(--soft-link);
+}
+
+body.light #booking-modal :is(
+  .booking-check-label input,
+  .price-category-modal__service-conditions-consent-label input,
+  .price-category-modal__service-option-check
+) {
+  background: var(--soft-surface);
+  border-color: var(--soft-muted);
+}
+
+body.light #booking-modal :is(
+  .booking-check-label input:checked,
+  .price-category-modal__service-conditions-consent-label input:checked,
+  input:checked + .price-category-modal__service-option-check,
+  [aria-pressed='true'] .price-category-modal__service-option-check
+) {
+  background: var(--soft-fill);
+  box-shadow: inset 0 0 0 3px var(--soft-surface);
+  border-color: var(--soft-link);
+}
+
+body.light #booking-modal :is(.booking-validation-message, .form-status--error) {
+  color: #842717;
+  background: #ffebe3;
+  box-shadow: none;
+}
+
+body.light #booking-modal .form-status--success {
+  color: #125337;
+  background: #e4f6ed;
+  box-shadow: none;
+}
+
+body.light.price-page .price-card__footer.nav-main > .price-card__cta,
+body.light #booking-modal .price-category-modal__booking:not(:disabled, .is-disabled),
+body.light .booking-actions .direct-booking-btn {
+  color: var(--soft-ink);
+  background: var(--soft-fill);
+  box-shadow: var(--soft-glow);
+}
+
+body.light.price-page #price-category-modal .price-category-modal__service-conditions-consent-message {
+  color: #842717;
+}
+
+body.light #booking-modal .modal-close {
+  color: var(--soft-ink) !important;
+  -webkit-text-fill-color: currentcolor !important;
+}
+
+body.light.price-page .price-card__breed-scrollbar {
+  background: var(--soft-surface);
+  border-color: transparent;
+  box-shadow: var(--soft-inset);
+}
+
+body.light.price-page .price-card__breed-scrollbar-thumb {
+  background: var(--soft-fill);
+  border-color: transparent;
+  box-shadow: none;
 }

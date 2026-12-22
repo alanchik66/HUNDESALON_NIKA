@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { buildForecastSlots, forecastSlotForPeriod, buildForecastHourEntries, forecastSlotForHour, hasCompleteForecast, renderWeatherForecastTile, createWeatherController, resolveForecastSceneMeta, parseWeatherCurrentTime, isCurrentWeatherFresh } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
+import { normalizeBrightSkyCurrent, onRequest as weatherApi } from '../functions/api/weather.js';
+import { buildForecastSlots, forecastSlotForPeriod, buildForecastHourEntries, forecastSlotForHour, hasCompleteForecast, renderWeatherForecastTile, createWeatherController, resolveForecastSceneMeta, describeWeatherWind } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
 
 const sourceDirectory = new URL('../3d-weather-codrops-main/src/', import.meta.url);
 const readSource = name => readFile(new URL(name, sourceDirectory), 'utf8');
@@ -57,7 +58,7 @@ function weatherStatistics(source) {
   const start = source.indexOf(marker);
   const end = source.indexOf(';\nfunction WeatherApp(', start);
   assert.ok(start >= 0 && end > start);
-  return new Function(`return (${source.slice(start + marker.length, end)});`)();
+  return new Function('describeWeatherWind', `return (${source.slice(start + marker.length, end)});`)(describeWeatherWind);
 }
 
 test('a transient reverse-geocoder failure cannot cache coordinates as a permanently resolved location', async () => {
@@ -65,7 +66,7 @@ test('a transient reverse-geocoder failure cannot cache coordinates as a permane
   let requests = 0;
   const location = { latitude: 51.21, longitude: 6.77 };
   const address = { ...location, name: 'Benrath', region: 'Düsseldorf', country: 'Deutschland' };
-  const reverse = new Function('Z', 'Mn', 'Sn', 'Ln', 'In', `return (${binding(source, '$', 'Rn')});`)(
+  const reverse = new Function('Z', 'Mn', 'Sn', 'Ln', 'In', `return (${binding(source, '$', '_searchAliasMap')});`)(
     value => value, (point, locale) => `${locale}:${point.latitude},${point.longitude}`, cache,
     async () => { if (++requests === 1) throw Error('temporary provider failure'); return address; },
     async () => null
@@ -88,7 +89,7 @@ test('an empty reverse address remains unresolved and can recover on the next lo
     { get: async () => ({ data: { address: ++requests === 1 ? {} : { city: 'Düsseldorf', suburb: 'Benrath', country: 'Deutschland' } } }) },
     '/reverse-geocode', firstText
   );
-  const reverse = new Function('Z', 'Mn', 'Sn', 'Ln', 'In', `return (${binding(source, '$', 'Rn')});`)(
+  const reverse = new Function('Z', 'Mn', 'Sn', 'Ln', 'In', `return (${binding(source, '$', '_searchAliasMap')});`)(
     value => value, (point, locale) => `${locale}:${point.latitude},${point.longitude}`, cache, lookup, async () => null
   );
   const point = { latitude: 51.21, longitude: 6.77 };
@@ -98,97 +99,76 @@ test('an empty reverse address remains unresolved and can recover on the next lo
   assert.equal(requests, 2);
 });
 
-test('weather requests and normalization retain four distinct forecast days', async () => {
-  const source = await readSource('weather-service.mjs');
-  const dates = ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07'];
+async function dwdResponse(t, hours, { current = {}, requests = [] } = {}) {
+  const timestamp = '2026-11-04T12:00:00Z';
+  t.mock.method(Date, 'now', () => Date.parse(timestamp));
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input.url || input);
+    requests.push(url);
+    if (url.origin !== 'https://api.brightsky.dev') return new Response(null, { status: 503 });
+    if (url.pathname === '/current_weather') {
+      return Response.json({ weather: { timestamp, icon: 'clear-day', temperature: 5, ...current } });
+    }
+    if (url.pathname === '/weather') return Response.json({ weather: hours });
+    return new Response(null, { status: 404 });
+  });
+  const request = new Request('https://site.test/api/weather?location=51.34,12.37&timezone=Europe/Berlin');
+  const response = await weatherApi({ request });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
+test('DWD requests today and four future local dates and excludes a sixth date', async t => {
   const requests = [];
-  const axios = { get: async (url, options) => {
-    requests.push({ url, ...options });
-    return { data: { current: { time: new Date().toISOString(), temperature_2m: 7, weather_code: 0 }, daily: {
-      time: dates, temperature_2m_max: [10, 11, 12, 13, 14], temperature_2m_min: [4, 5, 6, 7, 8], weather_code: [0, 1, 2, 3, 0],
-    } } };
-  } };
-  const location = { latitude: 51.34, longitude: 12.37, name: 'Leipzig' };
-  const direct = new Function('axios', 'fn', 'pn', `return (${binding(source, 'Jn', 'Yn')});`)(axios, 'https://weather.test', 'fixture');
-  await direct('Leipzig');
-  assert.equal(requests[0].params.days, 4);
-  assert.equal(requests[0].params.q, 'Leipzig');
-
-  const round = value => Math.round(Number(value) * 10) / 10;
-  const convert = value => Number(value);
-  const condition = () => ({ text: 'Clear', code: 1000 });
-  const daily = new Function('J', 'Y', 'Cn', 'Tn', 'Bn', 'zn', `return (${binding(source, 'Gn', 'Kn')});`)(
-    round, convert, convert, convert, condition, Date.parse
-  );
-  const normalize = new Function('Gn', 'J', 'Y', 'Cn', 'Tn', 'wn', 'Bn', 'zn', 'Rn', 'Dn', 'En', 'parseWeatherCurrentTime', 'isCurrentWeatherFresh', `return (${binding(source, 'Kn', 'qn')});`)(
-    daily, round, convert, convert, convert, convert, condition, Date.parse, value => value.replace('T', ' '), () => 'N', convert, parseWeatherCurrentTime, isCurrentWeatherFresh
-  );
-  const openMeteo = new Function('axios', 'Hn', 'Z', 'gn', 'Kn', `return (${binding(source, 'Yn', 'weatherService')});`)(
-    axios, async () => location, value => value, 'https://open-meteo.test', normalize
-  );
-  const normalized = await openMeteo({ query: 'Leipzig' }, { locale: 'ru' });
-  assert.equal(requests[1].params.forecast_days, 4);
-  assert.ok(requests[1].params.daily.includes('wind_gusts_10m_max'));
-  assert.deepEqual(normalized.forecast.forecastday.map(day => day.date), dates.slice(0, 4));
-  assert.equal(new Set(normalized.forecast.forecastday.map(day => day.date)).size, 4);
+  const hours = Array.from({ length: 6 }, (_, index) => ({
+    timestamp: new Date(Date.UTC(2026, 10, 4 + index, 12)).toISOString(),
+    temperature: index, icon: 'clear-day',
+  }));
+  const result = await dwdResponse(t, hours, { requests });
+  const query = requests.find(url => url.pathname === '/weather').searchParams;
+  assert.equal(query.get('units'), 'dwd');
+  assert.equal(query.get('tz'), 'Europe/Berlin');
+  assert.equal(query.get('date'), '2026-11-04');
+  assert.equal(query.get('last_date'), '2026-11-09');
+  assert.equal(result.provider.forecast, 'DWD via Bright Sky');
+  assert.equal(result.forecastStatus, 'complete');
+  assert.equal(hasCompleteForecast(result, Date.now()), true);
+  assert.deepEqual(result.forecast.forecastday.map(day => day.date),
+    ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08']);
 });
 
-test('Open-Meteo current precipitation retains its supplied interval and converts only known windows into hourly rates', async () => {
-  const source = await readSource('weather-service.mjs');
-  const normalize = new Function('Gn', 'J', 'Y', 'Cn', 'Tn', 'wn', 'Bn', 'zn', 'Rn', 'Dn', 'En', 'parseWeatherCurrentTime', `return (${binding(source, 'Kn', 'qn')});`)(
-    () => ({}), Number, Number, Number, Number, Number, code => ({ code, text: 'Actual condition' }),
-    Date.parse, value => value, () => 'N', Number, parseWeatherCurrentTime
-  );
-  const location = { latitude: 51.34, longitude: 12.37, name: 'Leipzig' };
-  for (const [interval, amount, expectedRate] of [
-    [900, .8, 3.2], [600, .8, 4.8], [1800, .8, 1.6], [3600, .8, .8], ['900', '0', 0],
-    [undefined, .8, null], [null, .8, null], [0, .8, null], [-900, .8, null], [3601, .8, null],
-    [Infinity, .8, null], [true, .8, null], [[], .8, null], [900.5, .8, null],
-    [900, -1, null], [900, null, null], [900, false, null], [900, [], null],
+test('DWD precipitation keeps the shortest valid window and converts only measured totals to hourly rates', () => {
+  const timestamp = '2026-11-04T12:00:00Z';
+  for (const [totals, amount, interval, rate] of [
+    [{ precipitation_10: 0.5, precipitation_30: 2, precipitation_60: 5 }, 0.5, 600, 3],
+    [{ precipitation_10: 0, precipitation_30: 1 }, 0, 600, 0],
+    [{ precipitation_10: -1, precipitation_30: 2 }, 2, 1800, 4],
+    [{ precipitation_10: null, precipitation_60: 5 }, 5, 3600, 5],
+    [{ precipitation_10: '', precipitation_30: -1 }, null, null, null],
   ]) {
-    const result = normalize('Leipzig', location, { current: {
-      time: '2026-11-17T12:00:00Z', temperature_2m: 11, weather_code: 96, interval, precipitation: amount,
-    } });
-    assert.equal(result.weatherMeta.weatherCode, 96, 'the original hail code survives provider-neutral display normalization');
-    if (expectedRate === null) assert.equal(result.weatherMeta.precipitationRateMmPerHour, null);
-    else assert.ok(Math.abs(result.weatherMeta.precipitationRateMmPerHour - expectedRate) < 1e-10);
-    if (typeof interval === 'number' && Number.isInteger(interval) && interval > 0 && interval <= 3600 || interval === '900') {
-      assert.equal(result.weatherMeta.precipitationIntervalSeconds, Number(interval));
-    } else assert.equal(result.weatherMeta.precipitationIntervalSeconds, null);
-    if (expectedRate !== null) assert.equal(result.current.precip_mm, Number(amount), 'precip_mm remains the accumulated millimetres');
+    const meta = normalizeBrightSkyCurrent({ weather: { timestamp, temperature: 5, icon: 'rain', ...totals } },
+      { latitude: 51.34, longitude: 12.37 }, 'Europe/Berlin', Date.parse(timestamp));
+    assert.deepEqual([meta.precipitation, meta.precipitationIntervalSeconds, meta.precipitationRateMmPerHour],
+      [amount, interval, rate]);
   }
 });
 
-test('Open-Meteo fallback keeps optional current readings unknown and never copies current visibility into a forecast', async () => {
-  const source = await readSource('weather-service.mjs');
-  const daily = new Function('J', 'Y', 'Cn', 'Tn', 'Bn', 'zn', `return (${binding(source, 'Gn', 'Kn')});`)(
-    Number, Number, value => Number(value) * 0.621371, Number, code => ({ code }), Date.parse
-  );
-  const normalize = new Function('Gn', 'J', 'Y', 'Cn', 'Tn', 'wn', 'Bn', 'zn', 'Rn', 'Dn', 'En', 'parseWeatherCurrentTime', `return (${binding(source, 'Kn', 'qn')});`)(
-    daily, Number, Number, Number, Number, Number, code => ({ code }), Date.parse, value => value, () => 'N', Number, parseWeatherCurrentTime
-  );
-  const data = { current: {
-    time: '2026-11-17T12:00:00Z', temperature_2m: 11, weather_code: 3, wind_speed_10m: 18, visibility: 50000, relative_humidity_2m: 85,
-  }, daily: { time: ['2026-11-17', '2026-11-18'], temperature_2m_max: [14, 12], temperature_2m_min: [4, 3],
-    weather_code: [3, 0], wind_speed_10m_max: [20, 15], wind_gusts_10m_max: [0, 40] } };
-  const result = normalize('Leipzig', { latitude: 51.34, longitude: 12.37 }, data);
-  assert.equal(result.current.vis_km, 50);
-  assert.equal(result.current.humidity, 85);
-  assert.equal(result.current.wind_kph, 18);
-  for (const key of ['feelslike_c', 'feelslike_f', 'gust_kph', 'gust_mph', 'pressure_mb', 'pressure_in']) assert.equal(result.current[key], null, key);
-  assert.deepEqual(result.forecast.forecastday.map(entry => entry.day.gust_kph), [0, 40]);
-  for (const entry of result.forecast.forecastday) {
-    assert.equal(entry.day.avgvis_km, null);
-    assert.equal(entry.day.avgvis_miles, null);
-    assert.equal(entry.day.avghumidity, null);
+test('DWD keeps optional current readings unknown and never copies current visibility into a forecast', async t => {
+  const result = await dwdResponse(t, [
+    { timestamp: '2026-11-04T12:00:00Z', temperature: 4, icon: 'rain' },
+    { timestamp: '2026-11-05T12:00:00Z', temperature: 6, visibility: 0, wind_gust_speed: 0, icon: 'fog' },
+  ], { current: { visibility: 7800 } });
+  assert.equal(result.current.vis_km, 7.8);
+  for (const field of ['humidity', 'pressure_mb', 'wind_kph', 'gust_kph', 'cloud']) {
+    assert.equal(result.current[field], null, field);
   }
-  for (const missing of [undefined, null, '', ' ', false, [], {}, NaN, Infinity]) {
-    const current = { ...data.current, apparent_temperature: missing, wind_gusts_10m: missing, visibility: missing, pressure_msl: missing, relative_humidity_2m: missing };
-    const normalized = normalize('Leipzig', {}, { current });
-    for (const key of ['feelslike_c', 'feelslike_f', 'gust_kph', 'gust_mph', 'vis_km', 'vis_miles', 'pressure_mb', 'pressure_in', 'humidity']) assert.equal(normalized.current[key], null, key);
-  }
-  const zero = normalize('Leipzig', {}, { current: { ...data.current, apparent_temperature: 0, wind_gusts_10m: 0, visibility: 0, relative_humidity_2m: 0 } });
-  for (const key of ['feelslike_c', 'gust_kph', 'vis_km', 'humidity']) assert.equal(zero.current[key], 0, key);
+  const [today, tomorrow] = result.forecast.forecastday;
+  assert.equal(today.day.avgvis_km, null);
+  assert.equal(today.hour[0].vis_km, null);
+  assert.equal(today.day.gust_kph, null);
+  assert.equal(tomorrow.day.avgvis_km, 0);
+  assert.equal(tomorrow.hour[0].vis_km, 0);
+  assert.equal(tomorrow.day.gust_kph, 0);
 });
 
 test('standalone scene forecast projection uses real feels-like and visibility readings or leaves them unavailable', async () => {
@@ -197,9 +177,14 @@ test('standalone scene forecast projection uses real feels-like and visibility r
   const start = source.indexOf(marker);
   const end = source.indexOf(';\n    React.useEffect(', start);
   assert.ok(start >= 0 && end > start);
+  const portalStart = source.indexOf('function forecastPortalWeather(');
+  const portalEnd = source.indexOf('\n\nvar ForecastPortal', portalStart);
+  assert.ok(portalStart >= 0 && portalEnd > portalStart);
+  const portal = new Function('forecastSlotForPeriod', 'resolveForecastSceneMeta',
+    `${source.slice(portalStart, portalEnd)}; return forecastPortalWeather;`)(forecastSlotForPeriod, resolveForecastSceneMeta);
   let projected;
-  const project = new Function('s', 'u', 'i', 'p', 'o', 'e', `return (${source.slice(start + '      g = '.length, end)});`)(
-    false, () => {}, null, value => { projected = value; }, null, { location: { name: 'Leipzig' } }
+  const project = new Function('s', 'u', 'i', 'p', 'o', 'e', 'forecastPortalWeather', `return (${source.slice(start + '      g = '.length, end)});`)(
+    false, () => {}, null, value => { projected = value; }, null, { location: { name: 'Leipzig' } }, portal
   );
   const day = { date: '2026-11-18', day: { maxtemp_c: 9, maxtemp_f: 48.2, condition: { code: 1000 } } };
   project(true, day);
@@ -251,33 +236,27 @@ for (const file of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs']) 
       }
       assert.equal(translate({ code: 1273, text: 'Thunderstorm' }, locale), storm);
       assert.equal(translate({ code: 1000, text: 'Mainly clear' }, locale), mainlyClear);
+      const blizzard = { ru: 'Метель', uk: 'Хуртовина', de: 'Schneesturm', en: 'Blizzard' }[locale];
+      assert.equal(translate({ code: 1117 }, locale), blizzard);
+      assert.equal(translate({ text: 'Blizzard' }, locale), blizzard);
       assert.equal(translate(null, locale), '');
     }
   });
 }
 
-test('fallback daily normalization preserves unknown temperatures and conditions without inventing zero degrees', async () => {
-  const source = await readSource('weather-service.mjs');
-  const daily = new Function('J', 'Y', 'Cn', 'Tn', 'Bn', 'zn', `return (${binding(source, 'Gn', 'Kn')});`)(
-    value => Math.round(Number(value) * 10) / 10, Number, Number, Number,
-    code => ({ code, text: 'Actual condition' }), Date.parse
-  );
-  const date = '2026-11-04';
-  for (const value of [undefined, null, '', ' ', [], {}, false, NaN, Infinity]) {
-    const normalized = daily({ time: [date], temperature_2m_max: [value], temperature_2m_min: [value] }, 0);
-    assert.equal(normalized.day.maxtemp_c, null);
-    assert.equal(normalized.day.mintemp_c, null);
-    assert.equal(normalized.day.avgtemp_c, null);
-    assert.equal(normalized.day.maxtemp_f, null);
-    assert.equal(normalized.day.condition.code, null);
-    assert.equal(hasCompleteForecast({ current: {}, location: { tz_id: 'UTC' }, forecast: { forecastday: [normalized] } }, Date.parse(`${date}T12:00:00Z`)), false);
-  }
-  const zero = daily({ time: [date], temperature_2m_max: [0], temperature_2m_min: [0], weather_code: [0] }, 0);
-  assert.equal(zero.day.maxtemp_c, 0);
-  assert.equal(zero.day.weatherCode, 0);
-  assert.equal(zero.day.mintemp_c, 0);
-  assert.equal(zero.day.condition.code, 0);
-  assert.equal(daily({ temperature_2m_max: [10], temperature_2m_min: [5] }, 0).date, '', 'a missing provider date must not become today');
+test('DWD skips undated and missing-temperature samples while preserving measured zero', async t => {
+  const malformed = [null, undefined, '', ' ', [], {}, false, NaN, Infinity];
+  const hours = malformed.map(temperature => ({ timestamp: '2026-11-05T12:00:00Z', temperature }));
+  hours.push({ temperature: 42, icon: 'rain' }, { timestamp: '2026-11-06T12:00:00Z', temperature: 0 });
+  const result = await dwdResponse(t, hours);
+  assert.equal(result.forecastStatus, 'partial');
+  assert.equal(hasCompleteForecast(result, Date.now()), false);
+  assert.deepEqual(result.forecast.forecastday.map(day => day.date), ['2026-11-06']);
+  const [{ day, hour }] = result.forecast.forecastday;
+  assert.equal(day.maxtemp_c, 0);
+  assert.equal(day.mintemp_c, 0);
+  assert.equal(hour[0].temp_c, 0);
+  assert.equal(hour[0].condition, null, 'a missing hourly condition stays unknown');
 });
 
 const forecastDay = (date, maximum = 10, minimum = 5) => ({
@@ -285,11 +264,11 @@ const forecastDay = (date, maximum = 10, minimum = 5) => ({
 });
 
 test('forecast slots keep four dated positions without inventing unavailable weather', () => {
-  const actual = forecastDay('2026-11-04', 0, -2);
+  const actual = forecastDay('2026-11-05', 0, -2);
   const data = { current: { temp_c: 8 }, location: { tz_id: 'Europe/Berlin' }, forecast: { forecastday: [actual] } };
   const original = structuredClone(data);
   const slots = buildForecastSlots(data, Date.parse('2026-11-04T12:00:00Z'));
-  assert.deepEqual(slots.map(day => day.date), ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07']);
+  assert.deepEqual(slots.map(day => day.date), ['2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08']);
   assert.equal(slots[0].available, true, 'actual zero degrees remains valid');
   assert.equal(slots[0].day, actual.day, 'actual forecast details are retained');
   assert.deepEqual(slots.slice(1), slots.slice(1).map(({ date }) => ({ date, available: false })));
@@ -308,7 +287,7 @@ test('forecast slots validate temperatures and dates, deduplicate and order actu
   const fourth = forecastDay('2026-11-07', 13, 4);
   const first = forecastDay('2026-11-04', 9, 0);
   const second = forecastDay('2026-11-05', '11', '-1');
-  const data = { current: {}, location: { localtime: '2026-11-04 23:55' }, forecast: { forecastday: [
+  const data = { current: {}, location: { localtime: '2026-11-03 23:55' }, forecast: { forecastday: [
     fourth, forecastDay('2026-11-04', null), first, forecastDay('2026-11-04', 99),
     forecastDay('2026-11-03'), forecastDay('2026-11-08'), forecastDay('2026-02-30'),
     forecastDay('2026-11-06', ''), forecastDay('2026-11-06', Infinity),
@@ -331,25 +310,26 @@ test('forecast dates follow the location timezone across midnight, DST and leap 
   const slotsAt = (timeZone, time, localtime = '2026-01-01 00:00') => buildForecastSlots({
     current: {}, location: { tz_id: timeZone, localtime }, forecast: { forecastday: [] },
   }, Date.parse(time)).map(day => day.date);
-  assert.deepEqual(slotsAt('Europe/Berlin', '2026-11-04T22:59:59Z'), ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07']);
-  assert.deepEqual(slotsAt('Europe/Berlin', '2026-11-04T23:00:00Z'), ['2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08']);
-  assert.deepEqual(slotsAt('Europe/Berlin', '2026-03-28T23:30:00Z'), ['2026-03-29', '2026-03-30', '2026-03-31', '2026-04-01']);
-  assert.deepEqual(slotsAt('Europe/Berlin', '2026-10-24T22:30:00Z'), ['2026-10-25', '2026-10-26', '2026-10-27', '2026-10-28']);
-  assert.deepEqual(slotsAt('UTC', '2028-02-28T23:30:00Z'), ['2028-02-28', '2028-02-29', '2028-03-01', '2028-03-02']);
-  assert.equal(slotsAt('Pacific/Kiritimati', '2026-11-04T10:30:00Z')[0], '2026-11-05');
-  assert.equal(slotsAt('America/Los_Angeles', '2026-11-04T10:30:00Z')[0], '2026-11-04');
-  assert.equal(slotsAt('Invalid/Zone', '2026-11-04T10:30:00Z', '2026-11-03 23:59')[0], '2026-11-03');
-  assert.equal(slotsAt(null, '2026-11-04T10:30:00Z', '2026-02-30 23:59')[0], '2026-11-04');
+  assert.deepEqual(slotsAt('Europe/Berlin', '2026-11-04T22:59:59Z'), ['2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08']);
+  assert.deepEqual(slotsAt('Europe/Berlin', '2026-11-04T23:00:00Z'), ['2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09']);
+  assert.deepEqual(slotsAt('Europe/Berlin', '2026-03-28T23:30:00Z'), ['2026-03-30', '2026-03-31', '2026-04-01', '2026-04-02']);
+  assert.deepEqual(slotsAt('Europe/Berlin', '2026-10-24T22:30:00Z'), ['2026-10-26', '2026-10-27', '2026-10-28', '2026-10-29']);
+  assert.deepEqual(slotsAt('UTC', '2028-02-28T23:30:00Z'), ['2028-02-29', '2028-03-01', '2028-03-02', '2028-03-03']);
+  assert.deepEqual(slotsAt('Europe/Berlin', '2026-12-31T12:00:00Z'), ['2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04']);
+  assert.equal(slotsAt('Pacific/Kiritimati', '2026-11-04T10:30:00Z')[0], '2026-11-06');
+  assert.equal(slotsAt('America/Los_Angeles', '2026-11-04T10:30:00Z')[0], '2026-11-05');
+  assert.equal(slotsAt('Invalid/Zone', '2026-11-04T10:30:00Z', '2026-11-03 23:59')[0], '2026-11-04');
+  assert.equal(slotsAt(null, '2026-11-04T10:30:00Z', '2026-02-30 23:59')[0], '2026-11-05');
 });
 
-test('complete forecasts require four actual days covering the location calendar', () => {
+test('complete forecasts require today and four actual future days covering the location calendar', () => {
   const now = Date.parse('2026-11-04T12:00:00Z');
-  const days = ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07'].map(date => forecastDay(date));
+  const days = ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08'].map(date => forecastDay(date));
   const data = { current: {}, location: { tz_id: 'Europe/Berlin' }, forecast: { forecastday: days } };
   assert.equal(hasCompleteForecast(data, now), true);
   assert.equal(hasCompleteForecast({ ...data, forecast: { forecastday: [...days].reverse() } }, now), true);
-  assert.equal(hasCompleteForecast({ ...data, forecast: { forecastday: [days[0], days[0], days[1], days[2]] } }, now), false);
-  assert.equal(hasCompleteForecast({ ...data, forecast: { forecastday: days.slice(0, 3) } }, now), false);
+  assert.equal(hasCompleteForecast({ ...data, forecast: { forecastday: [days[0], days[0], days[1], days[2], days[3]] } }, now), false);
+  assert.equal(hasCompleteForecast({ ...data, forecast: { forecastday: days.slice(0, 4) } }, now), false);
   assert.equal(hasCompleteForecast(data, Date.parse('2026-11-04T23:00:00Z')), false, 'a newly missing fourth local date invalidates completeness at midnight');
   assert.equal(hasCompleteForecast(null, now), false);
   assert.equal(hasCompleteForecast({ forecast: data.forecast }, now), false);
@@ -357,7 +337,7 @@ test('complete forecasts require four actual days covering the location calendar
 
 test('a partial forecast preserves current weather and retries once per 30 seconds until complete', async () => {
   const now = Date.parse('2026-11-04T12:00:00Z');
-  const days = ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07'].map(date => forecastDay(date));
+  const days = ['2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08'].map(date => forecastDay(date));
   const partial = { current: { temp_c: 8 }, location: { tz_id: 'Europe/Berlin' }, forecast: { forecastday: days.slice(0, 1) } };
   const complete = { ...partial, current: { temp_c: 9 }, forecast: { forecastday: days } };
   const timers = new Map();
@@ -384,7 +364,7 @@ test('a partial forecast preserves current weather and retries once per 30 secon
       assert.equal(calls, retry + 2);
     }
     assert.equal(controller.getState().weather, complete);
-    assert.equal(timers.size, 0, 'complete four-day forecasts keep the existing normal refresh schedule');
+    assert.equal(timers.size, 0, 'complete forecasts keep the existing normal refresh schedule');
   } finally { controller.dispose(); }
 });
 
@@ -437,13 +417,14 @@ function createForecastCardsRenderer(source) {
   const render = new Function(
     'ae', 'B', 'V', 'U', 'u', 'jsxRuntime', 'formatForecastDate', 'translateCondition',
     'forecastPeriods', 'forecastSlotForPeriod', 'renderWeatherForecastTile', 'setForecastPeriods', 'd', 'panelSceneReady',
+    'hourlySlot',
     `return (${source.slice(start, end).trim().replace(/,$/, '')});`
   );
   const jsx = (type, props, key) => ({ type, props, key });
   return ({ slots, selection = null, select, copy, locale, formatDate, translate, data,
-    periods = {}, setPeriods = () => {} }) => render(
+    periods = {}, setPeriods = () => {}, hourlySlot = null }) => render(
     slots, selection, select, copy, locale, { jsx, jsxs: jsx }, formatDate, translate,
-    periods, forecastSlotForPeriod, renderWeatherForecastTile, setPeriods, data, true
+    periods, forecastSlotForPeriod, renderWeatherForecastTile, setPeriods, data, true, hourlySlot
   );
 }
 
@@ -455,11 +436,11 @@ function clickForecastButton(button) {
 for (const filename of ['widget.mjs', 'header-preview.mjs', 'header-dropdown.mjs']) {
   test(`${filename}: the fourth forecast tile selects its own date and weather`, async () => {
     const source = await readSource(filename);
-    const selection = source.match(/\bae = [\s\S]*?\r?\n    Q = [^\n]+,/);
+    const selection = source.match(/\bforecastWindow = [\s\S]*?\r?\n    Q = [^\n]+,/);
     assert.ok(selection, 'forecast selection must resolve the stored calendar date');
     const select = new Function('buildForecastSlots', 'forecastSlotForPeriod', 'buildForecastHourEntries', 'forecastSlotForHour', 'React',
       'd', 'forecastDate', 'renderTimeMs', 'forecastPeriods', 'forecastHourTime',
-      `const now = () => renderTimeMs; const ${selection[0].slice(0, -1)}; return { days: ae, selected: Q };`)
+      `const now = () => renderTimeMs; const ${selection[0].slice(0, -1)}; return { days: ae, selected: Q, hourEntries };`)
       .bind(null, buildForecastSlots, forecastSlotForPeriod, buildForecastHourEntries, forecastSlotForHour, { useMemo: callback => callback() });
     const forecastDay = new Function('resolveForecastSceneMeta',
       `return (${binding(source, 'weatherForForecastDay', 'weatherStatistics')});`)(resolveForecastSceneMeta);
@@ -474,25 +455,32 @@ for (const filename of ['widget.mjs', 'header-preview.mjs', 'header-dropdown.mjs
     };
     const now = Date.parse('2026-11-03T12:00:00Z');
     const nextDay = Date.parse('2026-11-03T23:00:00Z');
-    const { days, selected } = select(data, dates[3], now, {});
-    assert.deepEqual(days.map(day => day.date), dates.slice(0, 4));
-    assert.equal(selected.date, '2026-11-06');
+    const hour = Date.parse('2026-11-03T13:00:00Z');
+    data.forecast.forecastday[0].hour = [{ appearanceTimeMs: hour, temp_c: 6, is_day: 1 }];
+    const todayHour = select(data, null, now, {}, hour);
+    assert.equal(todayHour.selected.forecastHour.timeMs, hour);
+    assert.equal(todayHour.selected.date, dates[0]);
+    assert.ok(todayHour.days.every(slot => slot.date !== dates[0]));
+    assert.equal(select(data, dates[0], now, {}).selected, null, 'today is only on the hourly ruler');
+    const { days, selected } = select(data, dates[4], now, {});
+    assert.deepEqual(days.map(day => day.date), dates.slice(1));
+    assert.equal(selected.date, '2026-11-07');
     const selectedWeather = forecastDay(data, selected);
-    assert.equal(selectedWeather.location.localtime, '2026-11-06 12:00');
-    assert.equal(selectedWeather.current.temp_c, 13);
-    assert.equal(selectedWeather.current.condition.text, 'Day 3');
-    const night = forecastDay(data, select(data, dates[3], now, { [dates[3]]: 'night' }).selected);
-    assert.equal(night.location.localtime, '2026-11-06 00:00');
-    assert.equal(night.current.temp_c, 8);
-    assert.equal(night.current.condition.text, 'Night 3');
-    assert.equal(select(data, dates[3], nextDay, {}).selected.date, dates[3], 'a new local day cannot shift the selected date');
-    assert.equal(select(data, dates[0], nextDay, {}).selected, null, 'an expired selection returns to current weather');
+    assert.equal(selectedWeather.location.localtime, '2026-11-07 12:00');
+    assert.equal(selectedWeather.current.temp_c, 14);
+    assert.equal(selectedWeather.current.condition.text, 'Day 4');
+    const night = forecastDay(data, select(data, dates[4], now, { [dates[4]]: 'night' }).selected);
+    assert.equal(night.location.localtime, '2026-11-07 00:00');
+    assert.equal(night.current.temp_c, 9);
+    assert.equal(night.current.condition.text, 'Night 4');
+    assert.equal(select(data, dates[4], nextDay, {}).selected.date, dates[4], 'a new local day cannot shift the selected date');
+    assert.equal(select(data, dates[1], nextDay, {}).selected, null, 'an expired selection returns to current weather');
     assert.equal(select(data, null, now, {}).selected, null);
     assert.equal(forecastDay(data, null), data, 'current weather remains available');
     const partial = { ...data, forecast: { forecastday: data.forecast.forecastday.slice(0, 3) } };
-    const incomplete = select(partial, dates[3], now, {});
+    const incomplete = select(partial, dates[4], now, {});
     assert.equal(incomplete.days.length, 4);
-    assert.deepEqual(incomplete.days[3], { date: '2026-11-06', available: false });
+    assert.deepEqual(incomplete.days[3], { date: '2026-11-07', available: false, period: 'day', clockPhase: 'day' });
     assert.equal(incomplete.selected, null, 'a missing forecast must not be selected for details');
     assert.equal(forecastDay(partial, incomplete.days[3]), partial, 'placeholder selection keeps current details');
     assert.equal(partial.forecast.forecastday.length, 3, 'a shorter fallback must not invent provider weather');
@@ -508,7 +496,7 @@ for (const filename of ['widget.mjs', 'header-preview.mjs', 'header-dropdown.mjs
       new Function(`return (${binding(source, 'conditionTextLabels', 'localeTags')});`)()
     );
     const render = createForecastCardsRenderer(source);
-    const actual = forecastDay('2026-11-04', 0, -2);
+    const actual = forecastDay('2026-11-05', 0, -2);
     actual.day.condition = { code: 1000, text: 'Sunny' };
     const data = { current: {}, location: { localtime: '2026-11-04 12:00' }, forecast: { forecastday: [actual] } };
     const slots = buildForecastSlots(data);
@@ -548,7 +536,7 @@ for (const filename of ['widget.mjs', 'header-preview.mjs', 'header-dropdown.mjs
     const source = await readSource(filename);
     const render = createForecastCardsRenderer(source);
     const data = { current: {}, location: { localtime: '2026-11-04 22:39' }, forecast: {
-      forecastday: ['2026-11-04', '2026-11-06', '2026-11-07'].map(date => forecastDay(date)),
+      forecastday: ['2026-11-05', '2026-11-07', '2026-11-08'].map(date => forecastDay(date)),
     } };
     const slots = buildForecastSlots(data, Date.parse('2026-11-04T21:39:00Z'));
     let selected = null;
@@ -625,9 +613,63 @@ for (const filename of ['widget.mjs', 'header-preview.mjs', 'header-dropdown.mjs
         assert.deepEqual(readings.map(reading => reading.value), Array(6).fill(unavailable), locale);
       }
       const current = { feelslike_c: 0, feelslike_f: 32, wind_kph: 18, wind_mph: 11.2, humidity: 0, vis_km: 0, vis_miles: 0, pressure_mb: 1013.25, gust_kph: 0, gust_mph: 0 };
-      assert.deepEqual(statistics({ current }, copy[locale]).map(reading => reading.value), ['0°C', '18 km/h', '0%', '0 km', `760 ${copy[locale].pressureUnit}`, '0 km/h']);
-      assert.deepEqual(statistics({ current }, copy[locale], true).map(reading => reading.value), ['32°', '11 mph', '0%', '0 mi', `760 ${copy[locale].pressureUnit}`, '0 mph']);
+      // The detail view uses metres below one kilometre, including zero.
+      const zeroVisibility = locale === 'ru' || locale === 'uk' ? '0 м' : '0 m';
+      assert.deepEqual(statistics({ current }, copy[locale], locale).map(reading => reading.value), ['0°C', '18 km/h', '0%', zeroVisibility, `760 ${copy[locale].pressureUnit}`, '0 km/h']);
+      assert.deepEqual(statistics({ current }, copy[locale], locale, true).map(reading => reading.value), ['32°', '11 mph', '0%', '0 mi', `760 ${copy[locale].pressureUnit}`, '0 mph']);
       assert.equal(statistics({ current: { wind_kph: 18 } }, copy[locale])[5].value, unavailable);
     }
   });
 }
+
+test('forecast cards follow the selected place, not the browser clock, and leave overrides independent', () => {
+  const data = {
+    location: { tz_id: 'Asia/Kathmandu' },
+    current: { is_day: 0 },
+    forecast: { forecastday: [16, 17, 18, 19].map((n, i) => ({
+      date: '2026-12-' + n,
+      day: { maxtemp_c: 9, mintemp_c: 2, condition: { code: 1000 }, periods: {
+        day: { temp_c: 9, condition: { code: 1000 } },
+        night: { temp_c: 2, condition: { code: i === 3 ? 1183 : 1009 } },
+      } },
+      hour: [{ appearanceTimeMs: Date.parse('2026-12-' + n + 'T' + (i ? '23:00' : '19:30') + ':00+05:45'),
+        is_day: 0, temp_c: 4, condition: { code: 1003 }, wind_degree: 270, wind_kph: 22 }],
+    })) },
+  };
+  const time = Date.parse('2026-12-15T13:40:00Z');
+  const slots = buildForecastSlots(data, time, { followClock: true });
+  const selected = slots.map(slot => forecastSlotForPeriod(slot));
+  assert.deepEqual(selected.map(item => item.clockPhase), Array(4).fill('evening'));
+  assert.ok(selected.every(item => item.period === 'night'));
+  assert.deepEqual(selected.map(item => item.day.condition.code), [1003, 1009, 1009, 1183]);
+  assert.equal(selected[0].forecastHour.timeMs, Date.parse('2026-12-16T19:30:00+05:45'));
+  assert.equal(selected[0].day.maxwind_kph, 22);
+  assert.equal(selected[1].forecastHour, undefined);
+  const meta = resolveForecastSceneMeta({}, selected[1], data.location.tz_id);
+  assert.equal(meta.appearanceTimeMs, Date.parse('2026-12-17T19:25:00+05:45'));
+  assert.equal(meta.forecastHour, undefined);
+  const manual = forecastSlotForPeriod(slots[0], 'day');
+  assert.equal(manual.day.temp_c, 9);
+  assert.equal(manual.clockPhase, undefined);
+  assert.equal(forecastSlotForPeriod(slots[0]).day.temp_c, 4);
+  assert.equal(data.forecast.forecastday[0].forecastClock, undefined);
+});
+
+test('the card light follows morning, day, evening and night across DST and sparse forecasts', () => {
+  const data = {
+    location: { tz_id: 'Europe/Berlin' }, current: {},
+    forecast: { forecastday: [{ date: '2026-03-29', day: { maxtemp_c: 10, mintemp_c: 4, condition: { code: 1009 } } }] },
+  };
+  for (const [hour, phase, day] of [['07', 'morning', 1], ['14', 'day', 1], ['18', 'evening', 1], ['23', 'night', 0]]) {
+    data.current.is_day = day;
+    const time = Date.parse('2026-03-28T' + hour + ':15:00+01:00');
+    const [available, missing] = buildForecastSlots(data, time, { followClock: true });
+    const card = forecastSlotForPeriod(available);
+    assert.deepEqual(missing, { date: '2026-03-30', available: false, period: card.period, clockPhase: phase });
+    assert.equal(card.clockPhase, phase);
+    assert.equal(card.period, day ? 'day' : 'night');
+    assert.equal(card.clockTimeMs, Date.parse('2026-03-29T' + hour + ':15:00+02:00'));
+  }
+  const gap = buildForecastSlots(data, Date.parse('2026-03-28T02:10:00+01:00'), { followClock: true })[0];
+  assert.equal(forecastSlotForPeriod(gap).clockTimeMs, null);
+});

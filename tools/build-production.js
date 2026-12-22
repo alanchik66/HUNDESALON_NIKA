@@ -10,10 +10,12 @@ import {
   isProductionSourceOnlyPath,
 } from './lib/production-assets.mjs';
 import { minifyHeaderWeatherStyleTemplate } from './lib/production-style-template.mjs';
+import { packWeatherPlaces } from './lib/weather-place-index.mjs';
 import { stripLocalDevRefreshBootstrap } from './lib/production-dev-refresh.mjs';
 import { stripOwnedSiteLoaderMarkup } from './lib/production-site-loader.mjs';
 import { stampWeatherRuntimeVersions } from './lib/weather-asset-versions.mjs';
 import { annotateLocalizedPages } from './lib/page-copy-build.mjs';
+import { inspectSiteMap } from './lib/localized-metadata.mjs';
 import { COPY_ENTRIES } from './lib/production-build-inputs.mjs';
 import { PREVIEW_BUILD_REFRESH_PATH, PREVIEW_BUILD_REFRESH_SCRIPT, PREVIEW_BUILD_VERSION } from './lib/preview-build-refresh.js';
 
@@ -39,6 +41,9 @@ const PRODUCTION_MINIFY_ASSETS = [
   'assets/js/weather-loading-scene.js',
   'assets/js/weather-forecast-tile-scenes.js',
   'assets/js/weather-forecast-tile-renderer.js',
+  'assets/js/weather-forecast-lightning.js',
+  'assets/js/weather-forecast-night.js',
+  'assets/js/header-weather-placement.js',
   'assets/js/weather-rain-glass.js',
   'assets/js/booking-draft-photo.js',
   'assets/js/site-select.js',
@@ -102,6 +107,10 @@ function copyRecursive(source, target) {
   const stat = assertProductionSourcePath(root, source);
   if (stat.isDirectory()) {
     fs.mkdirSync(target, { recursive: true });
+    if (source === path.join(root, 'assets', 'data', 'weather-places')) {
+      packWeatherPlaces(root, source, target);
+      return;
+    }
     for (const entry of fs.readdirSync(source)) {
       copyRecursive(path.join(source, entry), path.join(target, entry));
     }
@@ -229,6 +238,9 @@ if (skippedProductionPaths.size > 0) {
   console.log(`Skipped ${skippedProductionPaths.size} local/source-only production asset(s).`);
 }
 
+const metadata = inspectSiteMap(dist, { build: true });
+console.log(`Sitemap metadata checked for ${metadata.pages} pages, supplemented ${metadata.supplemented}.`);
+
 function minifyProductionAssets(directory) {
   for (const relativePath of PRODUCTION_MINIFY_ASSETS) {
     const target = path.join(directory, relativePath);
@@ -237,6 +249,7 @@ function minifyProductionAssets(directory) {
     let source = fs.readFileSync(target, 'utf8');
     if (relativePath === 'assets/js/site-shell.js') {
       source = minifyHeaderWeatherStyleTemplate(source).code;
+      source = minifyHeaderWeatherStyleTemplate(source, { target: 'HEADER_WEATHER_SKY_BACKDROP_STYLES' }).code;
     }
     const result = transformSync(source, {
       loader,

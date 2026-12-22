@@ -137,7 +137,7 @@ function contourEnvironment({ count = 1, contextFailure = false, assistantWidth,
     querySelector(selector) { return selector === 'style[data-menu-contour-styles]' ? this.children.find(node => node.attributes.has('data-menu-contour-styles')) || null : null; }
   }
   const makeContext = () => {
-    const statistics = { draws: 0, transforms: [], fills: [], gradients: [] };
+    const statistics = { draws: 0, transforms: [], fills: [], gradients: [], strips: [], copies: [] };
     const states = [], names = ['globalAlpha', 'globalCompositeOperation', 'fillStyle', 'shadowColor', 'shadowBlur', 'shadowOffsetX', 'shadowOffsetY'];
     let transform = [1, 0, 0, 1, 0, 0], points = [];
     const point = (x, y) => [transform[0] * x + transform[2] * y + transform[4], transform[1] * x + transform[3] * y + transform[5]];
@@ -153,6 +153,8 @@ function contourEnvironment({ count = 1, contextFailure = false, assistantWidth,
       statistics,
       globalAlpha: 1, globalCompositeOperation: 'source-over', shadowColor: 'transparent', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0,
       clearRect() { if (contextFailure) throw Error('Canvas disabled'); statistics.draws += 1; },
+      fillRect(x, y, width, height) { statistics.strips.push({ x, y, width, height, paint: this.fillStyle }); },
+      drawImage(source, ...rects) { statistics.copies.push({ source, rects, alpha: this.globalAlpha }); },
       setTransform(...values) { statistics.transforms.push(values); transform = values; },
       translate(x, y) { const [px, py] = point(x, y); transform = [...transform.slice(0, 4), px, py]; },
       scale(x, y) { transform = [transform[0] * x, transform[1] * x, transform[2] * y, transform[3] * y, ...transform.slice(4)]; },
@@ -171,13 +173,25 @@ function contourEnvironment({ count = 1, contextFailure = false, assistantWidth,
   document.head = new Node('head'); document.documentElement = new Node('html');
   document.createElement = tag => {
     const node = new Node(tag);
-    if (tag === 'canvas') { node.context = makeContext(); node.getContext = () => node.context; }
+    if (tag === 'canvas') {
+      events(node);
+      node.context = makeContext(); node.requests = 0; node.sizes = [];
+      node.getContext = () => { node.requests++; return node.context; };
+      for (const key of ['width', 'height']) {
+        let value = key === 'width' ? 300 : 150;
+        Object.defineProperty(node, key, {
+          get: () => value,
+          set: next => { node.sizes.push([key, next]); value = next; },
+        });
+      }
+    }
     return node;
   };
   document.querySelector = selector => selector === 'style[data-menu-contour-styles]' ? document.head.querySelector(selector)
     : selector === '#hundesalon-ai-chat .hn-ai-launcher-rim' ? assistant?.rim || null
       : selector === '#hundesalon-ai-chat .hn-ai-launcher-rim-trace' ? assistant?.trace || null : null;
   document.querySelectorAll = selector => selector === '[data-price-breeds-toggle]' ? document.targets.filter(target => target.isConnected)
+    : selector === '.header .social-bar' ? document.social ? [document.social] : []
     : selector === '.header-weather-widget[data-weather-widget]' ? document.hosts.filter(host => host.isConnected)
       : selector === '#mobile-nav' ? document.nav?.isConnected ? [document.nav] : []
       : assistant && selector === '#hundesalon-ai-chat-rim-gradient stop'
@@ -231,6 +245,43 @@ function contourEnvironment({ count = 1, contextFailure = false, assistantWidth,
   };
 }
 
+test('social edges share the weather clock, palette and identical device rows as the rays turn', () => {
+  for (const ratio of [1, 2, 3]) {
+    const h = contourEnvironment({ count: 0 });
+    h.window.devicePixelRatio = ratio;
+    const bar = h.makeTarget();
+    h.document.social = bar;
+    bar.removeAttribute('data-price-breeds-toggle');
+    bar.classList.add('social-bar');
+    bar.values.set('--social-divider-inset', '2px');
+    const api = initMenuContours(h.environment);
+    h.step(100);
+    const canvas = bar.children[0];
+    assert.equal(canvas.className, 'social-divider-edges');
+    assert.equal(canvas.getAttribute('aria-hidden'), 'true');
+    assert.equal(canvas.height, 40 * ratio);
+    assert.equal(Number(canvas.values.get('opacity')), .3 * ratio);
+    const { strips, copies } = canvas.context.statistics;
+    for (const phase of [.02, .25, .48, .72, .87]) {
+      strips.length = 0;
+      copies.length = 0;
+      h.step(100 + phase * MENU_CONTOUR_TIMING.cycleMs);
+      assert.equal(h.frames.size, 1);
+      assert.ok(strips.length >= 3);
+      assert.ok(strips.every(strip => strip.height === 1 && strip.y === 0));
+      assert.equal(copies.length, 1);
+      assert.equal(copies[0].source, canvas);
+      assert.equal(copies[0].alpha, 1);
+      assert.deepEqual(copies[0].rects, [0, 0, canvas.width, 1, 0, canvas.height - 1, canvas.width, 1]);
+      const { fills } = h.shadow.targets[0].children[0].context.statistics;
+      const weather = fills.filter(fill => fill.fillStyle?.kind === 'linear').at(-1);
+      assert.deepEqual(strips[0].paint.stops, weather.fillStyle.stops);
+    }
+    api.dispose();
+    assert.equal(bar.children.length, 0);
+  }
+});
+
 test('all breed buttons and the open weather shadow root bind once without changing actions or ARIA', () => {
   const h = contourEnvironment({ count: 24 });
   const api = initMenuContours(h.environment);
@@ -256,6 +307,100 @@ test('all breed buttons and the open weather shadow root bind once without chang
   h.step(1200);
   assert.equal(target.attributeWrites, writes, 'animation frames must not cause weather DOM-observer feedback');
   api.dispose();
+});
+
+test('only visible, active controls acquire a context and unchanged backing dimensions survive resize', () => {
+  const h = contourEnvironment({ count: 27, nav: true });
+  const api = initMenuContours(h.environment);
+  const targets = [...h.document.targets, ...h.shadow.targets, h.document.nav];
+  const canvases = targets.map(target => target.children[0]);
+  assert.ok(canvases.every(canvas => !canvas.requests && !canvas.sizes.length));
+  h.step(0);
+  assert.equal(canvases.filter(canvas => canvas.requests).length, 3);
+  assert.ok(canvases.slice(2, 27).every(canvas => !canvas.requests && !canvas.sizes.length));
+  assert.equal(canvases.at(-1).requests, 0, 'a closed drawer has no backing store');
+  const target = targets[26], canvas = canvases[26];
+  h.observers.intersection[0].emit([{ target, isIntersecting: true }]);
+  h.step(30);
+  assert.equal(canvas.requests, 1);
+  assert.equal(canvas.sizes.length, 2);
+  h.window.fire('resize'); h.step(60);
+  assert.equal(canvas.sizes.length, 2, 'same size does not clear or reallocate the buffer');
+  target.offsetHeight += 1;
+  h.observers.resize[0].emit([{ target }]); h.step(90);
+  assert.equal(canvas.sizes.length, 3);
+  assert.equal(canvas.sizes.at(-1)[0], 'height');
+  assert.equal(canvas.requests, 1);
+  api.dispose();
+  assert.equal(canvas.width, 0);
+});
+
+test('a missing canvas context backs off without a paint loop and disposal cancels retries', () => {
+  const h = contourEnvironment({ count: 0 });
+  const timers = new Map();
+  h.window.setTimeout = (callback, delay) => { timers.set(delay, callback); return delay; };
+  h.window.clearTimeout = id => timers.delete(id);
+  const api = initMenuContours(h.environment);
+  const toggle = h.shadow.targets[0], canvas = toggle.children[0], context = canvas.context;
+  canvas.context = null; h.step(0);
+  assert.equal(toggle.getAttribute('data-menu-contour'), 'pending');
+  assert.equal(h.frames.size, 0);
+  assert.equal(timers.size, 1);
+  api.refresh();
+  assert.equal(h.frames.size, 0);
+  const retry = timers.get(250); timers.delete(250);
+  canvas.context = context; retry(); h.step(250);
+  assert.equal(toggle.getAttribute('data-menu-contour'), 'ready');
+  assert.equal(canvas.requests, 2);
+  assert.deepEqual(canvas.sizes, [['width', 318]], 'the 150px default height is already correct');
+  canvas.fire('contextlost'); canvas.context = null; canvas.fire('contextrestored'); h.step(270);
+  assert.equal(timers.size, 1);
+  api.dispose();
+  assert.equal(timers.size, 0);
+});
+
+test('a lost canvas restores its existing rim without suppressing unrelated controls or reusing stale state', () => {
+  const h = contourEnvironment();
+  const api = initMenuContours(h.environment);
+  const target = h.document.targets[0], canvas = target.children[0], other = h.shadow.targets[0].children[0];
+  h.step(0);
+  canvas.fire('contextlost', { preventDefault() { assert.fail('2D restoration must stay enabled'); } });
+  h.step(40);
+  assert.equal(canvas.context.statistics.draws, 1);
+  assert.equal(other.context.statistics.draws, 2);
+  assert.equal(target.getAttribute('data-menu-contour'), 'pending');
+  other.fire('contextlost');
+  assert.equal(h.frames.size, 0);
+  canvas.fire('contextrestored'); h.step(2000);
+  assert.equal(target.getAttribute('data-menu-contour'), 'ready');
+  assert.equal(canvas.requests, 2);
+  assert.equal(canvas.sizes.length, 2);
+  assert.equal(canvas.context.statistics.draws, 2);
+  canvas.context.isContextLost = () => true;
+  h.step(2100);
+  assert.equal(h.frames.size, 0, 'loss detected before the browser event stops the clock');
+  api.dispose();
+  assert.ok([...canvas.listeners.values()].every(group => !group.size));
+  canvas.fire('contextrestored');
+  assert.equal(h.frames.size, 0);
+});
+
+test('contours use wall time at display divisors between 30 and 50 Hz and never replay missed frames', () => {
+  for (const hz of [20, 30, 40, 50, 55, 59, 60, 75, 90, 100, 120, 144, 165, 240]) {
+    const h = contourEnvironment({ count: 0 });
+    const api = initMenuContours(h.environment);
+    const { statistics } = h.shadow.targets[0].children[0].context;
+    for (let frame = 0; frame <= hz; frame++) h.step(frame * 1000 / hz);
+    const paints = statistics.draws - 1;
+    assert.ok(paints >= Math.min(hz, 30) && paints <= Math.min(hz, 50), hz + ' Hz produced ' + paints + ' updates/s');
+    const before = statistics.draws;
+    h.step(3200);
+    assert.equal(statistics.draws, before + 1);
+    const expected = buildContourFrame(73, 17, 3200);
+    const painted = statistics.fills.filter(fill => fill.fillStyle?.kind === 'linear').at(-2);
+    assert.deepEqual(painted.fillStyle.stops, contourGradientStops(MENU_CONTOUR_COLORS, expected.hue));
+    api.dispose();
+  }
 });
 
 test('a recovery toggle reused as the weather card loses its contour while the real DIV toggle binds normally', () => {
@@ -369,6 +514,67 @@ test('menu visibility, resize and disposal retain its shared cycle and release i
   assert.ok(Object.values(h.observers).flat().every(observer => observer.disconnected));
   assert.equal(h.observers.intersection[0].targets.has(nav), false);
   assert.equal(h.observers.resize[0].targets.has(nav), false);
+});
+
+test('weather artwork and text changes do not force a full contour reference measurement', async () => {
+  const h = contourEnvironment();
+  const api = initMenuContours(h.environment);
+  const original = h.document.querySelectorAll;
+  let scans = 0;
+  h.document.querySelectorAll = selector => {
+    if (selector === '#hundesalon-ai-chat-rim-gradient stop') scans++;
+    return original(selector);
+  };
+  const mutation = node => [{ type: 'childList', addedNodes: [node], removedNodes: [] }];
+  h.observers.mutation[0].emit(mutation({ nodeType: 3 }));
+  h.observers.mutation.at(-1).emit(mutation({ nodeType: 1, matches: () => false, querySelector: () => null }));
+  await Promise.resolve();
+  assert.equal(scans, 0);
+  h.observers.mutation.at(-1).emit(mutation({
+    nodeType: 1, matches: () => false, querySelector: selector => selector.includes('.weather-header-card__toggle'),
+  }));
+  await Promise.resolve();
+  assert.equal(scans, 1, 'a new subtree containing a weather trigger is still discovered');
+  api.dispose();
+});
+
+test('steady contour frames do not read viewport geometry between paints', () => {
+  const h = contourEnvironment({ count: 3 });
+  let reads = 0;
+  Object.defineProperty(h.window, 'innerWidth', { get() { reads++; return 390; } });
+  Object.defineProperty(h.window.visualViewport, 'scale', { get() { reads++; return 1; } });
+  const api = initMenuContours(h.environment);
+  h.step(0);
+  reads = 0;
+  for (let frame = 1; frame <= 120; frame++) h.step(frame * 1000 / 120);
+  assert.equal(reads, 0);
+  assert.equal(api.getDiagnostics().running, true);
+  h.window.visualViewport.fire('resize');
+  assert.ok(reads > 0);
+  api.dispose();
+});
+
+test('mobile weather releases the background contour loop and restores it on close or desktop resize', () => {
+  const h = contourEnvironment();
+  h.window.innerWidth = 390;
+  const classes = new Set();
+  h.document.body = { classList: { contains: name => classes.has(name) } };
+  const api = initMenuContours(h.environment);
+  h.step(0);
+  assert.equal(h.frames.size, 1);
+  classes.add('header-weather-expanded');
+  h.window.fire('site-shell:weather-toggle');
+  assert.equal(h.frames.size, 0);
+  h.window.innerWidth = 1024;
+  h.window.fire('resize');
+  assert.equal(h.frames.size, 1);
+  h.window.innerWidth = 390;
+  h.window.fire('resize');
+  assert.equal(h.frames.size, 0);
+  classes.delete('header-weather-expanded');
+  h.window.fire('site-shell:weather-toggle');
+  assert.equal(h.frames.size, 1);
+  api.dispose();
 });
 
 test('one contour loop pauses offscreen and hidden, restores through BFCache and cleans replaced controls', async () => {
@@ -491,13 +697,14 @@ test('the actual draw paints one source-over RGB core per side and only a blurre
       assert.equal(trails.length, 2);
       assert.ok(fills.every(fill => fill.globalCompositeOperation === 'source-over'), 'additive painting must not whiten the core or its antialiased edge');
       assert.equal(canvas.values.get('--menu-contour-filter'), MENU_CONTOUR_FILTER, 'the assistant group filter applies after complete canvas composition');
-      const expected = buildContourFrame(target.offsetWidth - 1, target.offsetHeight - 1, 3200, MENU_CONTOUR_TIMING, .32 * .510375);
+      const halfWidth = .32 * .510375 * (target === h.shadow.targets[0] ? .5 : 1);
+      const expected = buildContourFrame(target.offsetWidth - 1, target.offsetHeight - 1, 3200, MENU_CONTOUR_TIMING, halfWidth);
       for (let side = 0; side < 2; side += 1) {
         const core = cores[side], trail = trails[side];
         assert.equal(core.shadowBlur, 0); assert.equal(core.shadowColor, 'transparent');
         assert.equal(core.globalAlpha, 1);
         const outer = core.points[16], inner = core.points[49];
-        assert.ok(Math.abs(Math.hypot(outer[0] - inner[0], outer[1] - inner[1]) / ratio - 2 * .32 * .510375) < 1e-10, 'real drawn width must follow the measured assistant SVG scale');
+        assert.ok(Math.abs(Math.hypot(outer[0] - inner[0], outer[1] - inner[1]) / ratio - 2 * halfWidth) < 1e-10, 'only the weather button uses a half-width ribbon');
         assert.ok(trail.points.every(([x]) => x < 0), 'the solid trail source stays outside the bitmap');
         assert.ok(Math.abs(trail.shadowBlur - 2 * .86 * .510375 * ratio) < 1e-12, 'native shadow sigma matches the reference SVG blur');
         trail.points.forEach(([x, y], index) => {

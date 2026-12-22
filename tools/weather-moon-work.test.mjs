@@ -2,12 +2,40 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { lunarLighting } from '../assets/js/weather-lunar-time.js';
-import { renderLunarPixels } from '../assets/js/header-weather-moon-scene.js';
+import { renderForecastLunarFrame, renderLunarPixels } from '../assets/js/header-weather-moon-scene.js';
 
 let fixtureId = 0;
 const mapsFor = () => ({ width: 8, height: 4, albedo: new Uint8Array(8 * 4 * 3).fill(150), heightData: new Uint16Array(8 * 4).fill(20000) });
 const lighting = () => lunarLighting(Date.parse('2026-11-07T18:00:00Z'), 51.23, 6.78);
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('forecast nights share one worker and discard a stale result without cancelling another day', async () => {
+  const { view, workers, timers, visibility } = fakeView();
+  const maps = mapsFor(), options = { size: 3 };
+  let visible = true;
+  const previous = renderForecastLunarFrame(view, lighting(), maps, options, () => visible);
+  const next = renderForecastLunarFrame(view, lighting(), maps, options, () => true);
+  assert.equal(workers.length, 1);
+  const [worker] = workers;
+  worker.ready();
+  visible = false;
+  worker.frame(1);
+  assert.equal(await previous, null);
+  assert.equal(worker.terminated, 0);
+  const current = worker.frame(2);
+  assert.equal(await next, current);
+  assert.equal(worker.terminated, 1);
+  assert.equal(timers.size + visibility.size, 0);
+});
+
+test('a workerless forecast yields and preserves every moon pixel and shadow', async () => {
+  const maps = mapsFor(), state = lighting(), options = { size: 44, discFraction: .88, displayGrade: true };
+  let yielded = false;
+  setTimeout(() => { yielded = true; }, 0);
+  const frame = await renderForecastLunarFrame({}, state, maps, options, () => true);
+  assert.equal(yielded, true);
+  assert.deepEqual(frame, renderLunarPixels(state, maps, options));
+});
 
 function fakeView() {
   let time = 0, nextTimer = 1;

@@ -165,32 +165,25 @@
 }
 
 body.light .services-grid[data-service-glass] > .service-card {
-  --service-glass-fill: rgb(246 244 235 / 90%);
-  --service-glass-rim: rgb(255 255 246 / 88%);
-  --service-glass-rim-soft: rgb(74 104 88 / 17%);
-  --service-glass-rim-warm: rgb(171 148 98 / 38%);
+  --service-glass-radius: 30px;
 
-  background:
-    linear-gradient(145deg, rgb(255 255 255 / 20%), rgb(163 187 171 / 6%) 68%),
-    var(--service-glass-fill);
-  box-shadow: 0 14px 32px rgb(57 73 57 / 12%);
+  background: var(--soft-surface);
+  border-radius: var(--service-glass-radius);
+  box-shadow: var(--soft-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
+/* The light surface needs less amplification than the dark glass. */
 body.light .services-grid[data-service-glass] > .service-card > .service-glass__lens {
-  filter: saturate(1.15);
-  opacity: 0.6;
+  filter: brightness(1.05);
+  opacity: 0.42;
 }
 
-/* The gold text gradient has pale stops that disappear on clear, light glass. */
 body.light .services-grid[data-service-glass] > .service-card > :is(h3, .price) {
+  color: var(--soft-ink);
   background: none;
   -webkit-text-fill-color: currentcolor;
-}
-
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  body.light .services-grid[data-service-glass] > .service-card {
-    --service-glass-fill: rgb(246 244 235 / 30%);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

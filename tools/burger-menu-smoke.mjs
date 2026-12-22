@@ -261,6 +261,35 @@ try {
         });
       };
       await assertClosed();
+      if (viewport.width <= 900 && route === 'index.html') {
+        const share = page.locator('.header .social-icons-toggle-img');
+        await share.waitFor({ state: 'visible' });
+        const offset = await share.evaluate(icon => {
+          const center = element => {
+            const box = element.getBoundingClientRect();
+            return box.left + box.width / 2;
+          };
+          return center(icon) - center(document.querySelector('.premium-burger span'));
+        });
+        assert.ok(Math.abs(offset) < 0.5, `${name}: share icon must align with the visible burger bars`);
+      }
+      if (viewport.width === 1440) {
+        const row = page.locator('.header[data-header-layout="inline"] > .top-row');
+        await row.locator('.nav-main > .nav-shop').waitFor({ state: 'visible', timeout: 5000 });
+        const layout = await row.evaluate(element => {
+          const weather = element.querySelector('.header-weather-shell').getBoundingClientRect();
+          const links = Array.from(element.querySelectorAll('.nav-main > a, .nav-main > .dropdown > a'),
+            link => link.getBoundingClientRect());
+          return {
+            width: weather.width,
+            aligned: links.every(link => link.width > 0 && link.top >= weather.top && link.bottom <= weather.bottom),
+            gaps: links.slice(1).map((link, index) => link.left - links[index].right),
+          };
+        });
+        assert.ok(layout.width >= 296 && layout.aligned, `${name}: keep weather and shop navigation in one row`);
+        assert.equal(layout.gaps.length, 5, `${name}: all six navigation links must fit`);
+        assert.ok(layout.gaps.every(gap => Math.abs(gap - 10) < 0.5), `${name}: keep equal navigation gaps`);
+      }
       await open();
       await page.waitForFunction(() => {
         const element = document.querySelector('#mobile-nav');
@@ -367,11 +396,11 @@ try {
       assert.equal(await burger.evaluate(element => document.activeElement === element), true, `${name}: Escape restores burger focus`);
       await open();
       await nav.locator('.mobile-nav__content').evaluate(element => { element.scrollTop = 0; });
-      await page.screenshot({ path: path.join(output, `${name}.png`), animations: 'disabled' });
+      await page.screenshot({ path: path.join(output, `${name}.png`) });
 
       const tileChecks = [];
       interceptNavigation = true;
-      await page.evaluate(() => {
+      const observeActivation = () => page.evaluate(() => {
         window.__drawerActivation = null;
         window.addEventListener('click', event => {
           const link = event.target.closest?.('#mobile-nav a[href]');
@@ -385,6 +414,7 @@ try {
           };
         });
       });
+      await observeActivation();
       for (let index = 0; index < hrefs.length; index++) {
         const destination = new URL(hrefs[index].href);
         assert.equal(destination.origin, server.baseUrl, `${name}: menu links stay on this site`);
@@ -412,15 +442,37 @@ try {
           });
         });
         assert.ok(hits.every(Boolean), `${name}: the entire ${hrefs[index].label} tile must receive input`);
-        const requested = page.waitForRequest(request => request.isNavigationRequest() &&
-          request.frame() === page.mainFrame() && withoutHash(request.url()) === withoutHash(destination.href));
-        await activate(link, { noWaitAfter: true });
-        await requested;
+        // A request alone does not mean WebKit has completed the intercepted
+        // navigation. Wait for the matching abort before reusing this document.
+        const matches = request => request.isNavigationRequest() &&
+          request.frame() === page.mainFrame() && withoutHash(request.url()) === withoutHash(destination.href);
+        const [requested, aborted] = await Promise.all([
+          page.waitForRequest(matches),
+          page.waitForEvent('requestfailed', { predicate: matches }),
+          activate(link, { noWaitAfter: true }),
+        ]);
+        assert.equal(aborted, requested, `${name}: the exact intercepted navigation must finish`);
         assert.deepEqual(await page.evaluate(() => window.__drawerActivation), {
           href: destination.href, trusted: true, prevented: false, inert: false, locked: true,
         }, `${name}: the native click must finish dispatch before the drawer closes`);
         await assertClosed();
         tileChecks.push({ ...hrefs[index], hitPoints: hits.length, nativeNavigation: true });
+        await page.waitForFunction(() => document.getElementById('mobile-nav-overlay')?.hidden &&
+          !document.getElementById('mobile-nav').classList.contains('active'));
+        // The aborted document is a test fixture. On macOS WebKit reusing
+        // it can leave opacity/transform transitions running indefinitely.
+        // Isolate each intercepted click from the previous cancellation.
+        // Keep native reopening, history and actual navigations unmocked.
+        if (engine === 'webkit') {
+          interceptNavigation = false;
+          await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+          assert.equal(new URL(page.url()).pathname, `/${locale}/${route}`);
+          await burger.waitFor({ state: 'visible', timeout: 15000 });
+          await page.evaluate(() => document.fonts.ready);
+          await assertClosed();
+          await observeActivation();
+          interceptNavigation = true;
+        }
         if (index < hrefs.length - 1) await open();
       }
       assert.equal(navigations.length, hrefs.length, `${name}: one native navigation per tile`);
@@ -466,6 +518,18 @@ try {
       results.push({ name, locale, viewport, route, reducedMotion, deviceScaleFactor: deviceScaleFactor ?? 1, actualDpr: material.actualDpr, input: viewport.width < 900 ? 'tap' : 'click', tileSize: geometry[0], drawer, tiles: tileChecks, documentNavigation });
       console.log(JSON.stringify({ scenario: name, engine, root, scope: selection.scope, ok: true, tiles: hrefs.length }));
     } catch (error) {
+      const drawerState = await page.evaluate(() => {
+        const nav = document.getElementById('mobile-nav');
+        return {
+          expanded: document.getElementById('burgerBtn')?.getAttribute('aria-expanded'),
+          active: nav?.classList.contains('active'), inert: nav?.inert,
+          overlayHidden: document.getElementById('mobile-nav-overlay')?.hidden,
+          pending: nav?.getAnimations({ subtree: true }).filter(animation =>
+            !animation.effect?.pseudoElement && animation.effect?.getComputedTiming().iterations !== Infinity &&
+            animation.playState === 'running').map(animation => animation.animationName || animation.transitionProperty || 'unnamed'),
+        };
+      }).catch(() => null);
+      console.error(JSON.stringify({ scenario: name, intercepted: navigations.length, drawerState }));
       await page.screenshot({ path: path.join(output, `${name}-failure.png`) }).catch(() => {});
       throw error;
     } finally {

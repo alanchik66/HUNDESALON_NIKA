@@ -55,6 +55,10 @@ test('satellite uses the latest common observation and a fixed Germany crop', as
   const result = await response.json();
   assert.deepEqual(result, {
     source: 'eumetsat-msg', observedAt: '2026-11-20T19:15:00.000Z',
+    attribution: 'Contains modified EUMETSAT Meteosat MSG data 2026',
+    license: 'https://creativecommons.org/licenses/by/4.0/',
+    sources: ['https://view.eumetsat.int/productviewer/productDetails/msg_fes:clm',
+      'https://view.eumetsat.int/productviewer/productDetails/msg_fes:cth'],
     bbox: [5, 47, 16, 55.8], width: 384, height: 384,
     maskPng: PNG_BASE64, cloudTopPng: PNG_BASE64,
   });
@@ -145,7 +149,7 @@ test('cache serves a fresh response even if the optional height layer failed', a
     cache: {
       async match() { return entry?.clone(); },
       async put(key, response) {
-        assert.equal(key.url, `${ROUTE}?cache=v3`);
+        assert.equal(key.url, `${ROUTE}?cache=v4`);
         entry = response;
       },
     },

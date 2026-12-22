@@ -22,7 +22,8 @@ import {
 import { preparePaymentBooking } from './sendmail.js';
 import { berlinLocalToUtc } from './_lib/booking-calendar.js';
 import { getEnvValue, getGoogleCalendarBusyIntervals } from './_lib/platform-integrations.js';
-import { bookingClosedResponse, bookingIsOpen } from './_lib/booking-status.js';
+import { bookingClosedResponse } from './_lib/booking-status.js';
+import { bookingOpenFor } from './_lib/site-settings.js';
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 const DEPOSIT_NAMES = Object.freeze({
@@ -63,13 +64,13 @@ export function onRequest(ctx) {
   return handlePaymentRequest(ctx);
 }
 
-export async function handlePaymentRequest(ctx, { bookingOpen = bookingIsOpen } = {}) {
+export async function handlePaymentRequest(ctx, { bookingOpen } = {}) {
   const { request, env } = ctx;
   const config = paymentConfiguration(env);
   if (request.method === 'GET') {
     return respond({
       success: true,
-      onlineEnabled: bookingOpen && config.enabled,
+      onlineEnabled: config.enabled && (bookingOpen ?? (await bookingOpenFor(env))),
       amountCents: config.amount,
       currency: config.currency,
       depositLabel: (config.amount / 100).toFixed(2) + ' EUR',
@@ -94,6 +95,12 @@ export async function handlePaymentRequest(ctx, { bookingOpen = bookingIsOpen } 
     );
   const limited = await enforceRateLimit(request, { route: 'payment', limit: 6, windowSec: 60 });
   if (limited) return limited;
+  // A retry can issue a new Checkout session or return a still-payable URL.
+  if (!(bookingOpen ?? (await bookingOpenFor(env)))) {
+    const response = bookingClosedResponse(origin);
+    response.headers.set('Referrer-Policy', 'no-referrer');
+    return response;
+  }
   let fields;
   try {
     fields = await readJsonBody(request, MAX_REQUEST_BODY_BYTES);
@@ -153,11 +160,6 @@ export async function handlePaymentRequest(ctx, { bookingOpen = bookingIsOpen } 
     } else {
       if (fields.resume === true)
         return respond({ success: false, message: 'Payment request could not be resumed' }, 403, origin);
-      if (!bookingOpen) {
-        const response = bookingClosedResponse(origin);
-        response.headers.set('Referrer-Policy', 'no-referrer');
-        return response;
-      }
       const prepared = await preparePaymentBooking({
         request: new Request(request.url, {
           method: 'POST',

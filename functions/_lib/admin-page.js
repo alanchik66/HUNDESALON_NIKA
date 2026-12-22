@@ -14,10 +14,10 @@ export function renderAdminPage() {
   <link rel="icon" href="/assets/images/brand/logo-ui.webp">
   <link rel="stylesheet" href="/assets/css/style.css">
   <link rel="stylesheet" href="/assets/css/service-card-glass.css?v=7">
-  <link rel="stylesheet" href="/assets/css/site-admin.css?v=8">
+  <link rel="stylesheet" href="/assets/css/site-admin.css?v=9">
   <link rel="stylesheet" href="/assets/css/opening-material.css">
   <script defer src="/assets/js/service-card-glass.js?v=6" data-admin-glass="true"></script>
-  <script defer src="/assets/js/site-admin.js?v=11"></script>
+  <script defer src="/assets/js/site-admin.js?v=13"></script>
 </head>
 <body class="admin-page">
   <header class="header mast">
@@ -51,7 +51,39 @@ export function renderAdminPage() {
         <button class="filter-btn" type="button" data-view="media">Медиа</button>
       </nav>
       <section class="card workspace" data-panel="settings" aria-labelledby="settings-title">
-        <div class="panel-head"><h2 id="settings-title">Разделы и функции</h2><p>Переключатель меняет доступность на сайте сразу для всех языков.</p></div>
+        <div class="panel-head"><h2 id="settings-title">Разделы и функции</h2><p>Настройки действуют на всех языках сайта.</p></div>
+        <fieldset id="booking-settings" class="booking-settings" data-mutate hidden>
+          <legend>Онлайн-запись</legend>
+          <p id="booking-current" role="status"></p>
+          <div class="booking-hidden" id="booking-hidden" hidden>
+            <p>Раздел скрыт. Запись недоступна на всех этапах. Сохраните нужный режим, затем включите показ раздела.</p>
+            <button type="button" class="secondary" id="booking-visibility">К настройке видимости</button>
+          </div>
+          <div class="booking-options">
+            <fieldset class="booking-modes">
+              <legend>Режим записи</legend>
+              <div>
+                <label><input id="booking-pause" type="radio" name="booking-mode" value="pause" data-focus-key="booking-pause">Пауза</label>
+                <label><input id="booking-open" type="radio" name="booking-mode" value="open" data-focus-key="booking-open">Приём заявок</label>
+              </div>
+            </fieldset>
+            <label id="booking-step">Остановить перед шагом
+              <select id="booking-stage" aria-describedby="booking-effect">
+                <option value="entry" data-effect="Клиент видит цены, выбирает породу и услуги. Оформление заказа не начнётся.">Начало заказа</option>
+                <option value="pet" data-effect="Клиент начнёт заказ, но не сможет перейти к заполнению данных о питомце.">Данные питомца</option>
+                <option value="schedule" data-effect="Клиент заполнит данные питомца. Календарь для выбора времени не откроется.">Дата и время</option>
+                <option value="contacts" data-effect="Клиент выберет время, но не перейдёт к контактным данным. Время не бронируется.">Контакты клиента</option>
+                <option value="submit" data-effect="Клиент пройдёт все шаги. Отправка заявки и переход к оплате будут заблокированы.">Отправка или оплата</option>
+              </select>
+            </label>
+          </div>
+          <p class="detail" id="booking-effect" aria-live="polite"></p>
+          <div class="form-actions">
+            <button type="button" class="primary" id="booking-save" disabled>Сохранить режим</button>
+            <button type="button" class="secondary" id="booking-reset" hidden>Отменить</button>
+            <span id="booking-draft" role="status"></span>
+          </div>
+        </fieldset>
         <div id="priority-setting" class="priority-setting" hidden></div>
         <div class="filters"><label>Поиск<input id="search" type="search" placeholder="Название или описание"></label><label>Состояние<select id="filter"><option value="all">Все</option><option value="on">Включены</option><option value="off">Выключены</option></select></label></div>
         <fieldset><legend>Окно до открытия и плитка ухода за собаками</legend>
@@ -64,6 +96,11 @@ export function renderAdminPage() {
         </fieldset>
         <table class="feature-table"><caption class="sr-only">Доступность разделов и функций</caption><thead><tr><th scope="col">Название</th><th scope="col" class="group-col">Группа</th><th scope="col" class="state-col">Доступность</th></tr></thead><tbody id="settings-rows"></tbody></table>
         <p id="empty" class="empty" hidden>По вашему запросу ничего не найдено.</p>
+        <fieldset><legend>Интеграция с Google</legend>
+          <p>Проверяет доступ сайта к таблице и календарю без чтения записей клиентов.</p>
+          <button type="button" id="google-check">Проверить подключение</button>
+          <p id="google-check-status" role="status"></p>
+        </fieldset>
       </section>
       <section class="card workspace" data-panel="pages" aria-labelledby="pages-title" hidden>
         <div class="panel-head"><h2 id="pages-title">Редактор страниц</h2></div>

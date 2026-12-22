@@ -417,6 +417,12 @@
       transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease !important;
     }
 
+    @media (any-pointer: coarse), (max-width: 1000px) {
+      .widget-wrapper :is(.form-control, input, textarea, select, [contenteditable="true"]) {
+        font-size: max(16px, 1rem) !important;
+      }
+    }
+
     .widget-wrapper .form-control:focus {
       border-color: rgba(var(--hundesalon-chat-gold), 0.5) !important;
       background: rgba(255, 255, 255, 0.085) !important;

@@ -18,7 +18,8 @@ import {
   readFormDataBody,
   readJsonBody,
 } from './_lib/http-security.js';
-import { bookingClosedResponse, bookingIsOpen } from './_lib/booking-status.js';
+import { bookingClosedResponse } from './_lib/booking-status.js';
+import { bookingOpenFor } from './_lib/site-settings.js';
 
 /**
  * Structured logging for production functions.
@@ -674,7 +675,6 @@ export async function fulfillPaidBookingOrder(ctx, candidate) {
 export async function handleSubmission(ctx, options = {}) {
   const { request, env } = ctx;
   const trustedPaymentOrder = options.trustedPaymentOrder;
-  const bookingOpen = options.bookingOpen ?? bookingIsOpen;
 
   /* ── Allow only POST ──────────────────────────────────────── */
   if (request.method !== 'POST') {
@@ -725,10 +725,10 @@ export async function handleSubmission(ctx, options = {}) {
     ? requestedFormType
     : 'contact';
   if (
-    !bookingOpen &&
     !trustedPaymentOrder &&
     !options.preparePayment &&
-    (formType === 'booking' || formType === CLIENT_REGISTRATION_FORM_TYPE)
+    (formType === 'booking' || formType === CLIENT_REGISTRATION_FORM_TYPE) &&
+    !(options.bookingOpen ?? (await bookingOpenFor(env)))
   ) {
     return bookingClosedResponse(origin);
   }

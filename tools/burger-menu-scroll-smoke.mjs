@@ -41,12 +41,16 @@ async function nativeTouch(page, cdp, point, delta, stream = false) {
     }).finally(() => clearTimeout(timer)));
   };
   send('touchStart', 'touchStart', [{ ...point, id: 1, force: 1 }], 0);
+  const intervalMs = 40;
   for (let step = 1; step <= 8; step++) {
-    const remaining = start + step * 40 - performance.now();
+    const remaining = start + step * intervalMs - performance.now();
     if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
-    send('touchMove' + step, 'touchMove', [{ x: point.x, y: point.y - Math.sign(delta) * step * 30, id: 1, force: 1 }], step * 40);
+    send('touchMove' + step, 'touchMove', [{ x: point.x, y: point.y - Math.sign(delta) * step * 30, id: 1, force: 1 }], step * intervalMs);
   }
-  send('touchEnd', 'touchEnd', [], 320);
+  // A release in the last move's time slot can reach Chromium before that
+  // scroll is committed. Keep the stream cadence through the release.
+  await new Promise(resolve => setTimeout(resolve, intervalMs));
+  send('touchEnd', 'touchEnd', [], 9 * intervalMs);
   result.emissionMs = performance.now() - start;
   await Promise.all(pending);
   if (result.acknowledgements.some(record => !record.withinBound)) {
@@ -65,7 +69,11 @@ async function preparePriceConsent(page, setup) {
       new Promise((_, reject) => { readyTimer = setTimeout(() => reject(new Error('Price setup readiness timeout5000ms')), 5000); }),
     ]);
   } finally { clearTimeout(readyTimer); }
-  assert.equal(setup.ready.outcome.reason, 'ready'); assert.equal(setup.ready.active, false);
+  // This static server rejects the API. Only that specific failure is
+  // expected. A timeout, missing module or broken price page still fails.
+  assert.deepEqual(setup.weatherResponses, [403]);
+  assert.deepEqual(setup.ready.outcome, { reason: 'resource-error', failedResources: ['weather-data'] });
+  assert.equal(setup.ready.active, false);
   assert.equal(setup.ready.globalOverlay, 0); assert.equal(setup.ready.loading, false);
   await page.evaluate(() => document.fonts.ready);
   const readChoice = () => page.evaluate(() => {
@@ -76,7 +84,7 @@ async function preparePriceConsent(page, setup) {
   setup.choiceBefore = await readChoice();
   const consent = page.locator('[data-cookie-choice="necessary"]'), banner = page.locator('.cookie-consent');
   if (setup.choiceBefore) {
-    assert.deepEqual(setup.choiceBefore, { essential: true, analytics: false, version: 1 }, 'existing consent must already be necessary-only; never substitute storage');
+    assert.deepEqual(setup.choiceBefore, { essential: true, analytics: false, version: 2 }, 'existing consent must already be necessary-only; never substitute storage');
     setup.consentAction = 'existing necessary choice';
   } else {
     await consent.waitFor({ state: 'visible', timeout: 10000 });
@@ -86,7 +94,7 @@ async function preparePriceConsent(page, setup) {
   }
   await banner.waitFor({ state: 'detached', timeout: 5000 });
   setup.choiceAfter = await readChoice();
-  assert.deepEqual(setup.choiceAfter, { essential: true, analytics: false, version: 1 });
+  assert.deepEqual(setup.choiceAfter, { essential: true, analytics: false, version: 2 });
   setup.cookieDOMBeforeFirstTouch = await page.evaluate(() => ({ bannerCount: document.querySelectorAll('.cookie-consent').length, necessaryControlCount: document.querySelectorAll('[data-cookie-choice="necessary"]').length }));
   assert.equal(setup.cookieDOMBeforeFirstTouch.bannerCount, 0); assert.equal(setup.cookieDOMBeforeFirstTouch.necessaryControlCount, 0);
   setup.completedAt = new Date().toISOString();
@@ -203,10 +211,16 @@ async function priceNative(page, context, errors, scenario) {
   try {
     await page.waitForFunction(() => document.documentElement.dataset.siteReady === 'true' && document.documentElement.dataset.priceReady === 'true' && document.querySelectorAll('.price-card').length === 25, undefined, { timeout: 20000 });
     result.readiness = await page.evaluate(async () => ({ outcome: await window.NikaSiteLoader.ready, active: window.NikaSiteLoader.active, globalOverlay: document.querySelectorAll('#preloader').length, loading: document.documentElement.classList.contains('site-loading') }));
-    assert.equal(result.readiness.outcome.reason, 'ready'); assert.equal(result.readiness.active, false); assert.equal(result.readiness.globalOverlay, 0); assert.equal(result.readiness.loading, false);
+    assert.deepEqual(result.readiness.outcome, scenario.setup.ready.outcome);
+    assert.deepEqual(scenario.setup.weatherResponses, [403]);
+    assert.equal(result.readiness.active, false); assert.equal(result.readiness.globalOverlay, 0); assert.equal(result.readiness.loading, false);
     await page.waitForFunction(() => Boolean(document.querySelector('link[data-motion-visibility]')?.sheet) && document.querySelectorAll('.price-card[data-motion-offscreen]').length > 0, undefined, { timeout: 10000 });
     await page.evaluate(() => {
       const audit = window.__priceNativeSmoke = { cards: [...document.querySelectorAll('.price-card')], events: [], frames: [], measuring: false, phase: 'ready' };
+      const scroller = document.querySelector('.site-scroll-root');
+      scroller.addEventListener('scrollend', () => {
+        if (audit.phase === 'firstTouch') audit.touchEndOffset = scroller.scrollTop;
+      });
       for (const type of ['wheel', 'touchstart', 'touchmove', 'touchend', 'touchcancel']) window.addEventListener(type, event => window.queueMicrotask(() => {
         const target = event.target, card = target.closest?.('.price-card');
         audit.events.push({ phase: audit.phase, type, trusted: event.isTrusted, prevented: event.defaultPrevented, tag: target.tagName, className: String(target.className || ''),
@@ -219,9 +233,15 @@ async function priceNative(page, context, errors, scenario) {
     });
     result.initial = await state(); assert.ok(Math.abs(result.initial.root) <= 1, 'First touch must precede wheel or test positioning');
     await gesture('firstTouch', 'entry');
+    // An idle DOM sample can precede the compositor finishing the touch gesture.
+    await page.waitForFunction(() => {
+      const root = document.querySelector('.site-scroll-root');
+      return root.scrollTop === window.__priceNativeSmoke.touchEndOffset;
+    }, undefined, { timeout: 5000 });
     const wheelTarget = await point('wheel');
     assert.ok(wheelTarget, 'Wheel requires a visible noninteractive target in the center of the page');
     await page.mouse.move(wheelTarget.point.x, wheelTarget.point.y);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await begin('wheel');
     const wheelPhase = result.phases.wheel = { chosen: wheelTarget, before: await state(), samples: [] };
     let wheelOffset = wheelPhase.before.root;
@@ -308,6 +328,11 @@ try {
     });
     const page = await context.newPage();
     const errors = [];
+    const weatherResponses = [];
+    if (scenario.priceNative) page.on('response', response => {
+      const url = new URL(response.url());
+      if (url.pathname === '/api/weather' && url.searchParams.has('location')) weatherResponses.push(response.status());
+    });
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
@@ -317,7 +342,7 @@ try {
     try {
       await page.goto(`${server.baseUrl}${scenario.route || '/ru/social.html'}`, { waitUntil: 'domcontentloaded' });
       if (scenario.priceNative) {
-        scenario.setup = { startedAt: new Date().toISOString() };
+        scenario.setup = { startedAt: new Date().toISOString(), weatherResponses };
         try { await preparePriceConsent(page, scenario.setup); }
         catch (error) {
           results.push({ name: scenario.name, setup: scenario.setup, errors, phases: {}, functionalPass: false, error: String(error) });

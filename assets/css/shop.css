@@ -723,58 +723,111 @@ body.shop-cart-open {
   overflow: hidden;
 }
 body.light.shop-page {
-  --shop-ink: #213b28;
-  --shop-muted: #596552;
-  --shop-line: rgb(105 84 35 / 23%);
-  --shop-panel: #f5f0de;
-  background: #f6f2e6;
-}
-body.light .shop-hero-stage,
-body.light .shop-collection-art {
-  color: #e9d49a;
-}
-body.light .shop-empty {
-  background: #f1eddd;
-}
-body.light .shop-collection-copy > p:last-child,
-body.light .shop-section-intro,
-body.light .shop-section-heading > p {
-  color: var(--shop-muted);
-}
-body.light .shop-intro,
-body.light .shop-values > span {
-  color: #526047;
-}
-body.light .shop-eyebrow,
-body.light .shop-caption,
-body.light .shop-footer-brand {
-  color: #765725;
-}
-body.light .shop-hero h1 em {
-  color: #8d672a;
-}
-body.light .shop-advice,
-body.light .shop-cart {
-  --shop-ink: #f5ecd6;
-  --shop-muted: #b8b8a6;
-}
-body.light .shop-cart-head {
-  background: #0a1c13;
+  --shop-ink: var(--soft-ink);
+  --shop-muted: var(--soft-muted);
+  --shop-line: rgb(70 86 79 / 18%);
+  --shop-panel: var(--soft-surface);
+  background: var(--shop-panel);
+  color: var(--shop-ink);
+  font-family: var(--soft-font);
 }
 
-body.light.shop-page .shop-main :is(h1, h2, h3) {
+body.light.shop-page :is(a, button, input, summary):focus-visible {
+  outline-color: var(--soft-link);
+}
+
+body.light.shop-page :is(.shop-main, .shop-cart) :is(h1, h2, h3) {
   background: none;
   -webkit-text-fill-color: currentColor;
-  color: #684b20;
+  color: var(--shop-ink);
+  font-family: var(--soft-font);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
 }
 
-body.light.shop-page .shop-main .shop-advice :is(h2, h3) {
-  color: #f0dbaa;
+body.light :is(.shop-hero-stage, .shop-collection, .shop-product, .shop-empty, .shop-advice, .shop-cart) {
+  background: var(--shop-panel);
+  border-color: transparent;
+  box-shadow: var(--soft-raised);
+}
+
+body.light :is(.shop-collection, .shop-product, .shop-empty, .shop-advice) {
+  border-radius: 1.65rem;
+}
+
+body.light .shop-stage-word {
+  color: rgb(70 86 79 / 9%);
+}
+
+body.light .shop-stage-orbit {
+  border-color: transparent;
+  box-shadow: var(--soft-inset);
+}
+
+body.light :is(.shop-collection-art, .shop-product img) {
+  background: radial-gradient(ellipse at center, var(--shop-panel), #cdd7d1);
+  border-color: transparent;
+}
+
+body.light :is(.shop-stage-seal, .shop-empty-icon, .shop-icon-button) {
+  color: var(--shop-ink);
+  background: var(--shop-panel);
+  border-color: transparent;
+  box-shadow: var(--soft-control);
+}
+
+body.light :is(.shop-stage-seal, .shop-icon-button:hover, .shop-filters button[aria-pressed='true']) {
+  background: var(--soft-fill);
+  color: var(--shop-ink);
+}
+
+body.light .shop-launch > span {
+  background: var(--soft-accent);
+  box-shadow: var(--soft-control);
+}
+
+body.light .shop-cart-head {
+  background: var(--shop-panel);
+}
+
+body.light :is(.shop-search, .shop-cart-line input, .shop-icon-button:active) {
+  background: var(--shop-panel);
+  box-shadow: var(--soft-inset);
+  border-radius: 2rem;
+}
+
+body.light .shop-search input::placeholder,
+body.light .shop-advice-copy > p:not(.shop-eyebrow),
+body.light :is(.shop-intro, .shop-values > span, .shop-steps p, .shop-catalog-meta, .shop-footer small) {
+  color: var(--shop-muted);
+}
+
+body.light :is(.shop-faq summary, .shop-product strong, .shop-search svg, .shop-basket-trigger svg) {
+  color: var(--shop-ink);
+}
+
+body.light
+  :is(
+    .shop-eyebrow,
+    .shop-caption,
+    .shop-hero h1 em,
+    .shop-values > span > span,
+    .shop-steps li > span,
+    .shop-faq summary span,
+    .shop-footer-brand,
+    .shop-footer nav a
+  ) {
+  color: var(--soft-link);
 }
 
 .shop-page .shop-hero-stage figcaption {
   -webkit-text-fill-color: currentColor;
   color: #b6b6a1;
+}
+
+body.light.shop-page .shop-hero-stage figcaption {
+  color: var(--shop-muted);
 }
 
 @media (width <= 1050px) {

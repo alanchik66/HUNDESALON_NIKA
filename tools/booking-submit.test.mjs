@@ -10,6 +10,8 @@ const handlerEnd = source.indexOf('\n\n    bindNativeBookingFields();', handlerS
 assert.ok(handlerStart >= 0 && handlerEnd > handlerStart, 'Booking submit handler must be present');
 const pendingDeclaration = source.lastIndexOf('    let bookingSubmissionPending = false;', handlerStart);
 const handlerSource = source.slice(pendingDeclaration >= 0 ? pendingDeclaration : handlerStart, handlerEnd);
+const gateSource = source.slice(source.indexOf('  const bookingStages ='), source.indexOf('  const showBookingOpeningNotice =')) +
+  source.slice(source.indexOf('  const readBookingAvailability ='), source.indexOf('  const guardBookingEntries ='));
 const sendmailStart = source.indexOf('  const submitSendmailForm =');
 const sendmailEnd = source.indexOf('\n  const initSendmailForms', sendmailStart);
 assert.ok(sendmailStart >= 0 && sendmailEnd > sendmailStart, 'Shared sendmail helper must be present');
@@ -25,10 +27,13 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
-const createHarness = ({ upload = async () => true, send = async () => false, checkout = async () => {}, paymentChoice = 'salon_cash' } = {}) => {
+const createHarness = ({
+  upload = async () => true, send = async () => false, checkout = async () => {}, paymentChoice = 'salon_cash',
+  status = () => ({ open: true }), dataset = {},
+} = {}) => {
   const button = { disabled: false, textContent: 'Confirm booking', dataset: { originalText: 'Book now' } };
   const fields = { name: { value: 'Test' }, email: { value: 'qa@example.test' }, phone: { value: '+490000000' } };
-  const calls = { upload: 0, send: 0, checkout: 0, summary: 0, finishDraft: 0 };
+  const calls = { upload: 0, send: 0, checkout: 0, summary: 0, finishDraft: 0, notices: 0, checks: 0 };
   const validation = { message: '', hidden: true, step: null, focusTarget: null };
   const bookingFileInput = {};
   const state = {
@@ -59,7 +64,15 @@ const createHarness = ({ upload = async () => true, send = async () => false, ch
     draftAvailability: null,
     draftPhotoRestorePending: false,
     previewBooking: false,
-    bookingAvailability: 'open',
+    previewWalkthrough: dataset.previewLocalBooking === 'true',
+    document: { documentElement: { dataset } },
+    showBookingOpeningNotice: () => { calls.notices += 1; },
+    fetch: async (url, options) => {
+      assert.equal(url, '/config/booking-status.json');
+      assert.equal(options.cache, 'no-store');
+      calls.checks += 1;
+      return { ok: true, json: status };
+    },
     clearValidationMessage,
     syncHiddenFields: noop,
     isFutureDate: () => true,
@@ -108,8 +121,8 @@ const createHarness = ({ upload = async () => true, send = async () => false, ch
     finishBookingDraft: () => { calls.finishDraft += 1; },
     resetBookingUpload: noop,
   });
-  vm.runInContext(handlerSource, context, { filename: 'page-modules.js:booking-submit' });
-  return { button, calls, state, validation, bookingFileInput, submit: () => handler({ preventDefault: noop }) };
+  const enter = vm.runInContext(gateSource + handlerSource + '\nrequestBookingAccess;', context, { filename: 'page-modules.js:booking-submit' });
+  return { button, calls, state, validation, bookingFileInput, enter, submit: () => handler({ preventDefault: noop }) };
 };
 
 test('Checkout redirects accept only the exact HTTPS Stripe origin without credentials', () => {
@@ -128,12 +141,72 @@ test('Checkout redirects accept only the exact HTTPS Stripe origin without crede
   ]) assert.equal(normalize(candidate), '', candidate);
 });
 
+test('booking rechecks the chosen pause stage for each step, including nested draft resumes', async () => {
+  let stage = 'submit';
+  const harness = createHarness({ status: () => ({ open: false, stage }) });
+  let entered = 0;
+  const proceed = () => { entered += 1; };
+  for (const target of ['entry', 'pet', 'schedule', 'contacts']) {
+    harness.enter(target, proceed);
+    await setImmediate();
+  }
+  assert.equal(entered, 4);
+  stage = 'schedule';
+  harness.enter('pet', () => harness.enter('contacts', proceed));
+  await setImmediate();
+  assert.equal(entered, 4, 'a contact draft cannot bypass the calendar pause');
+  assert.equal(harness.calls.notices, 1);
+  assert.equal(harness.calls.checks, 5, 'nested checks reuse only the current action');
+  stage = 'pet';
+  harness.enter('pet', proceed);
+  harness.enter('pet', proceed);
+  await setImmediate();
+  assert.equal(entered, 4);
+  assert.equal(harness.calls.notices, 2, 'a repeated click must not open another notice');
+});
+
+test('the final pause preserves the summary and blocks photos, booking and payment before any upload', async () => {
+  for (const paymentChoice of ['salon_cash', 'online']) {
+    const harness = createHarness({ status: () => ({ open: false, stage: 'submit' }), paymentChoice });
+    if (paymentChoice === 'salon_cash') {
+      harness.state.summaryConfirmed = false;
+      await harness.submit();
+      assert.equal(harness.calls.summary, 1);
+      assert.equal(harness.calls.notices, 0);
+    }
+    await Promise.all([harness.submit(), harness.submit()]);
+    assert.equal(harness.state.summaryConfirmed, true);
+    assert.equal(harness.state.selectedService, 'Grooming');
+    assert.equal(harness.button.disabled, false);
+    assert.equal(harness.calls.notices, 1);
+    assert.equal(harness.calls.upload + harness.calls.send + harness.calls.checkout, 0);
+  }
+});
+
+test('closed, malformed and unavailable status, hidden booking and an open guest preview all fail closed', async () => {
+  for (const options of [
+    { status: () => ({ open: false }) },
+    { status: () => ({ open: true, stage: 'submit' }) },
+    { status: () => ({ open: false, stage: 'open' }) },
+    { status: () => ({ open: false, stage: 'unknown' }) },
+    { status: () => { throw new Error('offline'); } },
+    { dataset: { bookingStage: 'hidden' } },
+    { dataset: { previewLocalBooking: 'true' } },
+  ]) {
+    const harness = createHarness(options);
+    await harness.submit();
+    assert.equal(harness.calls.notices, 1);
+    assert.equal(harness.calls.upload + harness.calls.send + harness.calls.checkout, 0);
+  }
+});
+
 test('booking ignores repeat submission while the photo upload is pending', async () => {
   const upload = deferred();
   const harness = createHarness({ upload: () => upload.promise });
   const first = harness.submit();
   const repeated = harness.submit();
 
+  await setImmediate();
   assert.equal(harness.button.disabled, true);
   assert.equal(harness.calls.upload, 1);
   assert.equal(harness.calls.send, 0);
@@ -141,6 +214,44 @@ test('booking ignores repeat submission while the photo upload is pending', asyn
   await Promise.all([first, repeated]);
   assert.equal(harness.calls.send, 1);
   assert.equal(harness.button.disabled, false);
+});
+
+test('editing the booking while a photo uploads requires a fresh confirmation before sending or paying', async () => {
+  for (const paymentChoice of ['salon_cash', 'online']) {
+    const upload = deferred();
+    const harness = createHarness({ paymentChoice, upload: () => upload.promise });
+    const pending = harness.submit();
+    await setImmediate();
+    assert.equal(harness.calls.upload, 1);
+    harness.state.summaryConfirmed = false;
+    upload.resolve(true);
+    await pending;
+    assert.equal(harness.calls.send + harness.calls.checkout, 0);
+    assert.equal(harness.button.disabled, false);
+    assert.equal(harness.state.summaryConfirmed, false);
+  }
+});
+
+test('an upload result belongs only to its original photo and booking session', async () => {
+  const start = source.indexOf('    const ensureBookingFileUploaded =');
+  const end = source.indexOf('    const renderBookingSummary =', start);
+  for (const change of ['photo', 'session', 'unchanged']) {
+    const upload = deferred();
+    const bookingFileInput = { files: [{ name: 'pet.jpg' }] };
+    const state = { uploadSessionId: 'original' };
+    const pending = vm.runInNewContext(source.slice(start, end) + '\nensureBookingFileUploaded();', {
+      state, bookingFileInput, bookingFilePreview: null, uploadPetPhotoFile: () => upload.promise,
+      normalizeUploadedFileUrl: url => url, syncHiddenFields: () => {},
+    });
+    if (change === 'photo') bookingFileInput.files = [{ name: 'pet.jpg' }];
+    if (change === 'session') state.uploadSessionId = 'new';
+    upload.resolve({ success: true, fileUrl: '/photo', fileId: 'id', fileProof: 'proof' });
+    const current = change === 'unchanged';
+    assert.equal(await pending, current);
+    assert.equal(state.uploadedFileUrl, current ? '/photo' : undefined);
+    assert.equal(state.uploadedFileId, current ? 'id' : undefined);
+    assert.equal(state.uploadedFileProof, current ? 'proof' : undefined);
+  }
 });
 
 test('online booking ignores repeated submission while Checkout is being created', async () => {

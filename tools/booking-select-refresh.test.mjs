@@ -64,12 +64,24 @@ for (const name of selectedEngines) {
               hitTarget: hit === element || element.contains(hit),
               hitTag: hit?.tagName,
               closeTarget,
+              backTarget: element.matches('#prev-step-2, #prev-step-3'),
               ancestors,
             };
           }, scroll);
           const samples = [await sample(true)];
-          const needsStablePosition = samples[0].closeTarget;
+          const needsStablePosition = samples[0].closeTarget || samples[0].backTarget;
+          const stationary = (a, b) => Math.abs(a.bounds.x - b.bounds.x) < 0.5 && Math.abs(a.bounds.y - b.bounds.y) < 0.5;
+          if (samples[0].backTarget) {
+            // Both back buttons occupy the same slot. Start the new button's
+            // hover before measuring its final position on the restored step.
+            const { x, y, width, height } = samples[0].bounds;
+            await page.mouse.move(x + width / 2, y + height / 2);
+          }
           for (let index = 1; index < 3 && (needsStablePosition || !samples.at(-1).hitTarget); index++) {
+            await page.waitForTimeout(150);
+            samples.push(await sample(false));
+          }
+          while (samples[0].backTarget && samples.length < 8 && !stationary(samples.at(-1), samples.at(-2))) {
             await page.waitForTimeout(150);
             samples.push(await sample(false));
           }
@@ -78,10 +90,10 @@ for (const name of selectedEngines) {
           const final = samples.at(-1),
             previous = samples.at(-2);
           assert.ok(final.hitTarget, 'native pointer point belongs to target');
-          if (final.closeTarget)
+          if (needsStablePosition)
             assert.ok(
-              Math.abs(final.bounds.x - previous.bounds.x) < 0.5 && Math.abs(final.bounds.y - previous.bounds.y) < 0.5,
-              'close target remains stationary before the native pointer click'
+              stationary(final, previous),
+              'dialog navigation target remains stationary before the native pointer click'
             );
           await Promise.all([
             waitForClickResult?.(),
@@ -310,7 +322,20 @@ for (const name of selectedEngines) {
             (result.breedEntryFocus ||= {})[entry] = state;
           };
           const initialBreed = await breedSelect.inputValue();
+          const viewportAtSearch = () => breedSearch.evaluate(input => ({
+            size: parseFloat(getComputedStyle(input).fontSize),
+            scale: window.visualViewport.scale,
+            left: window.visualViewport.offsetLeft,
+            width: window.visualViewport.width,
+            documentWidth: document.documentElement.scrollWidth,
+          }));
+          const initialViewport = await viewportAtSearch();
+          assert.ok(initialViewport.size >= 18, 'give mobile search a margin over the iOS focus threshold');
           const initialBreedLabel = await breedSelect.evaluate(select => select.selectedOptions[0].textContent.trim());
+          const breedPhoto = breedPicker.locator('.booking-selection__photo img');
+          await breedPhoto.evaluate(image => image.decode());
+          assert.equal(await breedPhoto.getAttribute('alt'), initialBreedLabel);
+          const initialPhoto = await breedPhoto.getAttribute('src');
           await breedSelect.evaluate(select => {
             window.__bookingBreedChanges = 0;
             select.addEventListener('change', () => window.__bookingBreedChanges++);
@@ -322,7 +347,13 @@ for (const name of selectedEngines) {
           await nativePointer(browseBreeds);
           await breedResults.waitFor();
           assert.ok(await breedResults.getByRole('option').count() > 100, 'the inline arrow opens the full list');
+          const nextBreed = breedResults.getByRole('option').nth(1);
+          await nextBreed.dispatchEvent('pointerover', { pointerType: 'mouse' });
+          assert.equal(await breedPhoto.getAttribute('alt'), (await nextBreed.innerText()).trim());
+          assert.notEqual(await breedPhoto.getAttribute('src'), initialPhoto);
+          assert.equal(await breedSelect.inputValue(), initialBreed, 'preview does not change the order');
           await nativePointer(browseBreeds);
+          assert.equal(await breedPhoto.getAttribute('src'), initialPhoto);
           await nativePointer(breedSearch);
           assert.equal(await breedSearch.evaluate(input => input.selectionStart === input.selectionEnd), true,
             'a tap places the caret without selecting the entire confirmed name');
@@ -363,13 +394,16 @@ for (const name of selectedEngines) {
           assert.equal(result.breedSearch.inputCount, 1, 'one search field serves the breed picker');
           assert.ok(result.breedSearch.menuOffset >= 0 && result.breedSearch.menuOffset <= 10);
           assert.ok(result.breedSearch.inlineToggle, JSON.stringify(result.breedSearch));
+          assert.deepEqual(await viewportAtSearch(), initialViewport, 'typing does not enlarge or pan the viewport');
           assert.ok(result.breedSearch.menuBottom < result.breedSearch.coatTop);
           assert.equal(await breedSelect.inputValue(), initialBreed, 'typing preserves the selected breed');
 
           await breedSearch.fill('несуществующая порода 123456');
           const noBreeds = breedPicker.getByRole('status').filter({ hasText: 'Породы не найдены' });
           await noBreeds.waitFor({ state: 'visible' });
+          assert.equal(await breedPhoto.count(), 0, 'an empty result cannot show the previous breed');
           await breedSearch.press('Escape');
+          assert.equal(await breedPhoto.getAttribute('src'), initialPhoto);
           assert.equal(await breedSearch.getAttribute('aria-expanded'), 'false');
           assert.equal(await breedSearch.inputValue(), initialBreedLabel, 'Escape restores the confirmed breed');
           assert.equal(await breedSearch.evaluate(input => input.selectionStart === input.selectionEnd), true,
@@ -378,12 +412,20 @@ for (const name of selectedEngines) {
 
           await breedSearch.fill('лабрадор ретривер');
           const labradorValue = await labrador.getAttribute('data-value');
+          await breedPhoto.evaluate(image => image.decode());
+          assert.equal(await breedPhoto.getAttribute('alt'), 'Лабрадор-ретривер');
+          const labradorPhoto = await breedPhoto.getAttribute('src');
+          assert.notEqual(labradorPhoto, initialPhoto);
+          const [photoRect, listRect] = await Promise.all([breedPhoto.boundingBox(), breedResults.boundingBox()]);
+          assert.ok(photoRect.width > 0 && photoRect.x >= listRect.x + listRect.width, 'photo sits to the right of the list');
           await breedSearch.press('ArrowDown');
           assert.equal(await breedSearch.getAttribute('aria-activedescendant'), await labrador.getAttribute('id'));
           await breedSearch.press('Enter');
           assert.equal(await breedSelect.inputValue(), labradorValue);
           assert.equal(await breedSearch.getAttribute('aria-expanded'), 'false');
           assert.equal(await breedSearch.inputValue(), 'Лабрадор-ретривер');
+          assert.equal(await breedPhoto.getAttribute('src'), labradorPhoto, 'confirmation keeps the previewed photo');
+          assert.deepEqual(await viewportAtSearch(), initialViewport, 'selection leaves the viewport unchanged');
           await nativePointer(browseBreeds);
           await breedResults.waitFor();
           assert.ok(await breedResults.getByRole('option').count() > 100, 'the full list reopens after choosing a breed');
@@ -547,22 +589,27 @@ for (const name of selectedEngines) {
             waitUntil: 'domcontentloaded',
             timeout: 12000,
           });
-          await page.waitForFunction(
-            () => {
+          const waitForBookingEntry = step => page.waitForFunction(
+            step => {
               const dialog = document.querySelector('#booking-modal.active.is-alive[aria-hidden="false"]');
-              return dialog?.querySelector('#step-1.active')?.getBoundingClientRect().height > 0 &&
+              return !window.NikaSiteLoader?.active &&
+                dialog?.querySelector(`#step-${step}.active`)?.getBoundingClientRect().height > 0 &&
                 dialog.contains(document.activeElement);
             },
-            null,
+            step,
             { timeout: bookingEntranceTimeout, polling: 50 }
           );
+          await waitForBookingEntry(1);
           result.directEntry = await mountedSelects();
           assertMounted(result.directEntry);
           await assertBreedAtRest('direct-link', initialBreedLabel);
           await checkpoint('direct-link-opens-first-step');
 
           const modal = page.locator('#booking-modal');
-          const waitForStep = (step, timeout) => modal.locator(`#step-${step}.active`).waitFor({ state: 'visible', timeout });
+          // A restored panel becomes active before its slide transition ends.
+          const waitForStep = (step, timeout) => page.locator(
+            `#booking-modal:not(.is-step-forward, .is-step-back, .is-transitioning) #step-${step}.active`
+          ).waitFor({ state: 'visible', timeout });
           await nativePointer(modal.locator('[data-booking-service-buttons] button').first());
           await modal.locator('[data-booking-client-type]').selectOption('returning', { force: true });
           await modal.locator('[data-booking-coat-condition]').selectOption('good', { force: true });
@@ -632,6 +679,7 @@ for (const name of selectedEngines) {
           await waitForBookingClosed();
           await nativePointer(resumeDock);
           await waitForStep(3);
+          await waitForBookingEntry(3);
           await resumeDock.waitFor({ state: 'hidden' });
           assert.equal(
             await nameInput.evaluate(input => input === document.querySelector('#booking-form [name="name"]')),
@@ -654,6 +702,9 @@ for (const name of selectedEngines) {
           assert.equal(await resumeDock.getAttribute('href'), '/ru/onlayn-bronirovanie.html#booking-draft');
           await nativePointer(resumeDock);
           await waitForStep(3, bookingEntranceTimeout);
+          // A restored step can already be visible during the entrance animation.
+          // Wait for the new document to hand focus to the dialog before checking files.
+          await waitForBookingEntry(3);
           await resumeDock.waitFor({ state: 'hidden' });
           assert.equal(new URL(page.url()).pathname, '/ru/onlayn-bronirovanie.html');
           for (const [field, value] of Object.entries(contact)) {

@@ -199,7 +199,8 @@ for (const [animal, spec] of Object.entries(species)) {
     for (const animation of steps) {
       assert.equal(animation.options.duration, spec.cycle);
       assert.equal(animation.options.easing, 'linear');
-      assert.deepEqual(Array.from(animation.frames, frame => frame.offset), [0, .045, .08, .14, .195, .225, .25, .285, 1]);
+      assert.deepEqual(Array.from(animation.frames, frame => frame.offset),
+        [0, .03, .04, .06, .08, .10, .12, .14, .16, .18, .20, .215, .225, .25, .285, 1]);
       assert.ok(animation.frames.every(frame => frame.opacity >= .88), 'paws stay visible in the air');
       const from = center(animation.node, animation.frames[0]), to = center(animation.node, animation.frames.at(-1));
       const vector = [to[0] - from[0], to[1] - from[1]], length = Math.hypot(...vector);
@@ -218,6 +219,20 @@ for (const [animal, spec] of Object.entries(species)) {
       const [airWidth, airHeight] = projectedScale(airborne);
       assert.ok(airWidth < .95 && airHeight < .8, 'the elevated paw visibly recedes from the glass');
       assert.ok(airborne.opacity < 1, 'light contact falls off while the paw lifts');
+      const yaw = coordinates(airborne)[2] - coordinates(lifted)[2];
+      assert.ok(Math.abs(yaw) > 1 && Math.abs(yaw) <= 4, 'airborne toes turn gently');
+      assert.equal(yaw > 0, animation.node.dataset.foot.endsWith('left'), 'opposite feet turn inward');
+      const transfer = animation.frames.filter(frame => frame.offset >= .04 && frame.offset <= .225);
+      const speeds = transfer.slice(1).map((frame, i) => {
+        const [x, y] = center(animation.node, frame), [px, py] = center(animation.node, transfer[i]);
+        const speed = Math.hypot(x - px, y - py) / length / ((frame.offset - transfer[i].offset) * 4);
+        assert.ok(speed > 0 && speed < 2.1, 'each airborne segment moves without a pause or sudden lunge');
+        return speed;
+      });
+      assert.ok(speeds[0] < .5 && speeds.at(-1) < .5, 'toe-off and placement are slow');
+      const peak = speeds.indexOf(Math.max(...speeds));
+      assert.ok(speeds.every((v, i) => !i || (i <= peak ? v >= speeds[i - 1] : v <= speeds[i - 1])),
+        'the transfer accelerates and brakes only once');
       let previousAdvance = 0;
       for (const frame of animation.frames) {
         const [x, y] = center(animation.node, frame), dx = x - from[0], dy = y - from[1];
