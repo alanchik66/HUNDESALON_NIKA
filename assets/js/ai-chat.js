@@ -627,68 +627,8 @@
     });
   }
 
-  function initAiChat() {
-    if (document.getElementById(CHAT_ID)) return;
-
-    const locale = pageLocale();
-    const copy = COPY[locale];
-    const identity = readIdentity();
-    const sessionId = identity?.sessionId || safeSessionId(locale);
-    const storedMessages = readStoredMessages(locale);
-    let storedMode = 'ai';
-    try {
-      storedMode = localStorage.getItem(MODE_KEY) === 'human' ? 'human' : 'ai';
-    } catch {
-      // Keep the default mode when browser storage is unavailable.
-    }
-    const storedRevision = Math.max(readTranscriptRevision(locale, sessionId), storedMessages.length ? 1 : 0);
-    const state = {
-      busy: false,
-      expanded: false,
-      mode: storedMode,
-      messages: storedMessages,
-      sessionId,
-      sessionToken: identity?.sessionToken || '',
-      replySequence: identity ? readReplyCursor(identity.sessionId) : 0,
-      replyPollPending: false,
-      modeChangePending: false,
-      modeRevision: 0,
-      textSizeLevel: readTextSizeLevel(),
-      emojiGroups: null,
-      activeEmojiGroup: '',
-      activeUpload: null,
-      recorder: null,
-      recordingUrl: '',
-      recordedFile: null,
-      gifRequest: null,
-      gifSearchTimer: null,
-      transcriptTimer: null,
-      transcriptSyncPromise: Promise.resolve(),
-      transcriptRevision: storedRevision,
-      viewportFrame: 0,
-    };
-    if (storedRevision) writeTranscriptRevision(locale, sessionId, storedRevision);
-
-    const root = document.createElement('section');
-    root.id = CHAT_ID;
-    root.className = 'hn-ai-chat';
-    root.dataset.open = 'false';
-    root.dataset.mode = state.mode;
-    root.setAttribute('aria-label', 'HUNDESALON_NIKA AI');
-
-    const launcher = button({ className: 'hn-ai-launcher', label: copy.launcher });
-    const launcherSurface = document.createElement('span');
-    launcherSurface.className = 'hn-ai-launcher-surface';
-    const launcherLogo = document.createElement('img');
-    launcherLogo.src = BRAND_LOGO;
-    launcherLogo.alt = '';
-    launcherLogo.width = 56;
-    launcherLogo.height = 56;
-    launcherLogo.decoding = 'async';
-    const launcherText = document.createElement('span');
-    launcherText.className = 'hn-ai-launcher-label';
-    launcherText.textContent = copy.launcherBadge;
-    launcherSurface.append(launcherLogo, launcherText);
+  // Keep the trace and both flashes with the SVG across document and shadow roots.
+  function createLauncherRim(id) {
     const svgNamespace = 'http://www.w3.org/2000/svg';
     const launcherRim = document.createElementNS(svgNamespace, 'svg');
     launcherRim.classList.add('hn-ai-launcher-rim');
@@ -697,8 +637,114 @@
     launcherRim.setAttribute('focusable', 'false');
     launcherRim.setAttribute('color-interpolation', 'sRGB');
     const rimDefinitions = document.createElementNS(svgNamespace, 'defs');
+    const rimStyle = document.createElementNS(svgNamespace, 'style');
+    rimStyle.textContent = `
+.hn-ai-launcher-rim-trace,
+.hn-ai-launcher-rim-trail {
+  transform-box: view-box;
+  transform-origin: 50px 50px;
+}
+
+.hn-ai-launcher-rim-trace {
+  filter: hue-rotate(0deg);
+  animation:
+    hn-ai-launcher-rim-flow 6.4s ease-in-out infinite,
+    hn-ai-launcher-rim-colors 12.8s linear infinite;
+}
+
+.hn-ai-launcher-rim-trail {
+  opacity: 0;
+  filter: blur(0.86px);
+  animation:
+    hn-ai-launcher-rim-flow 6.4s ease-in-out infinite,
+    hn-ai-launcher-rim-afterglow 6.4s linear infinite;
+}
+
+.hn-ai-launcher-rim-star {
+  opacity: 0;
+  filter: drop-shadow(0 0 0.72px rgba(97, 255, 190, 0.69))
+    drop-shadow(0 0 1.9px rgba(0, 230, 147, 0.34));
+  transform-box: view-box;
+  transform-origin: 50px 0.5px;
+  animation: hn-ai-launcher-rim-flash 6.4s ease-in-out infinite;
+}
+
+.hn-ai-launcher-rim-star--origin {
+  animation-name: hn-ai-launcher-rim-ignite;
+}
+
+@keyframes hn-ai-launcher-rim-flow {
+  0% {
+    transform: rotate(0deg);
+  }
+  84% {
+    transform: rotate(180deg);
+  }
+  100% {
+    transform: rotate(258deg);
+  }
+}
+
+@keyframes hn-ai-launcher-rim-colors {
+  to {
+    filter: hue-rotate(360deg);
+  }
+}
+
+@keyframes hn-ai-launcher-rim-afterglow {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  12%,
+  82% {
+    opacity: 0.36;
+  }
+}
+
+@keyframes hn-ai-launcher-rim-flash {
+  0%,
+  84% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  87% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  92% {
+    opacity: 0.42;
+    transform: scale(1.25);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+@keyframes hn-ai-launcher-rim-ignite {
+  0% {
+    opacity: 0;
+    transform: scale(0.15);
+  }
+  2% {
+    opacity: 1;
+    transform: scale(0.75);
+  }
+  8% {
+    opacity: 0.32;
+    transform: scale(0.95);
+  }
+  18%,
+  100% {
+    opacity: 0;
+    transform: scale(1.1);
+  }
+}
+`;
+    rimDefinitions.appendChild(rimStyle);
     const rimGradient = document.createElementNS(svgNamespace, 'linearGradient');
-    const rimGradientId = `${CHAT_ID}-rim-gradient`;
+    const rimGradientId = `${id}-rim-gradient`;
     rimGradient.setAttribute('id', rimGradientId);
     Object.entries({ gradientUnits: 'userSpaceOnUse', x1: '98.42', y1: '60.29', x2: '50', y2: '99.5' })
       .forEach(([name, value]) => rimGradient.setAttribute(name, value));
@@ -717,7 +763,7 @@
     });
     // Fade the moving trace and its glow where the two halves join.
     const rimFade = document.createElementNS(svgNamespace, 'linearGradient');
-    const rimFadeId = `${CHAT_ID}-rim-fade`;
+    const rimFadeId = `${id}-rim-fade`;
     Object.entries({ id: rimFadeId, gradientUnits: 'userSpaceOnUse', x1: '42', y1: '0', x2: '50', y2: '0' })
       .forEach(([name, value]) => rimFade.setAttribute(name, value));
     for (const [offset, opacity] of [['0', '1'], ['0.25', '0.84'], ['0.5', '0.5'], ['0.75', '0.16'], ['1', '0']]) {
@@ -727,7 +773,7 @@
       rimFade.appendChild(stop);
     }
     const rimMask = document.createElementNS(svgNamespace, 'mask');
-    const rimMaskId = `${CHAT_ID}-rim-mask`;
+    const rimMaskId = `${id}-rim-mask`;
     const rimMaskBounds = { x: '0', y: '0', width: '50', height: '100' };
     Object.entries({ id: rimMaskId, maskUnits: 'userSpaceOnUse', ...rimMaskBounds })
       .forEach(([name, value]) => rimMask.setAttribute(name, value));
@@ -736,7 +782,7 @@
       .forEach(([name, value]) => rimMaskArea.setAttribute(name, value));
     rimMask.appendChild(rimMaskArea);
     const rimFlashGradient = document.createElementNS(svgNamespace, 'radialGradient');
-    const rimFlashGradientId = `${CHAT_ID}-rim-flash`;
+    const rimFlashGradientId = `${id}-rim-flash`;
     Object.entries({ id: rimFlashGradientId, gradientUnits: 'userSpaceOnUse', cx: '50', cy: '0.5', r: '14' })
       .forEach(([name, value]) => rimFlashGradient.setAttribute(name, value));
     [
@@ -815,7 +861,72 @@
     rimOrigin.setAttribute('transform', 'translate(0 99)');
     rimOrigin.appendChild(createRimFlash(true));
     launcherRim.appendChild(rimOrigin);
-    launcher.append(launcherSurface, launcherRim);
+    return launcherRim;
+  }
+
+  function initAiChat() {
+    if (document.getElementById(CHAT_ID)) return;
+
+    const locale = pageLocale();
+    const copy = COPY[locale];
+    const identity = readIdentity();
+    const sessionId = identity?.sessionId || safeSessionId(locale);
+    const storedMessages = readStoredMessages(locale);
+    let storedMode = 'ai';
+    try {
+      storedMode = localStorage.getItem(MODE_KEY) === 'human' ? 'human' : 'ai';
+    } catch {
+      // Keep the default mode when browser storage is unavailable.
+    }
+    const storedRevision = Math.max(readTranscriptRevision(locale, sessionId), storedMessages.length ? 1 : 0);
+    const state = {
+      busy: false,
+      expanded: false,
+      mode: storedMode,
+      messages: storedMessages,
+      sessionId,
+      sessionToken: identity?.sessionToken || '',
+      replySequence: identity ? readReplyCursor(identity.sessionId) : 0,
+      replyPollPending: false,
+      modeChangePending: false,
+      modeRevision: 0,
+      textSizeLevel: readTextSizeLevel(),
+      emojiGroups: null,
+      activeEmojiGroup: '',
+      activeUpload: null,
+      recorder: null,
+      recordingUrl: '',
+      recordedFile: null,
+      gifRequest: null,
+      gifSearchTimer: null,
+      transcriptTimer: null,
+      transcriptSyncPromise: Promise.resolve(),
+      transcriptRevision: storedRevision,
+      viewportFrame: 0,
+    };
+    if (storedRevision) writeTranscriptRevision(locale, sessionId, storedRevision);
+
+    const root = document.createElement('section');
+    root.id = CHAT_ID;
+    root.className = 'hn-ai-chat';
+    root.dataset.open = 'false';
+    root.dataset.mode = state.mode;
+    root.setAttribute('aria-label', 'HUNDESALON_NIKA AI');
+
+    const launcher = button({ className: 'hn-ai-launcher', label: copy.launcher });
+    const launcherSurface = document.createElement('span');
+    launcherSurface.className = 'hn-ai-launcher-surface';
+    const launcherLogo = document.createElement('img');
+    launcherLogo.src = BRAND_LOGO;
+    launcherLogo.alt = '';
+    launcherLogo.width = 56;
+    launcherLogo.height = 56;
+    launcherLogo.decoding = 'async';
+    const launcherText = document.createElement('span');
+    launcherText.className = 'hn-ai-launcher-label';
+    launcherText.textContent = copy.launcherBadge;
+    launcherSurface.append(launcherLogo, launcherText);
+    launcher.append(launcherSurface, createLauncherRim(CHAT_ID));
 
     const panel = document.createElement('div');
     panel.className = 'hn-ai-panel';
@@ -2218,7 +2329,7 @@
   }
 
   const startMenuContours = () => {
-    void import(contourModuleUrl.href).then(module => module.initMenuContours()).catch(() => {
+    void import(contourModuleUrl.href).then(module => module.initMenuContours(undefined, createLauncherRim)).catch(() => {
       // Keep the existing CSS rim if this optional decoration cannot load.
     });
   };

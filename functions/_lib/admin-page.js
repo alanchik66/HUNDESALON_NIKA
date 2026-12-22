@@ -14,18 +14,18 @@ export function renderAdminPage() {
   <link rel="icon" href="/assets/images/brand/logo-ui.webp">
   <link rel="stylesheet" href="/assets/css/style.css">
   <link rel="stylesheet" href="/assets/css/service-card-glass.css?v=7">
-  <link rel="stylesheet" href="/assets/css/site-admin.css?v=9">
+  <link rel="stylesheet" href="/assets/css/site-admin.css?v=10">
   <link rel="stylesheet" href="/assets/css/opening-material.css">
   <script defer src="/assets/js/service-card-glass.js?v=6" data-admin-glass="true"></script>
-  <script defer src="/assets/js/site-admin.js?v=13"></script>
+  <script defer src="/assets/js/site-admin.js?v=14"></script>
 </head>
 <body class="admin-page">
-  <header class="header mast">
+  <header class="mast">
     <div class="wrap mast-inner">
       <div class="brand"><img src="/assets/images/brand/logo-ui.webp" width="44" height="44" alt=""><span>HUNDESALON <b>NIKA</b></span></div>
-      <div class="mast-actions nav-main">
-        <a href="/ru/" target="_blank" rel="noopener">Открыть сайт <img class="mast-globe" src="/assets/images/icons/globe-language.webp" width="32" height="32" alt=""></a>
-        <button class="filter-btn" id="logout" type="button" hidden>Выйти</button>
+      <div class="mast-actions">
+        <a id="open-site" href="/ru/" target="_blank" rel="noopener">Открыть сайт <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6 M20 4l-10 10 M10 5H4v15h15v-6"/></svg></a>
+        <button class="secondary" id="logout" type="button" hidden>Выйти</button>
       </div>
     </div>
   </header>
@@ -35,7 +35,7 @@ export function renderAdminPage() {
     <button type="button" class="secondary" id="retry" hidden>Повторить</button>
     <section class="login card" id="login" aria-labelledby="login-title" hidden>
       <h1 id="login-title">Вход в консоль</h1>
-      <p>Введите ключ администратора салона.</p>
+      <p id="login-scope"></p>
       <form id="login-form" method="post" action="/api/admin/session">
         <label for="key">Ключ доступа</label>
         <input id="key" name="key" type="password" autocomplete="current-password" required spellcheck="false">
@@ -43,64 +43,86 @@ export function renderAdminPage() {
       </form>
     </section>
     <div id="console" class="admin-glass-area" data-service-glass hidden>
-      <div class="title-band"><h1 tabindex="-1" id="console-title">Управление сайтом</h1></div>
-      <nav class="navigation nav-main" aria-label="Управление сайтом">
-        <button class="filter-btn" type="button" data-view="settings" aria-current="page">Разделы</button>
-        <button class="filter-btn" type="button" data-view="pages">Страницы</button>
-        <button class="filter-btn" type="button" data-view="offers">Акции</button>
-        <button class="filter-btn" type="button" data-view="media">Медиа</button>
+      <div class="console-heading">
+        <h1 tabindex="-1" id="console-title">Управление сайтом</h1>
+        <span class="site-scope" id="site-scope"></span>
+      </div>
+      <nav class="navigation" aria-label="Управление сайтом">
+        <button type="button" data-view="settings" aria-current="page"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg><span>Разделы</span></button>
+        <button type="button" data-view="pages"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h10l4 4v14H5z M14 3v5h5 M9 12h6 M9 16h6"/></svg><span>Страницы</span></button>
+        <button type="button" data-view="offers"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h9l9 9-8 8-10-10z M8 7a1 1 0 1 0 0 2 1 1 0 1 0 0-2"/></svg><span>Акции</span></button>
+        <button type="button" data-view="media"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3z M3 17l5-5 4 4 3-3 6 6 M16 8a1.5 1.5 0 1 0 0 3 1.5 1.5 0 1 0 0-3"/></svg><span>Медиа</span></button>
       </nav>
       <section class="card workspace" data-panel="settings" aria-labelledby="settings-title">
-        <div class="panel-head"><h2 id="settings-title">Разделы и функции</h2><p>Настройки действуют на всех языках сайта.</p></div>
-        <fieldset id="booking-settings" class="booking-settings" data-mutate hidden>
-          <legend>Онлайн-запись</legend>
-          <p id="booking-current" role="status"></p>
-          <div class="booking-hidden" id="booking-hidden" hidden>
-            <p>Раздел скрыт. Запись недоступна на всех этапах. Сохраните нужный режим, затем включите показ раздела.</p>
-            <button type="button" class="secondary" id="booking-visibility">К настройке видимости</button>
+        <div class="panel-head settings-head">
+          <div><h2 id="settings-title">Разделы и функции</h2><p>Переключатели сразу меняют видимость на всех четырёх языках.</p></div>
+          <span class="section-count" id="section-count"></span>
+        </div>
+        <div class="settings-grid">
+          <div class="quick-settings">
+            <div class="priority-setting" id="shop-setting" hidden></div>
+            <div class="priority-setting" id="priority-setting" hidden></div>
           </div>
-          <div class="booking-options">
-            <fieldset class="booking-modes">
-              <legend>Режим записи</legend>
-              <div>
-                <label><input id="booking-pause" type="radio" name="booking-mode" value="pause" data-focus-key="booking-pause">Пауза</label>
-                <label><input id="booking-open" type="radio" name="booking-mode" value="open" data-focus-key="booking-open">Приём заявок</label>
+          <div class="section-directory">
+            <div class="filters">
+              <label>Поиск по разделам<input id="search" type="search" placeholder="Название или описание"></label>
+              <label>Состояние<select id="filter"><option value="all">Все</option><option value="on">Включены</option><option value="off">Выключены</option></select></label>
+            </div>
+            <p id="filter-result" class="detail" role="status" hidden></p>
+            <table class="feature-table"><caption class="sr-only">Доступность разделов и функций</caption><thead><tr><th scope="col">Название</th><th scope="col" class="group-col">Группа</th><th scope="col" class="state-col">Доступность</th></tr></thead><tbody id="settings-rows"></tbody></table>
+            <p id="empty" class="empty" hidden>По вашему запросу ничего не найдено.</p>
+          </div>
+          <div class="settings-sidebar">
+            <fieldset id="booking-settings" class="booking-settings" data-mutate hidden>
+              <legend>Онлайн-запись</legend>
+              <p id="booking-current" role="status"></p>
+              <div class="booking-hidden" id="booking-hidden" hidden>
+                <p>Раздел скрыт. Запись недоступна на всех этапах. Сохраните нужный режим, затем включите показ раздела.</p>
+                <button type="button" class="secondary" id="booking-visibility">К настройке видимости</button>
+              </div>
+              <div class="booking-options">
+                <fieldset class="booking-modes">
+                  <legend>Режим записи</legend>
+                  <div>
+                    <label><input id="booking-pause" type="radio" name="booking-mode" value="pause" data-focus-key="booking-pause">Пауза</label>
+                    <label><input id="booking-open" type="radio" name="booking-mode" value="open" data-focus-key="booking-open">Приём заявок</label>
+                  </div>
+                </fieldset>
+                <label id="booking-step">Остановить перед шагом
+                  <select id="booking-stage" aria-describedby="booking-effect">
+                    <option value="entry" data-effect="Клиент видит цены, выбирает породу и услуги. Оформление заказа не начнётся.">Начало заказа</option>
+                    <option value="pet" data-effect="Клиент начнёт заказ, но не сможет перейти к заполнению данных о питомце.">Данные питомца</option>
+                    <option value="schedule" data-effect="Клиент заполнит данные питомца. Календарь для выбора времени не откроется.">Дата и время</option>
+                    <option value="contacts" data-effect="Клиент выберет время, но не перейдёт к контактным данным. Время не бронируется.">Контакты клиента</option>
+                    <option value="submit" data-effect="Клиент пройдёт все шаги. Отправка заявки и переход к оплате будут заблокированы.">Отправка или оплата</option>
+                  </select>
+                </label>
+              </div>
+              <p class="detail" id="booking-effect" aria-live="polite"></p>
+              <div class="form-actions">
+                <button type="button" class="primary" id="booking-save" disabled>Сохранить режим</button>
+                <button type="button" class="secondary" id="booking-reset" hidden>Отменить</button>
+                <span id="booking-draft" role="status"></span>
               </div>
             </fieldset>
-            <label id="booking-step">Остановить перед шагом
-              <select id="booking-stage" aria-describedby="booking-effect">
-                <option value="entry" data-effect="Клиент видит цены, выбирает породу и услуги. Оформление заказа не начнётся.">Начало заказа</option>
-                <option value="pet" data-effect="Клиент начнёт заказ, но не сможет перейти к заполнению данных о питомце.">Данные питомца</option>
-                <option value="schedule" data-effect="Клиент заполнит данные питомца. Календарь для выбора времени не откроется.">Дата и время</option>
-                <option value="contacts" data-effect="Клиент выберет время, но не перейдёт к контактным данным. Время не бронируется.">Контакты клиента</option>
-                <option value="submit" data-effect="Клиент пройдёт все шаги. Отправка заявки и переход к оплате будут заблокированы.">Отправка или оплата</option>
-              </select>
-            </label>
+            <fieldset class="utility-panel"><legend>Оформление</legend>
+              <p class="detail">Окно до открытия и плитка ухода за собаками</p>
+              <div class="material-scale"><label for="material-level">Матовость стекла</label><output id="material-value" for="material-level"></output></div>
+              <input data-mutate type="range" min="0" max="100" id="material-level">
+              <div class="material-sample"><div data-opening-material id="material-preview">Предпросмотр материала</div></div>
+              <div class="form-actions">
+                <button type="button" class="primary" id="material-save" data-focus-key="material" disabled>Сохранить</button>
+                <button data-mutate type="button" class="secondary" id="material-reset">По умолчанию</button>
+                <button data-mutate type="button" class="secondary" id="material-cancel" hidden>Отменить</button>
+              </div>
+            </fieldset>
+            <fieldset class="utility-panel"><legend>Интеграция с Google</legend>
+              <p class="detail">Проверка доступа к таблице и календарю без чтения записей клиентов.</p>
+              <button type="button" class="secondary" id="google-check">Проверить подключение</button>
+              <p class="form-status" id="google-check-status" role="status"></p>
+            </fieldset>
           </div>
-          <p class="detail" id="booking-effect" aria-live="polite"></p>
-          <div class="form-actions">
-            <button type="button" class="primary" id="booking-save" disabled>Сохранить режим</button>
-            <button type="button" class="secondary" id="booking-reset" hidden>Отменить</button>
-            <span id="booking-draft" role="status"></span>
-          </div>
-        </fieldset>
-        <div id="priority-setting" class="priority-setting" hidden></div>
-        <div class="filters"><label>Поиск<input id="search" type="search" placeholder="Название или описание"></label><label>Состояние<select id="filter"><option value="all">Все</option><option value="on">Включены</option><option value="off">Выключены</option></select></label></div>
-        <fieldset><legend>Окно до открытия и плитка ухода за собаками</legend>
-          <label for="material-level">Матовость стекла</label>
-          <input data-mutate type="range" min="0" max="100" id="material-level">
-          <output id="material-value" for="material-level"></output>
-          <div class="material-sample"><div data-opening-material id="material-preview">Предпросмотр материала</div></div>
-          <button data-mutate type="button" id="material-reset">По умолчанию</button>
-          <button data-mutate type="button" id="material-save" data-focus-key="material">Сохранить материал</button>
-        </fieldset>
-        <table class="feature-table"><caption class="sr-only">Доступность разделов и функций</caption><thead><tr><th scope="col">Название</th><th scope="col" class="group-col">Группа</th><th scope="col" class="state-col">Доступность</th></tr></thead><tbody id="settings-rows"></tbody></table>
-        <p id="empty" class="empty" hidden>По вашему запросу ничего не найдено.</p>
-        <fieldset><legend>Интеграция с Google</legend>
-          <p>Проверяет доступ сайта к таблице и календарю без чтения записей клиентов.</p>
-          <button type="button" id="google-check">Проверить подключение</button>
-          <p id="google-check-status" role="status"></p>
-        </fieldset>
+        </div>
       </section>
       <section class="card workspace" data-panel="pages" aria-labelledby="pages-title" hidden>
         <div class="panel-head"><h2 id="pages-title">Редактор страниц</h2></div>
@@ -162,7 +184,8 @@ export function renderAdminPage() {
           <label>Язык<select id="media-language"></select></label>
           <label id="media-page-choice" hidden>Страница<select id="media-page"></select></label>
         </div>
-        <p id="media-file-sources" class="detail">На iPhone в системном окне «Файлы» откройте «Обзор» и выберите подключённый iCloud Drive, OneDrive или Google Drive. На компьютере выберите файл в синхронизированной папке облака.</p>
+        <p class="detail" id="media-visibility" hidden></p>
+        <details class="file-help"><summary>Как выбрать файл из облака</summary><p id="media-file-sources" class="detail">На iPhone в системном окне «Файлы» откройте «Обзор» и выберите подключённый iCloud Drive, OneDrive или Google Drive. На компьютере выберите файл в синхронизированной папке облака.</p></details>
         <form id="media-form" class="media-form" hidden>
           <h3 id="media-form-title">Добавить файл</h3>
           <label><span id="media-file-label">Файл с устройства или из облака</span><input id="media-file" type="file" aria-describedby="media-limits media-file-sources" data-mutate required></label>
@@ -259,6 +282,7 @@ export function renderAdminPage() {
     <form method="dialog">
       <h2 id="discard-title">Несохранённые правки</h2>
       <p id="discard-question"></p>
+      <div id="discard-conflicts"></div>
       <div class="form-actions"><button type="submit" class="primary" id="discard-stay" value="stay" autofocus>Продолжить редактирование</button><button type="submit" id="discard-action" class="secondary" value="discard">Отклонить правки</button></div>
     </form>
   </dialog>

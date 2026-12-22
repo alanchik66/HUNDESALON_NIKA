@@ -1,4 +1,12 @@
 /* The photographic atlas is decoded once. Footfalls use transform and opacity. */
+html[data-theme='light'] {
+  color-scheme: light;
+  background-color: #c6d6c5;
+}
+/* The no-script link is useful if the price catalog fails, but not during startup. */
+html[data-theme='light']:not([data-site-ready]) [data-price-fallback] {
+  display: none;
+}
 #preloader:not(.site-loader) { display: none !important; }
 html.site-loading body { overflow: hidden; }
 html.site-loading body::before,
@@ -20,6 +28,9 @@ html.site-loading body > :not(#preloader) *::after {
     radial-gradient(ellipse at 32% 25%, rgb(83 111 74 / 18%), transparent 58%),
     radial-gradient(ellipse at 85% 80%, rgb(198 161 91 / 8%), transparent 58%), #071310;
   contain: strict;
+}
+body.light #preloader.site-loader {
+  background: var(--site-surface-background, #c6d6c5);
 }
 .site-loader__scene,
 .paw-loader__animal { position: absolute; inset: 0; pointer-events: none; }

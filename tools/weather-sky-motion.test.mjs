@@ -3,11 +3,25 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parse } from 'espree';
 import * as astronomy from '../assets/js/weather-solar-time.js';
+import { lunarLighting } from '../assets/js/weather-lunar-time.js';
 import { withSkyPresentation, skyLane, solarMoonContrast, avoidSkyControl, applySkyPosition, applySkyPositions, skyOpticalCenter } from '../assets/js/header-weather-sky-motion.js';
 
 const coordinates = { latitude: 51.23, longitude: 6.78 };
 const presentation = day => ({ phase: day ? 'day' : 'night', starOpacity: day ? 0 : 1,
   sun: { opacity: day ? 1 : 0 }, moon: { opacity: day ? 0 : 1 } });
+
+test('the clear Leipzig 16:00 forecast keeps a luminous disc until the final horizon crossing', () => {
+  const geo = { latitude: 51.34, longitude: 12.37, appearanceTimeMs: Date.parse('2026-12-22T15:00:00Z') };
+  const clear = withSkyPresentation(presentation(true), geo, astronomy, { clearSky: true });
+  assert.ok(clear.sun.sky.elevationDeg < 0 && clear.sun.sky.elevationDeg > -.3);
+  assert.ok(clear.sun.opacity > .98);
+  const veiled = withSkyPresentation(presentation(true), geo, astronomy, { mode: 'overcast', starCloudCover: .99 });
+  assert.equal(veiled.sun.opacity, 0);
+  const after = withSkyPresentation(presentation(true), { ...geo, appearanceTimeMs: geo.appearanceTimeMs + 300000 }, astronomy);
+  assert.equal(after.sun.opacity, 0);
+  assert.equal(astronomy.solarDiscOpacity(-.833), 0);
+  assert.ok(astronomy.solarDiscOpacity(-.57) > .45 && astronomy.solarDiscOpacity(-.57) < .55);
+});
 
 test('daytime Moon follows its own horizon and a below-horizon Moon remains an explicit boundary indicator', () => {
   const day = withSkyPresentation(presentation(true), { ...coordinates, timeMs: Date.parse('2026-11-06T11:00:00Z') }, astronomy);
@@ -390,6 +404,78 @@ function motionHarness() {
     getBoundingClientRect: () => ({ left: 220 + parseFloat(styles.get('--orb-sky-x') || 0), top: 50 + parseFloat(styles.get('--orb-sky-y') || 0), width: 68, height: 68 }) };
   return { overlay, region, writes, styles, root, children, attributes, advance: value => { now += value; } };
 }
+
+test('the panorama scales both painted discs by the same angle, independent of the halo and date', () => {
+  const sun = motionHarness(), moon = motionHarness();
+  const stack = { sun: sun.overlay, moon: moon.overlay };
+  stack.moon.dataset.orbRole = 'moon';
+  stack.moon.classList = { contains: name => name === 'weather-orb-overlay--dropdown' };
+  const measure = () => {
+    applySkyPositions(stack, null, null);
+    return [sun, moon].map(h => Number(h.styles.get('--orb-disc-scale')));
+  };
+  assert.deepEqual(measure(), [1, 1], 'both discs share a nominal diameter until the lunar sample arrives');
+  // JPL Horizons, quantity 13, Leipzig, 2026-12-22 15:00 UTC. No network in the test.
+  const sample = lunarLighting(Date.parse('2026-12-22T15:00:00Z'), 51.34, 12.37);
+  stack.moon.__moonScene = { getLightingState: () => sample };
+  const [s, m] = measure();
+  assert.ok(Math.abs(s / m - 1950.291 / 2001.846) < .001);
+  assert.ok(Math.abs(s * 2 * astronomy.SOLAR_RADIUS_DEG - sample.sunAngularDiameterDeg) < .00001);
+  const writes = sun.writes.length + moon.writes.length;
+  assert.deepEqual(measure(), [s, m]);
+  assert.equal(sun.writes.length + moon.writes.length, writes);
+  Object.assign(sample, lunarLighting(Date.parse('2026-12-08T15:00:00Z'), 51.34, 12.37));
+  const [s2, m2] = measure();
+  assert.ok(m2 < s2, 'the Moon can also be the smaller disc');
+  sample.moonAngularDiameterDeg = NaN;
+  assert.equal(measure()[1], 1, 'a stale scale cannot persist after a missing observation');
+  stack.moon.classList.contains = name => name === 'weather-orb-overlay--preview';
+  sample.sunAngularDiameterDeg = .525;
+  assert.equal(measure()[0], s2, 'the compact header uses its own layout');
+});
+
+test('the panoramic Sun meets the glow at the visible horizon, at either end of the day', () => {
+  const geo = { latitude: 51.34, longitude: 12.37 };
+  const dusk = withSkyPresentation(presentation(true),
+    { ...geo, appearanceTimeMs: Date.parse('2026-12-22T15:00:00Z') }, astronomy);
+  for (const scale of [1, 1.5]) {
+    const h = motionHarness(), radius = 68 * .247 * scale;
+    const rect = { left: 17, top: -25, width: 356 * scale, height: 151 * scale };
+    rect.right = rect.left + rect.width;
+    rect.bottom = rect.top + rect.height;
+    h.region.clientWidth = 356;
+    h.region.classList.contains = name => name === 'weather-header-dropdown__hero';
+    h.region.getBoundingClientRect = () => rect;
+    h.region.parentElement = { style: { getPropertyValue: name => name === '--weather-landmark-height' ? '113px' : '' } };
+    const ridge = rect.bottom + 113 * scale;
+    const center = axis => scale * (34 + parseFloat(h.styles.get('--orb-sky-' + axis) || 0));
+    h.overlay.getBoundingClientRect = () => ({ left: center('x') - 34 * scale, top: center('y') - 34 * scale,
+      width: 68 * scale, height: 68 * scale });
+    const check = (part, x, height) => {
+      applySkyPosition(h.overlay, part);
+      assert.ok(Math.abs(center('x') - (rect.left + rect.width * x)) < .1);
+      assert.ok(Math.abs((ridge - center('y')) / radius - height) < .1);
+    };
+    check(dusk.sun, dusk.backdrop.twilight.x, 1);
+    for (const azimuthDeg of [128, 232]) {
+      const hourAngleDeg = azimuthDeg < 180 ? -60 : 60;
+      const at = elevationDeg => ({ sky: astronomy.projectSkyPosition({ elevationDeg, azimuthDeg }) });
+      const glow = astronomy.solarTwilight({ elevationDeg: 0, azimuthDeg, hourAngleDeg });
+      for (const height of [-1, 0, 1]) {
+        check(at(astronomy.CLOCK_HORIZON_DEG + (height + 1) * astronomy.SOLAR_RADIUS_DEG), glow.x, height);
+      }
+      let last = ridge + 2 * radius;
+      for (let i = -8; i <= 120; i++) {
+        applySkyPosition(h.overlay, at(i / 10));
+        assert.ok(center('y') <= last + .001, 'no reversed motion as the Sun clears the horizon');
+        last = center('y');
+      }
+    }
+    h.region.parentElement = null;
+    applySkyPosition(h.overlay, dusk.sun);
+    assert.ok(center('y') + radius <= rect.bottom, 'without a panorama preserve the original frame');
+  }
+});
 
 test('visible discs gain an edge gap inside their text-safe lanes and repeated ticks preserve it', () => {
   for (const variant of ['preview', 'dropdown']) {

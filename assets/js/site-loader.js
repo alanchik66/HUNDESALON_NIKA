@@ -5,6 +5,10 @@
   if (window.NikaSiteLoader) return;
 
   const root = document.documentElement;
+  // This parser-blocking entry runs before the body, even on visits without the paw scene.
+  try {
+    if (window.localStorage.getItem('theme') === 'light') root.dataset.theme = 'light';
+  } catch { /* The default theme works without storage. */ }
   // This records a handled entrance, never a claim that the browser retained its cache.
   // One origin-wide key also works when source pages carry different legacy ?v values.
   let showEntrance = true;
@@ -124,9 +128,11 @@
   }, 15000);
 
   const mount = () => {
-    if (!showEntrance || !document.body || revealed || overlay) return;
-    removeLegacyPreloaders();
+    if (!document.body) return;
     bodyObserver?.disconnect();
+    if (root.dataset.theme === 'light') document.body.classList.add('light');
+    if (!showEntrance || revealed || overlay) return;
+    removeLegacyPreloaders();
     overlay = document.createElement('div');
     overlay.id = 'preloader';
     overlay.className = 'site-loader';
@@ -158,7 +164,7 @@
 
   if (document.body) {
     mount();
-  } else if (showEntrance && typeof MutationObserver !== 'undefined') {
+  } else if ((showEntrance || root.dataset.theme === 'light') && typeof MutationObserver !== 'undefined') {
     bodyObserver = new MutationObserver(mount);
     bodyObserver.observe(root, { childList: true });
   }

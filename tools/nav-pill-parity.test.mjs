@@ -245,6 +245,41 @@ function contourEnvironment({ count = 1, contextFailure = false, assistantWidth,
   };
 }
 
+test('the compact location button reuses the launcher SVG once, without an extra canvas or an intercepted click', () => {
+  const h = contourEnvironment({ count: 0 });
+  const button = h.makeTarget(h.shadow, 100, 44, 44);
+  const selector = '.weather-location-selector__current--compact';
+  button.classList.remove('weather-header-card__toggle');
+  button.classList.add(selector.slice(1));
+  button.matches = value => value === selector && button.classList.contains(value.slice(1));
+  const select = h.shadow.querySelectorAll;
+  h.shadow.querySelectorAll = value => value === selector && button.matches(value) ? [button] : select(value);
+  const pin = h.document.createElement('img');
+  button.appendChild(pin);
+  const ids = [];
+  const api = initMenuContours(h.environment, id => {
+    ids.push(id);
+    return h.document.createElement('svg');
+  });
+  api.refresh();
+  assert.equal(button.children.length, 2);
+  assert.equal(button.children[0], pin);
+  assert.equal(button.children[1].tag, 'svg');
+  assert.match(MENU_CONTOUR_STYLES, /current--compact > \.hn-ai-launcher-rim\s*\{[^}]*pointer-events: none/);
+  assert.match(MENU_CONTOUR_STYLES, /current--compact > \.hn-ai-launcher-rim\s*\{[^}]*margin: 0 !important/);
+  button.children[1].remove();
+  api.refresh();
+  assert.equal(button.children.length, 2);
+  assert.equal(new Set(ids).size, 2, 'replacement gradients have a fresh ID');
+  button.classList.remove(selector.slice(1));
+  api.refresh();
+  assert.deepEqual(button.children, [pin]);
+  button.classList.add(selector.slice(1));
+  api.refresh();
+  api.dispose();
+  assert.deepEqual(button.children, [pin]);
+});
+
 test('social edges share the weather clock, palette and identical device rows as the rays turn', () => {
   for (const ratio of [1, 2, 3]) {
     const h = contourEnvironment({ count: 0 });
@@ -280,6 +315,30 @@ test('social edges share the weather clock, palette and identical device rows as
     api.dispose();
     assert.equal(bar.children.length, 0);
   }
+});
+
+test('only the upper social divider gains a row on dense mobile screens, including after resize', () => {
+  const h = contourEnvironment({ count: 0 });
+  const bar = h.makeTarget();
+  bar.removeAttribute('data-price-breeds-toggle');
+  bar.classList.add('social-bar');
+  h.document.social = bar;
+  const api = initMenuContours(h.environment);
+  const canvas = bar.children[0];
+  const { strips, copies } = canvas.context.statistics;
+  let time = 0;
+  for (const [width, ratio, rows] of [[375, 3, 2], [901, 3, 1], [900, 2, 2], [390, 1, 1], [412, 2.625, 2]]) {
+    strips.length = copies.length = 0;
+    h.window.innerWidth = width;
+    h.window.devicePixelRatio = ratio;
+    h.window.fire('resize');
+    time += 150;
+    h.step(time);
+    assert.ok(strips.length && strips.every(strip => strip.y === 0 && strip.height === rows));
+    assert.equal(copies.length, 1);
+    assert.deepEqual(copies[0].rects, [0, 0, canvas.width, 1, 0, canvas.height - 1, canvas.width, 1]);
+  }
+  api.dispose();
 });
 
 test('all breed buttons and the open weather shadow root bind once without changing actions or ARIA', () => {
@@ -786,12 +845,15 @@ test('the optional contour bootstrap preserves the script cache query and contai
   assert.equal(href, 'https://example.test/assets/js/menu-contour.js?v=release-123&channel=preview');
   assert.equal(resolve({ currentScript: null }, { location: { href: 'https://example.test/ru/?v=page' } }), 'https://example.test/assets/js/menu-contour.js');
   const bootstrap = assistant.match(/  const startMenuContours = \(\) => \{[^]*?\n  \};/)[0].replace('import(', 'load(');
-  const start = new Function('contourModuleUrl', 'load', `${bootstrap}; return startMenuContours;`);
+  const createRim = () => {};
+  const start = new Function('contourModuleUrl', 'load', 'createLauncherRim', `${bootstrap}; return startMenuContours;`);
   let initializations = 0;
-  start(new URL(href), async () => ({ initMenuContours: () => { initializations += 1; } }))();
+  start(new URL(href), async () => ({
+    initMenuContours: (_, factory) => { assert.equal(factory, createRim); initializations += 1; },
+  }), createRim)();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(initializations, 1);
-  start(new URL(href), async () => { throw Error('Optional import unavailable'); })();
+  start(new URL(href), async () => { throw Error('Optional import unavailable'); }, createRim)();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(initializations, 1);
 });

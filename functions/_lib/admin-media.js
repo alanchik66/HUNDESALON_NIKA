@@ -458,14 +458,16 @@ export async function updateSiteMedia(db, row, { locale, slug, title, alt, publi
   return { error: current.revision !== row.revision ? 'revision_conflict' : 'media_limit' };
 }
 
-export async function deleteDraftSiteMedia(db, id) {
+export async function deleteDraftSiteMedia(db, id, revision) {
   const result = await db
-    .prepare('DELETE FROM site_media WHERE id = ? AND published = 0 AND upload_until IS NULL AND for_comparison = 0')
-    .bind(id)
+    .prepare('DELETE FROM site_media WHERE id = ? AND revision = ? AND published = 0 AND upload_until IS NULL AND for_comparison = 0')
+    .bind(id, revision)
     .run();
   // D1 can include the cascading chunk deletes in meta.changes.
   if (result.meta?.changes > 0) return null;
-  return (await findSiteMedia(db, id)) ? 'unpublish_first' : 'not_found';
+  const current = await findSiteMedia(db, id);
+  if (!current) return 'not_found';
+  return current.revision !== revision ? 'revision_conflict' : 'unpublish_first';
 }
 
 function responseRange(value, size) {

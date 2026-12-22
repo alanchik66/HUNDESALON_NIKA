@@ -5,7 +5,9 @@ import { project } from './project.mjs';
 let event;
 try {
   event = JSON.parse(readFileSync(0, 'utf8'));
-  const result = handle(project(process.cwd()), event);
+  const host = process.platform === 'win32' && /^[1-9]\d{0,9}:\d{17,19}$/.test(process.argv[2])
+    ? process.argv[2] : undefined;
+  const result = handle(project(process.cwd()), event, { host });
   console.log(JSON.stringify(result));
 } catch {
   // Hook input, exceptions and paths may contain private data.

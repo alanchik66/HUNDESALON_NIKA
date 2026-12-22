@@ -266,7 +266,7 @@
 
   function showTip(text, target) {
     text = normalizeTooltipText(text);
-    if (!text) return;
+    if (!text || document.querySelector('.nav-gallery-dropdown.is-open, .language-dropdown.open')) return;
     clearTimeout(hideTimer);
 
     /* сброс классов направления перед расчётом */
@@ -461,7 +461,7 @@
   /* ---- назначить подсказку элементу ---- */
   function attach(el, text) {
     const tooltipText = normalizeTooltipText(text);
-    if (!el || !tooltipText || el.dataset.nikaTooltip) return;
+    if (!el || !tooltipText || el.dataset.nikaTooltip || el.closest('.nav-gallery-dropdown')) return;
     el.dataset.nikaTooltip = tooltipText;
 
     if (el.hasAttribute('title')) {

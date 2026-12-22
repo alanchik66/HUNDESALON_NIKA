@@ -122,6 +122,13 @@ test('identical rain clouds retain their brightness through both halves of a til
       const tile = { canvas, cssWidth: 160, cssHeight: 80, kind: 'rain', period: 'day', cover: 90, seed: 70 };
       renderer.render(tile, 0);
       renderer.render(tile, 1);
+      // Freeze before returning to Playwright. On a busy runner the short fade
+      // can finish and clean up its animations before the next evaluate call.
+      for (const plane of document.querySelectorAll('[data-forecast-cloud-planes] [data-weather-cloud-buffer]')) {
+        const [fade] = plane.getAnimations();
+        fade.pause();
+        fade.currentTime = 0;
+      }
     });
     const colours = [];
     for (const fraction of [0, .25, .5, .75, 1]) {
@@ -129,7 +136,6 @@ test('identical rain clouds retain their brightness through both halves of a til
         const planes = document.querySelectorAll('[data-forecast-cloud-planes] [data-weather-cloud-buffer]');
         return Array.from(planes, plane => {
           const [fade] = plane.getAnimations();
-          fade.pause();
           fade.currentTime = position * fade.effect.getTiming().duration;
           return Number(getComputedStyle(plane).opacity);
         });

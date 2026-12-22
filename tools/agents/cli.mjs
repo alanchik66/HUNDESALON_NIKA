@@ -15,7 +15,7 @@ switch (command) {
     break;
   case 'record':
   case 'log':
-    log(p, args.join(' '), 'codex', command === 'record');
+    log(p, args.join(' '), 'codex', command === 'record', process.env.CODEX_THREAD_ID);
     break;
   case 'codex':
   case 'work': {
@@ -36,12 +36,16 @@ switch (command) {
     break;
   case 'status': {
     const file = p.lease + '.status';
+    const end = p.lease + '.end';
     const lease = owner(p);
     print({
       active: !!lease,
+      journalPending: !!lease?.edited || existsSync(p.lease + '.pending'),
       timerAlive: !!lease?.beat && Date.now() - lease.beat <= heartbeatLimit,
       lastHeartbeat: lease?.beat ? new Date(lease.beat) : null,
       lastTimerCheck: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null,
+      watchingCodex: !!lease?.host,
+      lastSessionEnd: existsSync(end) ? JSON.parse(readFileSync(end, 'utf8')) : null,
     });
     break;
   }

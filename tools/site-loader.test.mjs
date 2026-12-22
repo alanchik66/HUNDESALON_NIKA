@@ -38,7 +38,7 @@ class Element extends EventTarget {
   remove() { this.removed = true; }
 }
 
-function harness({ price = false, fonts, images = [], deferFrames = false, bodyExists = true, sessionStorage, pawScene, criticalAssets, weather } = {}) {
+function harness({ price = false, fonts, images = [], deferFrames = false, bodyExists = true, sessionStorage, localStorage, Observer, pawScene, criticalAssets, weather } = {}) {
   const timers = new Map();
   const frames = [];
   let timerId = 0;
@@ -64,6 +64,7 @@ function harness({ price = false, fonts, images = [], deferFrames = false, bodyE
     innerWidth: 1280,
     innerHeight: 800,
     sessionStorage,
+    localStorage,
     NikaPawScene: pawScene === undefined ? { mount: () => ({ ready: Promise.resolve() }) } : pawScene,
     SiteShell: criticalAssets ? { prepareCriticalAssets: criticalAssets } : undefined,
     setTimeout: (fn, delay) => {
@@ -74,7 +75,7 @@ function harness({ price = false, fonts, images = [], deferFrames = false, bodyE
     clearTimeout: id => timers.delete(id),
     requestAnimationFrame: fn => deferFrames ? frames.push(fn) : fn(),
   });
-  const context = { window, document, Promise, URL };
+  const context = { window, document, Promise, URL, MutationObserver: Observer };
   if (weather) {
     context.MutationObserver = weather.Observer;
     context.importAsset = weather.importAsset;
@@ -164,6 +165,37 @@ test('a missing page-ready event or broken resource cannot trap visitors', async
   assert.equal(result.reason, 'timeout');
   assert.equal(page.root.classList.contains('site-loading'), false);
   assert.equal(page.document.body.children[0].style.pointerEvents, 'none');
+});
+
+test('the saved light theme precedes the first paint even when the entrance has already run', () => {
+  for (const shown of [false, true]) {
+    const localStorage = { getItem: key => key === 'theme' ? 'light' : null };
+    const sessionStorage = { getItem: () => shown ? 'shown' : null, setItem() {} };
+    let onBody;
+    let disconnected = false;
+    class Observer {
+      constructor(fn) { onBody = fn; }
+      observe() {}
+      disconnect() { disconnected = true; }
+    }
+    const page = harness({ bodyExists: false, localStorage, sessionStorage, Observer });
+    assert.equal(page.root.dataset.theme, 'light');
+    assert.equal(page.document.readyState, 'loading');
+    page.document.body = new Element();
+    onBody();
+    assert.equal(page.document.body.classList.contains('light'), true);
+    assert.equal(page.document.body.children.length, shown ? 0 : 1);
+    assert.equal(disconnected, true);
+  }
+});
+
+test('early theme selection leaves dark and inaccessible preferences usable', () => {
+  for (const localStorage of [{ getItem: () => 'dark' }, { getItem() { throw new Error('denied'); } }]) {
+    const page = harness({ localStorage });
+    assert.equal(page.document.body.classList.contains('light'), false);
+    assert.notEqual(page.root.dataset.theme, 'light');
+    assert.equal(page.window.NikaSiteLoader.active, true);
+  }
 });
 
 test('the first entrance is shared across routes in one session without declaring the cache complete', async () => {

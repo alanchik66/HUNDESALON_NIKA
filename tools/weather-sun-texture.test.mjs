@@ -145,3 +145,27 @@ test('missing texture URL does not create images, textures or a deadline', async
   const h = harness(); assert.equal(await h.load(null, h.textures, h.renderer, null, matchingImage()), null);
   assert.equal(h.stats.created.length, 0); assert.equal(h.stats.requests, 0); assert.equal(h.timers.size, 0);
 });
+
+test('reopening a solar canvas clears 2D unpack state before Three creates its 3D textures', () => {
+  const start = source.indexOf('const noMsaa = context.getContextAttributes()');
+  const end = source.indexOf('} finally {', start);
+  assert.ok(start > 0 && end > start);
+  const create = new Function('THREE', 'context', 'attributes', 'compatible',
+    `let renderer; ${source.slice(start, end)} return renderer;`);
+  const flags = new Map([[0x9240, true], [0x9241, true]]);
+  const context = {
+    UNPACK_FLIP_Y_WEBGL: 0x9240, UNPACK_PREMULTIPLY_ALPHA_WEBGL: 0x9241,
+    getContextAttributes: () => ({ antialias: true }),
+    pixelStorei: (key, value) => flags.set(key, value),
+  };
+  const canvas = { dataset: {} };
+  class WebGLRenderer {
+    constructor(options) {
+      assert.equal(options.context, context);
+      assert.equal(options.canvas, canvas);
+      assert.equal(options.premultipliedAlpha, true);
+      assert.deepEqual([...flags.values()], [false, false]);
+    }
+  }
+  assert.ok(create.call({ canvas }, { WebGLRenderer }, context, { premultipliedAlpha: true }, false) instanceof WebGLRenderer);
+});

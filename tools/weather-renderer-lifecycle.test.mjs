@@ -1193,7 +1193,7 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
       React, { jsx, jsxs: jsx }, { getApproximateLocationByIp: () => { ipRequests += 1; throw Error('Must not use IP'); } },
       { isSecureContext: true }, { geolocation: { getCurrentPosition: (yes, no, settings) => { success = yes; failure = no; options = settings; } } }, { error() {} }
     );
-    const tree = Search({ onLocationChange: value => changes.push(value), onLocationError: value => errors.push(value), isLoading: false, compact: true, copy: { locationPermissionDenied: 'Denied' } });
+    const tree = Search({ onLocationChange: value => changes.push(value), onLocationError: value => errors.push(value), isLoading: false, compact: true, copy: { currentLocation: 'My location', locationPermissionDenied: 'Denied' } });
     const find = node => {
       if (!node || typeof node !== 'object') return null;
       if (node.type === 'button' && node.props.className?.includes('weather-location-selector__current')) return node;
@@ -1202,6 +1202,12 @@ for (const filename of ['header-preview.mjs', 'header-dropdown.mjs', 'widget.mjs
     };
     const current = find(tree);
     assert.ok(current, 'the existing GPS control must remain reachable');
+    assert.equal(tree.props.children[0].type, 'form');
+    assert.equal(tree.props.children[1], current);
+    assert.equal(current.props['aria-label'], 'My location');
+    assert.equal(current.props.children.type, 'img');
+    assert.equal(current.props.children.props.alt, '');
+    assert.equal(current.props.children.props.src, '/assets/images/icons/locate.png');
     assert.equal(current.props.disabled, false, 'a terminal location notice must allow a fresh GPS attempt');
     const cleanup = effects[0]();
     const request = current.props.onClick();

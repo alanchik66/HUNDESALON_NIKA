@@ -167,10 +167,10 @@ export function renderWeatherWindReading({ jsx, jsxs }, wind, speed, expanded = 
 }
 
 const WEATHER_HOUR_COPY = {
-  de: { title: 'Stündliche Vorhersage', now: 'Jetzt', previous: 'Vorherige Prognosezeit', next: 'Nächste Prognosezeit', unavailable: 'Keine Stundenprognose für diesen Tag.' },
-  en: { title: 'Hourly forecast', now: 'Now', previous: 'Previous forecast time', next: 'Next forecast time', unavailable: 'No hourly forecast for this day.' },
-  ru: { title: 'Почасовой прогноз', now: 'Сейчас', previous: 'Предыдущее время прогноза', next: 'Следующее время прогноза', unavailable: 'Для этого дня нет почасового прогноза.' },
-  uk: { title: 'Погодинний прогноз', now: 'Зараз', previous: 'Попередній час прогнозу', next: 'Наступний час прогнозу', unavailable: 'На цей день немає погодинного прогнозу.' },
+  de: { title: 'Stündliche Vorhersage', today: 'Heute', now: 'Jetzt', previous: 'Vorherige Prognosezeit', next: 'Nächste Prognosezeit', unavailable: 'Keine Stundenprognose für diesen Tag.' },
+  en: { title: 'Hourly forecast', today: 'Today', now: 'Now', previous: 'Previous forecast time', next: 'Next forecast time', unavailable: 'No hourly forecast for this day.' },
+  ru: { title: 'Почасовой прогноз', today: 'Сегодня', now: 'Сейчас', previous: 'Предыдущее время прогноза', next: 'Следующее время прогноза', unavailable: 'Для этого дня нет почасового прогноза.' },
+  uk: { title: 'Погодинний прогноз', today: 'Сьогодні', now: 'Зараз', previous: 'Попередній час прогнозу', next: 'Наступний час прогнозу', unavailable: 'На цей день немає погодинного прогнозу.' },
 };
 
 export function forecastHourUnavailableLabel(locale) {
@@ -183,57 +183,129 @@ const WEATHER_HOUR_RULER_STYLES = `
 .weather-hour-ruler {
   --hour-slot-width: clamp(50px, 14vw, 62px);
   --hour-icon-size: ${WEATHER_HOUR_ICON_SIZE}px;
-  --hour-track-height: calc(59px + var(--hour-icon-size));
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
-  grid-template-rows: auto var(--hour-track-height) auto;
-  align-items: center;
+  --hour-track-height: clamp(44px, var(--view-gap, 84px) - 23px, 60px);
+  --hour-fold: 220ms cubic-bezier(.22, .72, .24, 1);
   min-width: 0;
-  margin: 0 0 8px;
-  padding-block: 3px 4px;
-  border-radius: 14px;
-  background: linear-gradient(145deg, rgb(29 76 57 / 43%), rgb(9 26 21 / 67%) 62%, rgb(21 46 36 / 42%));
-  box-shadow: inset 0 1px 0 rgb(235 213 157 / 12%);
+  flex: none;
+  margin: 0 4px;
+  border-radius: 15px;
+  background: var(--weather-control-glass, rgb(5 22 27 / 35%));
+  -webkit-backdrop-filter: var(--weather-control-filter, blur(.8px));
+  backdrop-filter: var(--weather-control-filter, blur(.8px));
+  text-shadow: 0 1px 3px rgb(0 0 0 / 80%);
   color: #f3e5c4;
   font-variant-numeric: tabular-nums;
 }
 
 .weather-hour-ruler__header {
-  grid-area: 1 / 1 / 2 / -1;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 20px;
-  padding-inline: 11px 8px;
+  gap: 4px;
+  padding-inline: 4px;
+  line-height: 1.15;
 }
 
 .weather-hour-ruler__navigation {
   display: contents;
 }
 
-.weather-hour-ruler__heading {
-  margin: 0;
-  color: #f4e3ba;
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.028em;
+/* Only the reveal changes height. The header and scrollable row keep
+   their geometry, including the snap offset of the selected hour. */
+.weather-hour-ruler__details {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-rows: var(--hour-track-height);
+  align-content: start;
+  align-items: center;
+  overflow: hidden;
+  height: var(--hour-track-height);
+  transition: height var(--hour-fold), opacity var(--hour-fold);
 }
 
-.weather-hour-ruler__summary {
-  grid-area: 3 / 1 / 4 / -1;
-  color: #e7d2a5;
-  padding-inline: 11px 8px;
-  padding-block-start: 2px;
-  text-align: start;
+.weather-hour-ruler[data-collapsed] .weather-hour-ruler__details {
+  height: 0;
+  opacity: 0;
+}
+
+.weather-hour-ruler__heading {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: #f4e3ba;
   font-size: 11px;
-  line-height: 14px;
+  font-weight: 650;
+  letter-spacing: 0.025em;
+}
+
+.weather-hour-ruler__toggle {
+  display: flex;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  min-height: 34px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border: 0;
+  white-space: nowrap;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.weather-hour-ruler__toggle,
+.weather-hour-ruler__button[data-hour-reset] {
+  position: relative;
+}
+
+/* Grow the touch area upwards, away from the hourly buttons. */
+.weather-hour-ruler__toggle::before,
+.weather-hour-ruler__button[data-hour-reset]::before {
+  content: '';
+  position: absolute;
+  inset: -10px 0 0;
+}
+
+.weather-hour-ruler__toggle > img {
+  display: block;
+  flex: none;
+  transform: rotate(-90deg);
+  transition: transform var(--hour-fold);
+}
+
+.weather-hour-ruler__toggle[aria-expanded='true'] > img {
+  transform: rotate(0deg);
+}
+
+.weather-hour-ruler__toggle:hover {
+  background: rgb(236 211 151 / 9%);
+}
+
+.weather-hour-ruler__day {
+  font-weight: 500;
+  font-size: 10px;
+  color: #dbd9cc;
+  white-space: nowrap;
+}
+
+/* The hero already shows the full date and the chosen reading. Keep the
+   announcement for users navigating between hours by keyboard or touch. */
+.weather-hour-ruler__summary {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .weather-hour-ruler__button {
   flex: 0 0 auto;
   min-width: 44px;
-  min-height: 20px;
+  min-height: 24px;
   padding: 0 5px;
   border: 0;
   border-radius: 7px;
@@ -245,6 +317,14 @@ const WEATHER_HOUR_RULER_STYLES = `
   cursor: pointer;
 }
 
+.weather-hour-ruler__button[data-hour-reset] {
+  min-height: 34px;
+  margin-inline-start: auto;
+  padding-inline: 8px;
+  font-weight: 600;
+  color: #ffe6af;
+}
+
 .weather-hour-ruler__button[data-hour-adjust] {
   display: grid;
   place-items: center;
@@ -254,12 +334,12 @@ const WEATHER_HOUR_RULER_STYLES = `
 }
 
 .weather-hour-ruler__button[data-hour-adjust='previous'] {
-  grid-area: 2 / 1;
+  grid-area: 1 / 1;
   --arrow-rotate: rotate(90deg);
 }
 
 .weather-hour-ruler__button[data-hour-adjust='next'] {
-  grid-area: 2 / 3;
+  grid-area: 1 / 3;
   --arrow-rotate: rotate(-90deg);
 }
 
@@ -286,13 +366,17 @@ const WEATHER_HOUR_RULER_STYLES = `
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .weather-hour-ruler__toggle > img,
+  .weather-hour-ruler__details {
+    transition: none;
+  }
   .weather-hour-ruler__button[data-hour-adjust]:not(:disabled) .weather-hour-ruler__arrow {
     animation: none;
   }
 }
 
 .weather-hour-ruler__viewport {
-  grid-area: 2 / 2;
+  grid-area: 1 / 2;
   min-width: 0;
   overflow: auto hidden;
   overscroll-behavior-inline: contain;
@@ -308,53 +392,61 @@ const WEATHER_HOUR_RULER_STYLES = `
   display: flex;
   box-sizing: content-box;
   width: max-content;
-  padding-inline: calc((100% - var(--hour-slot-width)) / 2);
+  margin-inline: auto;
 }
 
 .weather-hour-ruler__hour {
-  --hour-tick: rgb(217 186 121 / 68%);
   display: grid;
-  grid-template-rows: 19px var(--hour-icon-size) 8px 12px 20px;
+  grid-template-rows: 1fr min(var(--hour-icon-size), var(--hour-track-height) - 25px) 1fr;
   place-items: center;
+  position: relative;
   flex: 0 0 var(--hour-slot-width);
   box-sizing: border-box;
   width: var(--hour-slot-width);
-  min-height: var(--hour-track-height);
+  height: var(--hour-track-height);
   margin: 0;
   padding: 0;
+  -webkit-appearance: none;
+  appearance: none;
   border: 0;
-  border-radius: 8px;
   background: transparent;
+  box-shadow: none;
   color: #e9dcbf;
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1;
   white-space: nowrap;
   scroll-snap-align: center;
   cursor: pointer;
 }
 
-.weather-hour-ruler__hour[data-hour-anchor='true'] {
-  --hour-tick: #f4d791;
-  color: #ffe8ad;
+.weather-hour-ruler__hour[data-hour-boundary]::before {
+  content: '';
+  position: absolute;
+  inset: 12% auto 12% 0;
+  width: 1px;
+  background: linear-gradient(transparent, #daba7f, transparent);
 }
 
-.weather-hour-ruler__hour[aria-pressed='true'] {
-  background: radial-gradient(ellipse at 50% 65%, rgb(55 142 101 / 30%), transparent 75%);
+.weather-hour-ruler button {
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
+  text-shadow: inherit;
 }
 
-.weather-hour-ruler__hour:focus-visible,
-.weather-hour-ruler__button:focus-visible {
-  outline: 2px solid #e6c982;
-  outline-offset: -2px;
+.weather-hour-ruler__toggle:focus-visible,
+.weather-hour-ruler__button:focus-visible,
+.weather-hour-ruler__hour:focus-visible .weather-hour-ruler__time {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
-.weather-hour-ruler__date {
-  color: #c1be9e;
-  font-size: 8px;
-  white-space: nowrap;
+.weather-hour-ruler__button:focus-visible .weather-hour-ruler__arrow {
+  filter: brightness(1.6) drop-shadow(0 0 3px #ffd884);
 }
 
 .weather-hour-ruler__time {
+  grid-row: 3;
   font-weight: 650;
 }
 
@@ -367,6 +459,7 @@ const WEATHER_HOUR_RULER_STYLES = `
 }
 
 .weather-hour-ruler__illustration {
+  grid-row: 2;
   position: relative;
 }
 
@@ -383,22 +476,21 @@ const WEATHER_HOUR_RULER_STYLES = `
   visibility: hidden;
 }
 
-.weather-hour-ruler__tick {
-  align-self: stretch;
-  width: 100%;
-  background:
-    linear-gradient(var(--hour-tick), var(--hour-tick)) 50% 100% / 2px 8px no-repeat,
-    linear-gradient(rgb(177 156 112 / 35%), rgb(177 156 112 / 35%)) 18% 100% / 1px 4px no-repeat,
-    linear-gradient(rgb(177 156 112 / 35%), rgb(177 156 112 / 35%)) 82% 100% / 1px 4px no-repeat;
+/* Scale the whole 32px illustration, including the animated precipitation. */
+@media (max-height: 799px) {
+  .weather-hour-ruler__illustration { transform: scale(.8); }
+}
+@media (max-height: 739px) {
+  .weather-hour-ruler__illustration { transform: scale(.625); }
+}
+@media (max-width: 389px) {
+  .weather-hour-ruler__day:not([data-hour-offset], [data-today]) { display: none; }
 }
 
 .weather-hour-ruler__temperature {
-  color: #d6d3bc;
+  grid-row: 1;
+  color: #ece9dc;
   font-size: 11px;
-}
-
-.weather-hour-ruler__hour[aria-pressed='true'] .weather-hour-ruler__temperature {
-  color: #f9e3ac;
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
@@ -1332,7 +1424,8 @@ function hourlyWeatherImage(jsx, jsxs, hour, prioritize, location) {
 }
 
 export function createWeatherHourRuler(React, { jsx, jsxs }) {
-  return function WeatherHourRuler({ entries, selectedTimeMs, initialTimeMs, locale, timeZone, location, conditionLabel, onSelect, onReset }) {
+  return function WeatherHourRuler({ entries, selectedTimeMs, initialTimeMs, locale, timeZone, location,
+    conditionLabel, onSelect, onReset, expanded = true, onToggle }) {
     const language = Object.hasOwn(WEATHER_HOUR_COPY, locale) ? locale : 'en';
     const copy = WEATHER_HOUR_COPY[language];
     const hours = React.useMemo(() => formatWeatherHours(entries || [], language, timeZone), [entries, language, timeZone]);
@@ -1347,6 +1440,23 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
     const headingId = React.useId();
     const [reducedMotion, setReducedMotion] = React.useState(() => Boolean(globalThis.matchMedia?.(hourlyReduceMotion)?.matches));
     const hasHours = hours.length > 0;
+    const visible = hasHours && expanded;
+    // Stop live effects immediately but keep the stills until the fold ends.
+    const [retainHours, setRetainHours] = React.useState(() => visible);
+    React.useEffect(() => {
+      const fold = !visible && !reducedMotion && viewport.current?.parentElement?.getAnimations?.()
+        .find(animation => animation.transitionProperty === 'height');
+      if (!fold) {
+        setRetainHours(visible);
+        return;
+      }
+      // A slow frame can outlast the nominal CSS duration. Ignore a cancelled
+      // close after the user has already opened the hours again.
+      let current = true;
+      const release = () => { if (current) setRetainHours(false); };
+      fold.finished.then(release, release);
+      return () => { current = false; };
+    }, [visible, reducedMotion]);
 
     React.useEffect(() => {
       const media = viewport.current?.ownerDocument.defaultView?.matchMedia?.(hourlyReduceMotion);
@@ -1362,15 +1472,26 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
     }, [hasHours]);
 
     React.useEffect(() => {
-      if (hasHours) return mountVisibleHourlyMotion(viewport.current, reducedMotion);
+      if (visible) return mountVisibleHourlyMotion(viewport.current, reducedMotion);
       return undefined;
-    }, [hasHours, reducedMotion]);
+    }, [visible, reducedMotion]);
+
+    // Centre an interior selection, but fill the row with real hours at both ends.
+    function hourOffset(strip, width, index) {
+      const centre = index * width - (strip.clientWidth - width) / 2;
+      return Math.max(0, Math.min(centre, strip.scrollWidth - strip.clientWidth));
+    }
+
+    function visibleHour(strip, width) {
+      const centre = (strip.scrollLeft + (strip.clientWidth - width) / 2) / width;
+      return Math.max(0, Math.min(hours.length - 1, Math.round(centre)));
+    }
 
     function centerHour(index) {
       const scroller = viewport.current;
       const slot = scroller?.firstElementChild?.children[index];
       if (!slot || !scroller.clientWidth) return;
-      const desired = index * slot.getBoundingClientRect().width;
+      const desired = hourOffset(scroller, slot.getBoundingClientRect().width, index);
       if (Math.abs(scroller.scrollLeft - desired) > 1) scroller.scrollLeft = desired;
     }
 
@@ -1388,12 +1509,14 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
 
     React.useLayoutEffect(() => {
       clearTimeout(scrollTimer.current);
+      if (!visible) return;
       settledIndex.current = anchorIndex;
       fitVisibleHours();
       centerHour(anchorIndex);
-    }, [anchorIndex, hours.length]);
+    }, [anchorIndex, hours.length, visible]);
 
     React.useEffect(() => {
+      if (!visible) return undefined;
       const scroller = viewport.current;
       const ResizeObserver = scroller?.ownerDocument.defaultView?.ResizeObserver;
       const observer = ResizeObserver && new ResizeObserver(() => {
@@ -1405,11 +1528,11 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
         observer?.disconnect();
         clearTimeout(scrollTimer.current);
       };
-    }, [hours.length]);
+    }, [hours.length, visible]);
 
     React.useEffect(() => {
       const scroller = viewport.current;
-      if (!scroller) return;
+      if (!visible || !scroller) return;
       let wheelDistance = 0;
       function handleWheel(event) {
         event.stopPropagation();
@@ -1427,7 +1550,9 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
       return () => scroller.removeEventListener('wheel', handleWheel);
     });
 
-    if (!hours.length) return null;
+    if (!hasHours) return null;
+    const anchor = hours[anchorIndex];
+    const repeatedOffset = anchor.dateChip && anchor.dateChip === anchor.offsetLabel;
 
     function selectHour(index, focus = false) {
       const bounded = Math.min(hours.length - 1, Math.max(0, index));
@@ -1439,10 +1564,11 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
     }
 
     function handleScroll() {
+      if (!visible) return;
       const strip = viewport.current;
       const width = parseFloat(strip?.style.getPropertyValue('--hour-slot-width'));
       if (width > 0) {
-        const index = Math.max(0, Math.min(hours.length - 1, Math.round(strip.scrollLeft / width)));
+        const index = visibleHour(strip, width);
         if (Math.abs(index - windowCenter) > 4) moveWindow({ anchor: anchorIndex, index });
       }
       clearTimeout(scrollTimer.current);
@@ -1450,8 +1576,13 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
         const scroller = viewport.current;
         const tickWidth = scroller?.firstElementChild?.firstElementChild?.getBoundingClientRect().width;
         if (!tickWidth) return;
-        const index = Math.min(hours.length - 1, Math.max(0, Math.round(scroller.scrollLeft / tickWidth)));
         moveWindow(null);
+        // Several leading or trailing hours share one scroll offset. A resize
+        // or a programmatic scroll must not replace an explicit selection.
+        const left = scroller.scrollLeft;
+        if (Math.abs(left - hourOffset(scroller, tickWidth, settledIndex.current)) <= 1) return;
+        const last = scroller.scrollWidth - scroller.clientWidth;
+        const index = left <= 1 ? 0 : left >= last - 1 ? hours.length - 1 : visibleHour(scroller, tickWidth);
         if (index !== settledIndex.current) selectHour(index);
       }, 140);
     }
@@ -1470,13 +1601,30 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
 
     return jsxs('section', {
       className: 'weather-hour-ruler',
+      'data-collapsed': expanded ? undefined : '',
       'aria-labelledby': headingId,
       children: [
         jsx('style', { children: WEATHER_HOUR_RULER_STYLES }),
         jsxs('div', {
           className: 'weather-hour-ruler__header',
           children: [
-            jsx('h3', { className: 'weather-hour-ruler__heading', id: headingId, children: copy.title }),
+            jsx('h3', {
+              className: 'weather-hour-ruler__heading', id: headingId,
+              children: jsxs('button', {
+                type: 'button', className: 'weather-hour-ruler__toggle', 'data-hour-toggle': '',
+                'aria-expanded': expanded, 'aria-controls': headingId + '-hours', onClick: onToggle,
+                children: [
+                  jsx('img', { src: '/assets/images/icons/chevron-down.png', alt: '', width: 16, height: 16 }),
+                  copy.title,
+                  jsx('span', {
+                    className: 'weather-hour-ruler__day',
+                    'data-today': onReset ? undefined : '',
+                    'data-hour-offset': repeatedOffset ? '' : undefined,
+                    children: repeatedOffset ? anchor.offsetLabel : onReset ? anchor.dateLabel : copy.today,
+                  }),
+                ],
+              }),
+            }),
             onReset && jsx('button', {
               type: 'button', className: 'weather-hour-ruler__button',
               'data-hour-reset': '',
@@ -1485,46 +1633,51 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
             }),
           ],
         }),
-        jsx('div', {
-          className: 'weather-hour-ruler__viewport', ref: viewport, onScroll: handleScroll,
-          children: jsx('div', {
-            className: 'weather-hour-ruler__track',
-            children: hours.map(({ entry, dateChip, temperature, timeLabel, timeSummary }, index) => jsxs('button', {
-              type: 'button',
-              className: 'weather-hour-ruler__hour',
-              'data-forecast-hour': entry.timeMs,
-              'data-hour-anchor': String(index === anchorIndex),
-              'aria-label': [timeSummary, conditionLabel?.(entry)].filter(Boolean).join(', '),
-              'aria-pressed': entry.timeMs === selectedTimeMs,
-              tabIndex: index === anchorIndex ? 0 : -1,
-              onClick: () => selectHour(index),
-              onKeyDown: handleHourKey,
-              children: Math.abs(index - windowCenter) > 10 ? null : [
-                jsx('span', { className: 'weather-hour-ruler__temperature', children: temperature }),
-                hourlyWeatherImage(jsx, jsxs, entry, Math.abs(index - anchorIndex) <= 2, location),
-                jsx('span', { className: 'weather-hour-ruler__tick', 'aria-hidden': 'true' }),
-                jsx('span', { className: 'weather-hour-ruler__date', children: dateChip }),
-                jsx('span', { className: 'weather-hour-ruler__time', children: timeLabel }),
-              ],
-            }, entry.timeMs)),
-          }),
-        }),
         jsxs('div', {
-          className: 'weather-hour-ruler__navigation',
+          className: 'weather-hour-ruler__details', id: headingId + '-hours',
+          inert: !expanded, 'aria-hidden': expanded ? undefined : true,
           children: [
-            jsx('button', {
-              type: 'button', className: 'weather-hour-ruler__button', 'data-hour-adjust': 'previous',
-              'aria-label': copy.previous, disabled: anchorIndex === 0, onClick: () => selectHour(anchorIndex - 1),
-              children: jsx('span', { className: 'weather-hour-ruler__arrow', 'aria-hidden': true }),
+            jsx('div', {
+              className: 'weather-hour-ruler__viewport', ref: viewport, onScroll: handleScroll,
+              children: jsx('div', {
+                className: 'weather-hour-ruler__track',
+                children: hours.map(({ entry, dateChip, temperature, timeLabel, timeSummary }, index) => jsxs('button', {
+                  type: 'button',
+                  className: 'weather-hour-ruler__hour',
+                  'data-forecast-hour': entry.timeMs,
+                  'data-hour-anchor': String(index === anchorIndex),
+                  'data-hour-boundary': dateChip && index > 0 ? '' : undefined,
+                  'aria-label': [timeSummary, conditionLabel?.(entry)].filter(Boolean).join(', '),
+                  'aria-pressed': entry.timeMs === selectedTimeMs,
+                  tabIndex: index === anchorIndex ? 0 : -1,
+                  onClick: () => selectHour(index),
+                  onKeyDown: handleHourKey,
+                  children: (!visible && (!retainHours || reducedMotion)) || Math.abs(index - windowCenter) > 10 ? null : [
+                    jsx('span', { className: 'weather-hour-ruler__temperature', children: temperature }),
+                    hourlyWeatherImage(jsx, jsxs, entry, Math.abs(index - anchorIndex) <= 2, location),
+                    jsx('span', { className: 'weather-hour-ruler__time', children: timeLabel }),
+                  ],
+                }, entry.timeMs)),
+              }),
             }),
-            jsx('output', {
-              className: 'weather-hour-ruler__summary', 'aria-live': 'polite',
-              children: hours[anchorIndex].timeSummary,
-            }),
-            jsx('button', {
-              type: 'button', className: 'weather-hour-ruler__button', 'data-hour-adjust': 'next',
-              'aria-label': copy.next, disabled: anchorIndex === hours.length - 1, onClick: () => selectHour(anchorIndex + 1),
-              children: jsx('span', { className: 'weather-hour-ruler__arrow', 'aria-hidden': true }),
+            jsxs('div', {
+              className: 'weather-hour-ruler__navigation',
+              children: [
+                jsx('button', {
+                  type: 'button', className: 'weather-hour-ruler__button', 'data-hour-adjust': 'previous',
+                  'aria-label': copy.previous, disabled: anchorIndex === 0, onClick: () => selectHour(anchorIndex - 1),
+                  children: jsx('span', { className: 'weather-hour-ruler__arrow', 'aria-hidden': true }),
+                }),
+                jsx('output', {
+                  className: 'weather-hour-ruler__summary', 'aria-live': 'polite',
+                  children: anchor.timeSummary,
+                }),
+                jsx('button', {
+                  type: 'button', className: 'weather-hour-ruler__button', 'data-hour-adjust': 'next',
+                  'aria-label': copy.next, disabled: anchorIndex === hours.length - 1, onClick: () => selectHour(anchorIndex + 1),
+                  children: jsx('span', { className: 'weather-hour-ruler__arrow', 'aria-hidden': true }),
+                }),
+              ],
             }),
           ],
         }),
@@ -1533,7 +1686,29 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
   };
 }
 
-export function useHeaderWeatherPanelPresence(React, expanded, panelRef) {
+export function useHeaderWeatherPanelPresence(React, expanded, panelRef, now = Date.now) {
+  // Advance the local date and hour even if no new weather report arrives.
+  const [, tick] = React.useState(0);
+  React.useEffect(() => {
+    if (!expanded) return undefined;
+    let timer;
+    function schedule() {
+      timer = setTimeout(update, 60_000 - now() % 60_000);
+    }
+    function update() {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      tick(previous => previous + 1);
+      schedule();
+    }
+    schedule();
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [expanded, now]);
+
   const [retained, setRetained] = React.useState(false);
   const [sceneReady, setSceneReady] = React.useState(false);
   React.useLayoutEffect(() => {
@@ -1802,7 +1977,21 @@ export function forecastSlotForHour(entries, timeMs) {
   };
 }
 
-export function forecastHourAnchor(entries, date, preferredTimeMs) {
+export function forecastHourAnchor(entries, date, preferredTimeMs, { current = false } = {}) {
+  // Prefer the actual hourly interval. A sparse feed may start later today.
+  // Never borrow tomorrow's first hour or present an expired forecast as current.
+  if (current) {
+    let running, upcoming;
+    for (const entry of entries) {
+      if (entry.date !== date) continue;
+      if (entry.timeMs > preferredTimeMs) {
+        if (!upcoming || entry.timeMs < upcoming.timeMs) upcoming = entry;
+      } else if (preferredTimeMs - entry.timeMs < 3600000 && (!running || entry.timeMs > running.timeMs)) {
+        running = entry;
+      }
+    }
+    return running?.timeMs ?? upcoming?.timeMs ?? null;
+  }
   let closest = null;
   for (const entry of entries) {
     if (entry.date !== date) continue;

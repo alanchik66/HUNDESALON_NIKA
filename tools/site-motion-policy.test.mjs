@@ -64,7 +64,7 @@ test('scroll arrows retain their directional bounce, mobile rhythm and interacti
   assert.equal(declaration(rulesFor(root, '.price-scroll-controls button:is(:active, :focus-visible)').at(-1), '--scroll-control-opacity'), '1');
 });
 
-test('social controls keep a shorter, finer top edge and the original bottom edge on one RGB canvas', async () => {
+test('social controls keep the desktop fade and a full-strength mobile top edge on one RGB canvas', async () => {
   const root = await stylesheet('style.css');
   const [shared, line] = root.nodes.filter(rule => rule.type === 'rule' &&
     rule.selectors.includes('.social-bar::before') && rule.selectors.includes('.social-bar::after'));
@@ -81,7 +81,14 @@ test('social controls keep a shorter, finer top edge and the original bottom edg
     .nodes.find(rule => rule.selectors?.includes('.social-bar::after') && rule.selectors.includes('.social-bar::before'));
   assert.equal(declaration(retina, 'transform'), 'scaleY(0.3)');
   const [canvas] = rulesFor(root, '.social-bar > canvas.social-divider-edges');
-  assert.match(declaration(shared, '--divider-top'), /transparent 3%, rgb\(0 0 0 \/ 55%\) 12% 88%, transparent 97%/);
+  assert.equal(declaration(shared, '--divider-top'),
+    'linear-gradient(90deg, transparent 3%, var(--social-divider-top-color, rgb(0 0 0 / 55%)) 12% 88%, transparent 97%)');
+  const mobile = rulesFor(root, '.social-bar').find(rule => declaration(rule, '--social-divider-top-color'));
+  assert.equal(mobile.parent.params, '(width <= 900px)');
+  assert.equal(declaration(mobile, '--social-divider-top-color'), '#000');
+  const fallback = mobile.parent.nodes.find(rule => rule.selector === '.social-bar::before');
+  assert.equal(declaration(fallback, 'transform'), 'scaleY(0.75)');
+  assert.equal(declaration(fallback, 'opacity'), '0.64');
   assert.equal(declaration(shared, '--divider-bottom'), 'linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent)');
   assert.equal(declaration(canvas, '--divider-mask').replace(/\s+/g, ' '),
     'var(--divider-top) top / 100% 50% no-repeat, var(--divider-bottom) bottom / 100% 50% no-repeat');

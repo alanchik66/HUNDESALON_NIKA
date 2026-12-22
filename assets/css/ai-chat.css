@@ -123,40 +123,6 @@ sp-popups {
   pointer-events: none;
 }
 
-.hn-ai-launcher-rim-trace,
-.hn-ai-launcher-rim-trail {
-  transform-box: view-box;
-  transform-origin: 50px 50px;
-}
-
-.hn-ai-launcher-rim-trace {
-  filter: hue-rotate(0deg);
-  animation:
-    hn-ai-launcher-rim-flow 6.4s ease-in-out infinite,
-    hn-ai-launcher-rim-colors 12.8s linear infinite;
-}
-
-.hn-ai-launcher-rim-trail {
-  opacity: 0;
-  filter: blur(0.86px);
-  animation:
-    hn-ai-launcher-rim-flow 6.4s ease-in-out infinite,
-    hn-ai-launcher-rim-afterglow 6.4s linear infinite;
-}
-
-.hn-ai-launcher-rim-star {
-  opacity: 0;
-  filter: drop-shadow(0 0 0.72px rgba(97, 255, 190, 0.69))
-    drop-shadow(0 0 1.9px rgba(0, 230, 147, 0.34));
-  transform-box: view-box;
-  transform-origin: 50px 0.5px;
-  animation: hn-ai-launcher-rim-flash 6.4s ease-in-out infinite;
-}
-
-.hn-ai-launcher-rim-star--origin {
-  animation-name: hn-ai-launcher-rim-ignite;
-}
-
 .hn-ai-launcher:hover,
 .hn-ai-launcher:focus-visible {
   outline: none;
@@ -1514,75 +1480,6 @@ body.light .hn-ai-launcher:active .hn-ai-launcher-surface {
       0 0 5px rgba(0, 220, 150, 0.3),
       0 0 12px rgba(0, 165, 112, 0.14),
       inset 0 0 4px rgba(0, 207, 141, 0.12);
-  }
-}
-
-@keyframes hn-ai-launcher-rim-flow {
-  0% {
-    transform: rotate(0deg);
-  }
-  84% {
-    transform: rotate(180deg);
-  }
-  100% {
-    transform: rotate(258deg);
-  }
-}
-
-@keyframes hn-ai-launcher-rim-colors {
-  to {
-    filter: hue-rotate(360deg);
-  }
-}
-
-@keyframes hn-ai-launcher-rim-afterglow {
-  0%,
-  100% {
-    opacity: 0;
-  }
-  12%,
-  82% {
-    opacity: 0.36;
-  }
-}
-
-@keyframes hn-ai-launcher-rim-flash {
-  0%,
-  84% {
-    opacity: 0;
-    transform: scale(0.2);
-  }
-  87% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  92% {
-    opacity: 0.42;
-    transform: scale(1.25);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1.6);
-  }
-}
-
-@keyframes hn-ai-launcher-rim-ignite {
-  0% {
-    opacity: 0;
-    transform: scale(0.15);
-  }
-  2% {
-    opacity: 1;
-    transform: scale(0.75);
-  }
-  8% {
-    opacity: 0.32;
-    transform: scale(0.95);
-  }
-  18%,
-  100% {
-    opacity: 0;
-    transform: scale(1.1);
   }
 }
 

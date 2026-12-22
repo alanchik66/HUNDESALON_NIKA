@@ -4,7 +4,8 @@
  */
 const CLOCK_TAU = Math.PI * 2;
 const CLOCK_DAY_MS = 86400000;
-const CLOCK_HORIZON_DEG = -0.833;
+export const CLOCK_HORIZON_DEG = -0.833;
+export const SOLAR_RADIUS_DEG = 16 / 60;
 const CLOCK_CIVIL_DEG = -6;
 
 export function solarPosition(timeMs, latitude, longitude) {
@@ -307,7 +308,10 @@ function solarSmooth(low, high, value) {
 }
 
 export function solarDiscOpacity(elevationDeg) {
-  return Number.isFinite(elevationDeg) ? solarSmooth(CLOCK_HORIZON_DEG, .5, elevationDeg) : 0;
+  // Fade only during the last apparent disc diameter. A low, unobscured
+  // Sun still has a bright core. Cloud and fog extinction are applied separately.
+  return Number.isFinite(elevationDeg)
+    ? solarSmooth(CLOCK_HORIZON_DEG, CLOCK_HORIZON_DEG + 2 * SOLAR_RADIUS_DEG, elevationDeg) : 0;
 }
 
 // Illustrated sky colors, independent of the visibility and brightness of the Sun's disc.
@@ -356,6 +360,11 @@ export function solarLightingPosition(position, timeMs, latitude, longitude, tim
   return { ...position, elevationDeg: position.elevationDeg + offset * weight };
 }
 
+// Shared by the panoramic disc and the glow that stays after it sets.
+export function solarHorizonX(azimuthDeg) {
+  return .5 - .24 * Math.sin(azimuthDeg * Math.PI / 180);
+}
+
 // Scattered light survives after the disc sets. This is a display model:
 // total sky fraction alone cannot tell whether the distant horizon is open.
 export function solarTwilight(position, atmosphere) {
@@ -372,8 +381,7 @@ export function solarTwilight(position, atmosphere) {
   const thickness = Number.isFinite(atmosphere.columnOpticalThickness) ? Math.max(0, atmosphere.columnOpticalThickness) : 0;
   const strength = solarSmooth(-7, -2.7, elevation) * (1 - solarSmooth(.4, 7, elevation))
     * (1 - .82 * low) * clearAir * weather / (1 + .10 * thickness);
-  const x = .5 - .24 * Math.sin(azimuthDeg * Math.PI / 180);
-  return { x, strength, evening };
+  return { x: solarHorizonX(azimuthDeg), strength, evening };
 }
 
 export function solarSkyBackdrop(position, atmosphere) {
@@ -414,7 +422,24 @@ export function solarSkyBackdrop(position, atmosphere) {
     [mutedColor(palette[0]), mutedColor(palette[1]), palette[2]], BACKDROP_OVERCAST_DAY, overcastDaylight);
   // Tint the lower endpoint only. A light peak inside a short header looks like a bank of fog.
   const bottom = interpolateColor(surface[1], [105, 151, 180], .10 * horizonGlow);
+  // Decorative lighting, not a municipal schedule or a lux reading. Use the
+  // selected place's solar altitude, including polar days without a sunset.
+  // Rooms start at the horizon. Streets follow sunset through civil twilight.
+  const depth = CLOCK_HORIZON_DEG - elevationDeg;
+  const dusk = CLOCK_HORIZON_DEG - CLOCK_CIVIL_DEG;
+  const windows = .46 * solarSmooth(0, 1, -elevationDeg)
+    + .54 * solarSmooth(0, 4.5 - cloudCover, -elevationDeg);
+  const lamps = .28 * solarSmooth(0, .85, depth)
+    + .72 * solarSmooth(0, dusk - cloudCover, depth);
+  // Solar time keeps the occupancy cycle continuous at local solar midnight.
+  const activity = hourAngleDeg > 0 ? 1 - solarSmooth(118, 172, hourAngleDeg)
+    : 1 - solarSmooth(70, 131, -hourAngleDeg);
+  const transmission = atmosphere?.mode === 'fog' ? .48
+    : ['storm', 'blizzard', 'rain', 'snow', 'precipitation'].includes(atmosphere?.mode) ? .78 : 1;
   return {
+    cityLight: Number((lamps * transmission).toFixed(3)),
+    cityWindows: Number((windows * transmission).toFixed(3)),
+    cityActivity: windows > 0 ? Number(activity.toFixed(2)) : 0,
     phase: skyBackdropPhase(elevationDeg, hourAngleDeg),
     twilight: solarTwilight(position, atmosphere),
     top: surface[0].map(Math.round).join(' '), bottom: bottom.map(Math.round).join(' '),

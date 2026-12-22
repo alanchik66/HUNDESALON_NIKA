@@ -145,6 +145,7 @@ var React = toInteropDefault(getReact()),
                 onFocus: () => {
                   (_.length || d.trim().length >= 2) && b(!0);
                 },
+                'aria-label': C,
                 placeholder: C,
                 className: `weather-location-selector__input bg-transparent px-3 py-1 ${M} ${r ? `text-white placeholder-white/40` : `text-black placeholder-black/40`} text-sm md:text-base font-light focus:outline-none tracking-wide`,
                 disabled: n || p,
@@ -152,6 +153,7 @@ var React = toInteropDefault(getReact()),
               }),
               (0, jsxRuntime.jsx)(`button`, {
                 type: `submit`,
+                'aria-label': s.searchAction || C,
                 className: `p-1 ${r ? `text-white/60 hover:text-white` : `text-black/60 hover:text-black`} transition-colors disabled:opacity-40`,
                 disabled: !d.trim() || n || p,
                 children:
@@ -246,19 +248,15 @@ var React = toInteropDefault(getReact()),
       },
       className: `${F} ${r ? `text-white/60 hover:text-white` : `text-black/60 hover:text-black`} text-xs md:text-sm transition-colors disabled:opacity-40 flex items-center space-x-1`,
       disabled: n || p,
-      children: c ? (0, jsxRuntime.jsxs)(`span`, {
-        className: `weather-location-selector__pill`,
-        children: [
-          (0, jsxRuntime.jsx)(`img`, {
-            className: `weather-location-selector__pin`,
-            src: `/assets/images/icons/locate.png`,
-            alt: ``,
-            width: 26,
-            height: 26,
-            decoding: `async`,
-          }),
-          (0, jsxRuntime.jsx)(`span`, { children: E }),
-        ],
+      'aria-label': c ? E : undefined,
+      title: c ? E : undefined,
+      children: c ? (0, jsxRuntime.jsx)(`img`, {
+        className: `weather-location-selector__pin`,
+        src: `/assets/images/icons/locate.png`,
+        alt: ``,
+        width: 28,
+        height: 28,
+        decoding: `async`,
       }) : [
         (0, jsxRuntime.jsxs)(`svg`, {
           className: `w-3 h-3`,
@@ -286,7 +284,7 @@ var React = toInteropDefault(getReact()),
     return (0, jsxRuntime.jsxs)(`div`, {
       ref: x,
       className: N,
-      children: c ? [geolocationButton, searchForm] : [searchForm, geolocationButton],
+      children: [searchForm, geolocationButton],
     });
   },
   installModulePreloadPolyfill = (function () {
@@ -370,6 +368,7 @@ var React = toInteropDefault(getReact()),
     locating: `Определяем местоположение…`,
       unavailable: `Погода временно недоступна`,
       searchPlaceholder: `Искать место: страна, город/индекс/село/район`,
+      searchAction: `Найти место`,
       searchResultsLabel: `Выберите место`,
       searchNoResults: `Место не найдено. Уточните запрос или попробуйте на латинице.`,
       currentLocation: `Моя геопозиция`,
@@ -410,6 +409,7 @@ var React = toInteropDefault(getReact()),
     locating: `Визначаємо місцезнаходження…`,
       unavailable: `Погода тимчасово недоступна`,
       searchPlaceholder: `Шукати місце: країна, місто, село, район...`,
+      searchAction: `Знайти місце`,
       searchResultsLabel: `Оберіть місце`,
       searchNoResults: `Місце не знайдено. Уточніть запит або спробуйте латиницю.`,
       currentLocation: `Моя геолокація`,
@@ -450,6 +450,7 @@ var React = toInteropDefault(getReact()),
     locating: `Standort wird ermittelt…`,
       unavailable: `Wetter ist vorübergehend nicht verfügbar`,
       searchPlaceholder: `Ort suchen: Land, Stadt, Dorf, Region...`,
+      searchAction: `Ort suchen`,
       searchResultsLabel: `Ort wählen`,
       searchNoResults: `Keine Orte gefunden`,
       currentLocation: `Mein Standort`,
@@ -490,6 +491,7 @@ var React = toInteropDefault(getReact()),
     locating: `Determining your location…`,
       unavailable: `Weather is temporarily unavailable`,
       searchPlaceholder: `Search place: country, city, village, region...`,
+      searchAction: `Search for a place`,
       searchResultsLabel: `Choose a place`,
       searchNoResults: `No place found. Try a more specific name or Latin spelling.`,
       currentLocation: `My location`,
@@ -704,7 +706,9 @@ function WeatherApp({
     [forecastDate, setForecastDate] = (0, React.useState)(null),
     [forecastPeriods, setForecastPeriods] = (0, React.useState)({}),
     [forecastHourTime, setForecastHourTime] = (0, React.useState)(null),
+    [hoursExpanded, setHoursExpanded] = (0, React.useState)(true),
     V = next => {
+      setHoursExpanded(true);
       setForecastHourTime(null);
       if (typeof next !== 'string') setForecastPeriods({});
       setForecastDate(next);
@@ -733,7 +737,7 @@ function WeatherApp({
     q = e => {
       if (e) { D(e); setGeoPending(false); v(false); }
     };
-  const { panelPresent, panelSceneReady } = useHeaderWeatherPanelPresence(React, W && R, H);
+  const { panelPresent, panelSceneReady } = useHeaderWeatherPanelPresence(React, W && R, H, now);
   ((0, React.useEffect)(() => {
     let displayedWeather = null;
     const unsubscribe = controller.subscribe(state => {
@@ -836,7 +840,9 @@ function WeatherApp({
     B = selectedIndex < 0 && !hourlySlot ? null : selectedIndex,
     Q = hourlySlot ?? (B === null ? null : forecastSlotForPeriod(ae[B], forecastPeriods[forecastDate])),
     $ = (0, React.useMemo)(() => weatherForForecastDay(d, Q), [d, Q]),
-    hourAnchor = Q && forecastHourAnchor(hourEntries, Q.date, $?.weatherMeta?.appearanceTimeMs ?? now()),
+    hourAnchor = Q
+      ? forecastHourAnchor(hourEntries, Q.date, $?.weatherMeta?.appearanceTimeMs ?? now())
+      : forecastHourAnchor(hourEntries, forecastWindow[0]?.date, now(), { current: true }),
     oe = $ ? weatherStatistics($, U, u) : [],
     currentStatistics = d ? weatherStatistics(d, U, u) : [],
     displayStatistics = J ? weatherStatistics(J, U, u, true) : [],
@@ -1125,6 +1131,25 @@ function WeatherApp({
                 (0, jsxRuntime.jsxs)(`div`, {
                   className: `weather-header-dropdown__body`,
                   children: [
+                    d && (hourAnchor === null ? (0, jsxRuntime.jsx)(`p`, {
+                      className: `weather-header-dropdown__notice weather-hour-unavailable`,
+                      children: forecastHourUnavailableLabel(u),
+                    }) : (0, jsxRuntime.jsx)(HourRuler, {
+                      entries: hourEntries,
+                      selectedTimeMs: Q?.forecastHour?.timeMs,
+                      initialTimeMs: hourAnchor,
+                      expanded: hoursExpanded,
+                      onToggle: () => setHoursExpanded(open => !open),
+                      locale: u,
+                      timeZone: forecastTimeZone,
+                      location: d?.location,
+                      conditionLabel: entry => translateCondition(entry.condition, u),
+                      onSelect: selectForecastHour,
+                      onReset: Q ? () => {
+                        H.current?.querySelector('[data-hour-toggle]')?.focus({ preventScroll: true });
+                        V(null);
+                      } : undefined,
+                    })),
                     (0, jsxRuntime.jsxs)(`div`, {
                       className: `weather-header-dropdown__toolbar`,
                       children: [
@@ -1151,23 +1176,6 @@ function WeatherApp({
                         role: `status`,
                         children: y,
                       }),
-                    Q && (hourAnchor === null ? (0, jsxRuntime.jsx)(`p`, {
-                      className: `weather-header-dropdown__notice`,
-                      children: forecastHourUnavailableLabel(u),
-                    }) : (0, jsxRuntime.jsx)(HourRuler, {
-                      entries: hourEntries,
-                      selectedTimeMs: Q?.forecastHour?.timeMs,
-                      initialTimeMs: hourAnchor,
-                      locale: u,
-                      timeZone: forecastTimeZone,
-                      location: d?.location,
-                      conditionLabel: entry => translateCondition(entry.condition, u),
-                      onSelect: selectForecastHour,
-                      onReset: () => {
-                        H.current?.querySelector('.weather-header-dropdown__forecast-pill.is-active')?.focus({ preventScroll: true });
-                        V(null);
-                      },
-                    })),
                     d && (0, jsxRuntime.jsxs)(`div`, {
                       className: `weather-header-dropdown__forecast-list`,
                       ref: panelSceneReady ? forecastTilesRef : null,

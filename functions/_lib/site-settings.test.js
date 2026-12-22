@@ -103,6 +103,8 @@ test('only an owner session can see drafts or update settings; logout revokes th
   assert.equal(defaults.offers.length, 3);
   assert.ok(defaults.offers.every(offer => !offer.enabled));
   assert.equal(defaults.settings.find(x => x.key === 'promotions').enabled, false);
+  assert.equal(defaults.settings.find(x => x.key === 'shop').slug, 'shop');
+  assert.equal(defaults.settings.find(x => x.key === 'shop').enabled, false);
   const patch = (body, more = {}) =>
     settings({ env, request: ownerRequest('/api/admin/settings', 'PATCH', body, { Cookie: cookie, ...more }) });
   assert.equal(
@@ -193,10 +195,15 @@ test('managed public routes respect an initial rollout, changed settings, and a 
     503
   );
   let current = await readSiteSettings(env);
+  assert.equal((await sandbox({}, '/ru/shop')).status, 404);
+  assert.equal((await sandbox(env, '/de/shop')).status, 404);
+  current = (await saveSettingsChange(env, current, { revision: current.revision, key: 'shop', enabled: true })).state;
+  assert.equal((await sandbox(env, '/de/shop')).status, 200);
   for (const [key, enabled] of [
     ['promotions', true],
     ['booking', false],
     ['reviews', false],
+    ['shop', false],
     ['aiChat', false],
     ['newsletter', false],
     ['blog', false],
@@ -206,6 +213,18 @@ test('managed public routes respect an initial rollout, changed settings, and a 
   const xml = await (await sandbox(env, '/sitemap.xml')).text();
   assert.doesNotMatch(xml, /blog\/blog/);
   assert.equal((xml.match(/<loc>[^<]+\/promotions<\/loc>/g) || []).length, 4);
+  const shopMap = '<urlset><url><loc>' + origin + '/ru/shop</loc></url><url><loc>' + origin + '/en/shop.html</loc></url></urlset>';
+  assert.doesNotMatch(await (await sandbox(env, '/sitemap.xml', 'GET', undefined, shopMap)).text(), /\/shop/);
+  for (const lang of ['de', 'en', 'ru', 'uk']) {
+    for (const suffix of ['', '.html', '/']) {
+      const path = '/' + lang + '/shop' + suffix;
+      for (const method of ['GET', 'HEAD']) {
+        const response = await sandbox(env, path, method);
+        assert.equal(response.status, 404, path);
+        assert.match(response.headers.get('Cache-Control'), /no-store/);
+      }
+    }
+  }
   const rootReviews =
     '<urlset><url><loc>' + origin + '/reviews</loc></url><url><loc>' + origin + '/reviews.html</loc></url></urlset>';
   assert.doesNotMatch(await (await sandbox(env, '/sitemap.xml', 'GET', undefined, rootReviews)).text(), /\/reviews/);

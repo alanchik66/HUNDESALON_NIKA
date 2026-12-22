@@ -5,7 +5,7 @@ import { parse } from 'espree';
 import {
   buildForecastSlots, resolveForecastCloudCover, resolveForecastNoonMs, resolveForecastSceneMeta, resolveForecastTileWeather,
   forecastTileSceneProps, buildForecastSceneContext, formatWeatherObservationTime, weatherTimeLabel, forecastPeriodLabel, forecastSlotForPeriod,
-  renderWeatherForecastTile, buildForecastHourEntries, forecastSlotForHour, formatWeatherForecastHour,
+  renderWeatherForecastTile, buildForecastHourEntries, forecastSlotForHour, forecastHourAnchor, formatWeatherForecastHour,
   weatherHourIcon, createWeatherHourRuler, describeWeatherWind, renderWeatherWindReading, renderWeatherLocationProgress, renderWeatherSceneFallback,
 } from '../3d-weather-codrops-main/src/weather-lifecycle.mjs';
 import * as cloudMotion from '../assets/js/weather-cloud-motion.js';
@@ -174,6 +174,19 @@ test('a cloudy hour projects its own precipitation into the menu and tile withou
   }
 });
 
+test('the live ruler stays within the current local day and respects offsets and missing hours', () => {
+  const date = '2026-10-25';
+  const times = ['00:00', '01:00', '02:00'].map(time => ({ date, timeMs: Date.parse(date + 'T' + time + ':00Z') }));
+  const anchor = (items, ms) => forecastHourAnchor(items, date, ms, { current: true });
+  const late = times[0].timeMs + 45 * 60_000;
+  assert.equal(anchor(times, late), times[0].timeMs);
+  assert.equal(anchor(times, late + 3600000), times[1].timeMs, 'second occurrence of 02:45 in Berlin');
+  assert.equal(anchor(times.slice(1), late), times[1].timeMs);
+  assert.equal(anchor(times, times[2].timeMs + 3600000), null);
+  assert.equal(anchor([], late), null);
+  assert.equal(forecastHourAnchor(times, date, late), times[1].timeMs, 'daily selections still use the nearest sample');
+});
+
 test('all forecast hours offer an inline icon with a lazily loaded still fallback away from the selected slot', () => {
   const illustrations = [], targets = [];
   const element = (type, props) => {
@@ -192,8 +205,26 @@ test('all forecast hours offer an inline icon with a lazily loaded still fallbac
     date: '2026-12-11', timeMs: start + index * 3_600_000, temp_c: 5, wind_kph: 18, wind_degree: 270,
     ...(index === 0 ? { condition: { code: 1009 }, precip_mm: .4, is_day: 0 } : { condition: { code: 1183 } }),
   }));
-  render({ entries, initialTimeMs: start, locale: 'ru', timeZone: 'Europe/Berlin', conditionLabel: () => 'Дождь' });
+  const props = { entries, initialTimeMs: start, locale: 'ru', timeZone: 'Europe/Berlin', conditionLabel: () => 'Дождь' };
+  const initial = render(props);
+  const styles = initial.props.children[0].props.children;
+  assert.doesNotMatch(styles, /\.weather-hour-ruler__hour\[(?:data-hour-anchor|aria-pressed)/, 'the selected hour must not become a tile');
+  const heading = initial.props.children[1].props.children[0];
+  const toggle = heading.props.children.props;
+  assert.match(text(heading), /Сегодня/);
+  assert.equal(toggle['aria-expanded'], true);
+  const details = initial.props.children[2].props;
+  assert.equal(toggle['aria-controls'], details.id);
+  assert.equal(details.inert, false);
+  assert.equal(toggle.children[0].type, 'img');
+  assert.match(toggle.children[0].props.src, /chevron-down\.png$/);
+  assert.match(styles, /__toggle > img\s*\{[^}]*rotate\(-90deg\)[^}]*transform var\(--hour-fold\)/);
+  assert.match(styles, /__toggle\[aria-expanded='true'\] > img\s*\{\s*transform: rotate\(0deg\)/);
+  assert.match(styles, /__details\s*\{[^}]*height var\(--hour-fold\)/);
+  assert.match(styles, /prefers-reduced-motion: reduce[^}]*__details[^}]*transition: none/);
+  assert.ok(targets.every(hour => !hour['aria-pressed']), 'an open ruler does not replace current observations');
   assert.equal(illustrations.length, entries.length);
+  assert.match(targets[0]['aria-label'], /11 декабря.*01:00.*5°.*Дождь/);
   for (const [index, [image, host]] of illustrations.entries()) {
     assert.equal(host.props['data-hour-icon'], 'rain');
     assert.equal(host.props['data-hour-rain-tier'], 1);
@@ -204,6 +235,29 @@ test('all forecast hours offer an inline icon with a lazily loaded still fallbac
     assert.equal(image.props.height, 32);
     assert.equal(image.props.loading, index <= 2 ? 'eager' : 'lazy');
   }
+
+  targets.length = illustrations.length = 0;
+  const folded = render({ ...props, expanded: false });
+  assert.equal(folded.props['data-collapsed'], '');
+  const foldedToggle = folded.props.children[1].props.children[0].props.children.props;
+  const foldedDetails = folded.props.children[2].props;
+  assert.equal(foldedToggle['aria-expanded'], false);
+  assert.equal(foldedToggle['aria-controls'], foldedDetails.id);
+  assert.equal(foldedDetails.inert, true);
+  assert.equal(foldedDetails['aria-hidden'], true);
+  assert.deepEqual(foldedDetails.children.map(child => child.props.className),
+    ['weather-hour-ruler__viewport', 'weather-hour-ruler__navigation']);
+  assert.equal(illustrations.length, 0);
+  targets.length = 0;
+  const overnight = [
+    { ...entries[0], timeMs: start + 22 * 3600000 },
+    { ...entries[1], date: '2026-12-12', timeMs: start + 23 * 3600000 },
+  ];
+  const strip = render({ ...props, entries: overnight, initialTimeMs: overnight[1].timeMs, onReset() {} });
+  assert.match(text(strip.props.children[1]), /12 дек/);
+  assert.equal(targets.at(-2)['data-hour-boundary'], undefined);
+  assert.equal(targets.at(-1)['data-hour-boundary'], '');
+
   const extended = Array.from({ length: 120 }, (_, i) => ({ ...entries[0], timeMs: start + i * 3600000 }));
   targets.length = illustrations.length = 0;
   render({ entries: extended, initialTimeMs: extended[80].timeMs, locale: 'ru', timeZone: 'Europe/Berlin' });
@@ -658,6 +712,29 @@ for (const filename of filenames) {
     }
   });
 }
+
+test('the only hourly strip is the first body row above geolocation in every forecast panel', async () => {
+  for (const filename of filenames) {
+    const { source } = await harness(filename);
+    const body = findSourceNode(source, node => hasJsxClass(node, 'weather-header-dropdown__body'));
+    const rows = body.arguments[1].properties.find(property => property.key?.name === 'children').value.elements;
+    assert.equal(rows[0].type, 'LogicalExpression', filename);
+    assert.equal(rows[0].left.name, 'd', 'today does not need a selected forecast day in ' + filename);
+    const anchor = findSourceNode(source, node => node.type === 'VariableDeclarator' && node.id.name === 'hourAnchor');
+    const resolve = new Function('Q', 'hourEntries', 'forecastWindow', 'now', 'forecastHourAnchor', '$',
+      'return (' + source.slice(anchor.init.start, anchor.init.end) + ');');
+    const now = () => Date.parse('2026-12-22T23:45:00Z');
+    const today = { date: '2026-12-23', timeMs: Date.parse('2026-12-22T23:00:00Z') };
+    const next = { date: '2026-12-24', timeMs: today.timeMs + 86400000 };
+    const slots = [{ date: today.date }, { date: next.date }];
+    assert.equal(resolve(null, [today, next], slots, now, forecastHourAnchor), today.timeMs);
+    assert.equal(resolve(null, [next], slots, now, forecastHourAnchor), null);
+    assert.equal(resolve(next, [today, next], slots, now, forecastHourAnchor), next.timeMs);
+    assert.equal(rows[0].right.alternate.arguments[0].name, 'HourRuler', filename);
+    assert.ok(hasJsxClass(rows[1], 'weather-header-dropdown__toolbar'), filename);
+    assert.equal(source.slice(body.start, body.end).match(/\(HourRuler,/g)?.length, 1, filename);
+  }
+});
 
 test('geolocation leaves the weather panel and manual city search available in all entry variants', async () => {
   const jsx = (type, props) => ({ type, props });

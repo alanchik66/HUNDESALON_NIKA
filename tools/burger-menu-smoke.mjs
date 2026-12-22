@@ -235,8 +235,13 @@ try {
       const burger = page.locator('.premium-burger').first();
       const nav = page.locator('#mobile-nav');
       const links = nav.locator('a[href]');
-      await burger.waitFor({ state: 'visible', timeout: 15000 });
-      await page.evaluate(() => document.fonts.ready);
+      const waitForNavigation = async () => {
+        // Offline weather can keep the whole scroll root hidden until its startup deadline.
+        await page.locator('html:not(.site-loading) body').waitFor({ state: 'attached', timeout: 30000 });
+        await burger.waitFor({ state: 'visible', timeout: 15000 });
+        await page.evaluate(() => document.fonts.ready);
+      };
+      await waitForNavigation();
       const consent = page.locator('[data-cookie-choice="accept"]');
       if (await consent.isVisible()) await activate(consent);
       const assertClosed = async () => {
@@ -278,7 +283,7 @@ try {
         await row.locator('.nav-main > .nav-shop').waitFor({ state: 'visible', timeout: 5000 });
         const layout = await row.evaluate(element => {
           const weather = element.querySelector('.header-weather-shell').getBoundingClientRect();
-          const links = Array.from(element.querySelectorAll('.nav-main > a, .nav-main > .dropdown > a'),
+          const links = Array.from(element.querySelectorAll('.nav-main > a, .nav-main > .dropdown > .nav-dropdown-trigger'),
             link => link.getBoundingClientRect());
           return {
             width: weather.width,
@@ -289,6 +294,29 @@ try {
         assert.ok(layout.width >= 296 && layout.aligned, `${name}: keep weather and shop navigation in one row`);
         assert.equal(layout.gaps.length, 5, `${name}: all six navigation links must fit`);
         assert.ok(layout.gaps.every(gap => Math.abs(gap - 10) < 0.5), `${name}: keep equal navigation gaps`);
+        const gallery = row.locator('.nav-dropdown-trigger');
+        const panel = row.locator('#gallery-menu');
+        const destinations = panel.locator('a');
+        assert.equal(await destinations.count(), 2);
+        await gallery.hover();
+        assert.equal(await gallery.getAttribute('aria-expanded'), 'false', name + ': hover must not open the gallery');
+        assert.equal(await panel.isVisible(), false);
+        await gallery.click();
+        await panel.waitFor({ state: 'visible' });
+        await destinations.last().hover();
+        assert.equal(await row.locator('.nav-gallery-dropdown [data-nika-tooltip]').count(), 0);
+        await gallery.click();
+        await panel.waitFor({ state: 'hidden' });
+        await gallery.focus();
+        await gallery.press('ArrowDown');
+        assert.ok(await destinations.first().evaluate(link => document.activeElement === link));
+        await page.keyboard.press('Escape');
+        assert.ok(await gallery.evaluate(button => document.activeElement === button));
+        assert.equal(await panel.isVisible(), false);
+        await gallery.press('Space');
+        assert.equal(await panel.isVisible(), true);
+        await page.mouse.click(1, 1);
+        await panel.waitFor({ state: 'hidden' });
       }
       await open();
       await page.waitForFunction(() => {
@@ -467,8 +495,7 @@ try {
           interceptNavigation = false;
           await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
           assert.equal(new URL(page.url()).pathname, `/${locale}/${route}`);
-          await burger.waitFor({ state: 'visible', timeout: 15000 });
-          await page.evaluate(() => document.fonts.ready);
+          await waitForNavigation();
           await assertClosed();
           await observeActivation();
           interceptNavigation = true;

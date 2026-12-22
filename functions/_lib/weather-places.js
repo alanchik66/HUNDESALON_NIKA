@@ -52,7 +52,7 @@ function place([name, latitude, longitude, countryCode, region, timezone, , , , 
   return { name, latitude, longitude, countryCode, country, region, timezone, postcode: postcode ?? undefined };
 }
 
-export async function findPlaces(context, query, lang) {
+export async function findPlaces(context, query, lang, exactPoint = null) {
   const key = normalized(query);
   const [first, second] = [...key];
   if (!second || key.length > 100) return [];
@@ -60,17 +60,23 @@ export async function findPlaces(context, query, lang) {
   const rows = await bucket(context, 's' + id);
   const exact = [], partial = [];
   for (const row of rows) {
+    // A name and its weather grid cell identify a catalog entry even when a district is closer.
+    if (exactPoint && (Math.abs(row[1] - exactPoint.latitude) > .00501 ||
+        Math.abs(row[2] - exactPoint.longitude) > .00501)) continue;
     const names = row[9] ? [row[9]] : [row[0], row[7], row[8], ...(row[10] || [])];
     for (const name of names) {
       if (!name) continue;
       const candidate = normalized(name);
       if (!candidate.startsWith(key)) continue;
       if (key === candidate) exact.push(row);
-      else if (partial.length < 12) partial.push(row);
+      else if (!exactPoint && partial.length < 12) partial.push(row);
+      else if (exactPoint) continue;
       break;
     }
     if (exact.length === 12) break;
   }
+  // Return the catalog spelling only. Never pass the search term to another service.
+  if (exactPoint) return exact.length === 1 ? [place(exact[0], 'en')] : [];
   return [...exact, ...partial].slice(0, 12).map(row => {
     const result = place(row, lang);
     // Keep an exact local spelling when it is also a registered alternate name.

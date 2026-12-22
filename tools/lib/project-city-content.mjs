@@ -20,6 +20,13 @@ function isWeatherPlaceIndex(path, content) {
 export function hasOutdatedBusinessCity(relativePath, content) {
   const normalized = relativePath.replaceAll('\\', '/').replace(/^\.\//u, '');
   if (/^(?:docs|knowledge|memory-bank|graphify-out|tools)(?:\/|$)/iu.test(normalized) || /\.test\.[cm]?js$/iu.test(normalized)) return false;
-  return outdatedCityPattern.test(content.replaceAll('Europe/Berlin', 'Europe/Timezone')) &&
-    !isWeatherPlaceIndex(normalized, content);
+  // The scene catalogue lists locations and Commons titles, separate from the salon address.
+  let businessCopy = content.replaceAll('Europe/Berlin', 'Europe/Timezone');
+  if (normalized === 'assets/js/weather-landscape.js') {
+    businessCopy = businessCopy
+      .replace("key: 'berlin', lat: 52.52, lon: 13.41, names: ['berlin', 'берлин', 'берлін', 'nikolaiviertel', 'berlin-mitte']", '')
+      .replace("title: 'Berlin Skyline Architecture City Germany Lights.jpg', credit: '2197494'", '')
+      .replace(/^  berlin: \{(?=\s+rows: \[\s*\[\d+,)/mu, '');
+  }
+  return outdatedCityPattern.test(businessCopy) && !isWeatherPlaceIndex(normalized, content);
 }

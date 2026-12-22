@@ -93,9 +93,13 @@ if (fs.existsSync(path.join(root, 'wrangler.toml'))) {
 
 if (fs.existsSync(path.join(root, 'assets/js/site-shell.js'))) {
   const siteShell = read('assets/js/site-shell.js');
+  const gallery = siteShell.match(/const galleryDesktopNavMarkup = `([\s\S]*?)`;/)?.[1] || '';
   assert(
-    siteShell.includes('galereya.html" class="btn-neon'),
-    'site-shell.js: gallery nav trigger must stay a btn-neon link like other nav items'
+    gallery.includes('<button type="button" class="btn-neon nav-dropdown-trigger') &&
+      gallery.includes('aria-expanded="false" aria-controls="gallery-menu"') &&
+      gallery.includes('id="gallery-menu"') &&
+      ['galereya', 'do-i-posle'].every(route => gallery.includes(`<a href="\${pathPrefix}${route}.html"`)),
+    'site-shell.js: the gallery button must control a submenu with both destinations'
   );
   assert(
     siteShell.includes('nav-gallery-dropdown'),

@@ -1,3 +1,4 @@
+import { servePlaceView } from '../_lib/weather-landscape.js';
 import { onRequest as searchPlaces } from './weather-places.js';
 import { onRequest as reversePlace } from '../reverse-geocode.js';
 import {
@@ -986,6 +987,10 @@ export async function onRequest(context) {
 
   const url = new URL(request.url);
   // The guest preview serves the same local-only weather contract for all lookups.
+  if (url.searchParams.get('lookup') === 'landscape') {
+    const point = parseWeatherCoordinates(url.searchParams.get('latitude'), url.searchParams.get('longitude'));
+    return servePlaceView(context, point && { latitude: round(point.latitude, 2), longitude: round(point.longitude, 2) });
+  }
   if (url.searchParams.get('lookup') === 'places') return searchPlaces(context);
   if (url.searchParams.get('lookup') === 'reverse') return reversePlace(context);
   const language = normalizeLanguage(

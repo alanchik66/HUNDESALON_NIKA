@@ -130,6 +130,37 @@ function installStyle(overlay) {
   parent.append(style); styledRoots.set(root, style);
 }
 
+// The menu has a real foreground below the readings. Its horizon cannot be
+// represented by the lower edge of the small stereographic chart in the header.
+function projectPanoramaSun(frame, sky, radius, target) {
+  const high = 12;
+  if (!Number.isFinite(sky.elevationDeg) || !Number.isFinite(sky.azimuthDeg) ||
+      sky.elevationDeg >= high || !frame.region.classList.contains('weather-header-dropdown__hero')) return;
+  const depth = parseFloat(frame.region.parentElement?.style.getPropertyValue('--weather-landmark-height'));
+  if (!(depth > 0)) return;
+  const { bounds, scale } = frame;
+  const ridge = bounds.bottom + depth * scale;
+  const { CLOCK_HORIZON_DEG, SOLAR_RADIUS_DEG } = astronomy;
+  // Standard refraction and semidiameter: upper limb at sunset, lower limb
+  // one diameter earlier. Use the actual painted radius, including CSS scale.
+  const semidiameter = SOLAR_RADIUS_DEG * (Number(frame.computed.getPropertyValue('--orb-disc-scale')) || 1);
+  const contact = CLOCK_HORIZON_DEG + 2 * semidiameter;
+  const above = sky.elevationDeg - contact;
+  if (above <= 0) {
+    target.y = ridge - radius * Math.max(-1, 1 + above / semidiameter);
+  } else {
+    // Smoothly compress the rest of the sky back into the text-safe chart.
+    // Match the angular speed at contact and the chart's slope at the join.
+    const span = ridge - radius - target.y;
+    if (span <= 0) return;
+    const power = Math.max(2, (high - contact) * radius / (semidiameter * span));
+    target.y += span * (1 - above / (high - contact)) ** power;
+  }
+  const x = bounds.left + bounds.width * astronomy.solarHorizonX(sky.azimuthDeg);
+  const t = clamp((target.y - bounds.bottom) / Math.max(1, ridge - radius - bounds.bottom), 0, 1);
+  target.x += (x - target.x) * t * t * (3 - 2 * t);
+}
+
 function prepareSkyPosition(overlay, part, fixedLayout, lang) {
   if (overlay) syncHorizonAccessibility(overlay, part, lang);
   if (overlay && fixedLayout) {
@@ -167,6 +198,7 @@ function prepareSkyPosition(overlay, part, fixedLayout, lang) {
   const baseY = orb.top + orb.height / 2 - (translate[1] || 0) * scale;
   const target = { x: lane.left + (lane.right - lane.left) * clamp(sky.x, 0, 1),
     y: lane.top + (lane.bottom - lane.top) * clamp(sky.y, 0, 1) };
+  if (isSun) projectPanoramaSun(frame, sky, radius, target);
   return { overlay, part, moon, target, lane, radius, baseX, baseY, scale, window,
     centerX: orb.left + orb.width / 2, centerY: orb.top + orb.height / 2 };
 }
@@ -221,7 +253,8 @@ function separateSkyPair(sun, moon) {
   const radii = sun.radius + moon.radius;
   const distance = radii + Math.max(14 * sun.scale, .85 * radii);
   const verticalGap = sun.target.y - moon.target.y;
-  const horizontalGap = Math.sqrt(Math.max(0, distance ** 2 - verticalGap ** 2));
+  if (Math.abs(verticalGap) >= distance) return;
+  const horizontalGap = Math.sqrt(distance ** 2 - verticalGap ** 2);
   const shortfall = horizontalGap - (right.target.x - left.target.x);
   if (shortfall <= 0) return;
   const leftRoom = left.target.x - left.lane.left;
@@ -238,7 +271,23 @@ export function applySkyPosition(overlay, part, fixedLayout, lang = 'en') {
   applySolarGlare(position);
 }
 
+// The lunar scene samples both distances for the selected hour and observer.
+// Apply both sizes before measuring either limb for the ridge and text lanes.
+function sizePanoramaDiscs(stack) {
+  if (!stack.moon?.classList?.contains('weather-orb-overlay--dropdown')) return;
+  const light = stack.moon.__moonScene?.getLightingState?.();
+  const nominal = 2 * astronomy.SOLAR_RADIUS_DEG;
+  for (const [orb, angle] of [[stack.sun, light?.sunAngularDiameterDeg], [stack.moon, light?.moonAngularDiameterDeg]]) {
+    if (!orb) continue;
+    // Equal nominal discs while the scene mounts or if its sample is unavailable.
+    const scale = Number.isFinite(angle) && angle > 0 ? angle / nominal : 1;
+    const value = scale.toFixed(5);
+    if (orb.style.getPropertyValue('--orb-disc-scale') !== value) orb.style.setProperty('--orb-disc-scale', value);
+  }
+}
+
 export function applySkyPositions(stack, moonPart, sunPart, fixedLayout, lang = 'en') {
+  sizePanoramaDiscs(stack);
   const moon = prepareSkyPosition(stack.moon, moonPart, fixedLayout, lang);
   const sun = prepareSkyPosition(stack.sun, sunPart, fixedLayout, lang);
   if (moon && sun && moonPart.active && sunPart.active) separateSkyPair(sun, moon);

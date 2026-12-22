@@ -73,8 +73,8 @@ const SOLAR_COLOR_STOPS = linearSolarColorStops([
 // surroundings are already golden. These are not spectra measured from photos.
 const SOLAR_SURFACE_COLOR_STOPS = linearSolarColorStops([
   [-0.833, 1, 0.28, 0.07],
-  [0, 1, 0.62, 0.18],
-  [1, 1, 0.87, 0.48],
+  [0, 1, 0.76, 0.46],
+  [1, 1, 0.92, 0.7],
   [3, 1, 0.975, 0.86],
   [6, 1, 0.980, 0.89],
   [12, 1, 0.985, 0.905],
@@ -744,6 +744,10 @@ export class HeaderWeatherSunScene {
       this.renderScale = noMsaa ? 2 : 1;
       this.canvas.dataset.sunContextProfile = compatible || noMsaa ? 'compatible' : 'preferred';
       delete this.canvas.__sunContextCreationError;
+      // A returning sun can reuse the same WebGL2 context after a 2D upload.
+      // Three creates 3D placeholders in its constructor, before loading our map.
+      context.pixelStorei(context.UNPACK_FLIP_Y_WEBGL, false);
+      context.pixelStorei(context.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       renderer = new THREE.WebGLRenderer({
         ...attributes,
         canvas: this.canvas,

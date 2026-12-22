@@ -124,7 +124,11 @@ test('owner media upload, edit and publication require session, origin and acces
   const stale = await change(item.id, { revision: 1, title: 'Не перезаписать' });
   assert.equal(stale.status, 409);
   assert.equal((await stale.json()).error, 'revision_conflict');
-  assert.equal((await owner(query, { method: 'DELETE' })).status, 409);
+  assert.equal((await change(item.id, { title: 'Без версии' })).status, 400);
+  assert.equal((await owner(query, { method: 'DELETE' })).status, 400);
+  const visible = await owner(query + '&revision=2', { method: 'DELETE' });
+  assert.equal(visible.status, 409);
+  assert.equal((await visible.json()).error, 'unpublish_first');
   const listing = await listPublishedSiteMedia(env.CHAT_DB, 'ru', 'galereya');
   assert.equal(listing[0].alt, 'Салон перед открытием');
   assert.equal(Object.hasOwn(listing[0], 'previewUrl'), false);
@@ -136,7 +140,12 @@ test('owner media upload, edit and publication require session, origin and acces
   setVisibility({ gallery: true });
   assert.equal((await change(item.id, { revision: 2, published: false })).status, 200);
   assert.equal((await publish(query)).status, 404);
-  assert.equal((await owner(query, { method: 'DELETE' })).status, 200);
+  assert.equal((await change(item.id, { revision: 3, title: 'Новое описание' })).status, 200);
+  const outdated = await owner(query + '&revision=3', { method: 'DELETE' });
+  assert.equal(outdated.status, 409);
+  assert.equal((await outdated.json()).error, 'revision_conflict');
+  assert.deepEqual(Buffer.from(await (await owner(query)).arrayBuffer()), png);
+  assert.equal((await owner(query + '&revision=4', { method: 'DELETE' })).status, 200);
   assert.equal((await owner(query)).status, 404);
 });
 
@@ -148,7 +157,7 @@ test('binary preview and public byte ranges preserve original bytes across stora
   const { item } = await response.json();
   assert.equal(item.size, image.length);
   assert.equal(raw.prepare('SELECT count(*) n FROM site_media_chunks').get().n, 2);
-  assert.equal((await change(item.id, { published: true })).status, 200);
+  assert.equal((await change(item.id, { revision: 1, published: true })).status, 200);
   const query = '?id=' + item.id;
   for (const load of [owner, publish]) {
     const full = await load(query);
@@ -174,8 +183,8 @@ test('binary preview and public byte ranges preserve original bytes across stora
     assert.equal(invalid.status, 416);
     assert.equal(invalid.headers.get('Content-Range'), 'bytes */' + image.length);
   }
-  await change(item.id, { published: false });
-  await owner(query, { method: 'DELETE' });
+  await change(item.id, { revision: 2, published: false });
+  assert.equal((await owner(query + '&revision=3', { method: 'DELETE' })).status, 200);
   assert.equal(raw.prepare('SELECT count(*) n FROM site_media_chunks').get().n, 0);
 });
 
@@ -264,7 +273,7 @@ test('video parts are immutable, incomplete uploads are private, and the complet
   const { upload_id: id, chunk_size: size } = await (await begin(video.length)).json();
   const query = '?id=' + id;
   assert.equal((await owner(query)).status, 404);
-  assert.equal((await change(id, { published: true })).status, 404);
+  assert.equal((await change(id, { revision: 1, published: true })).status, 404);
   assert.equal((await finish(id)).status, 409);
   assert.equal((await chunk(id, 0, video.subarray(0, 17))).status, 400);
   assert.equal((await chunk(id, '', video.subarray(0, size))).status, 400);
@@ -279,7 +288,7 @@ test('video parts are immutable, incomplete uploads are private, and the complet
   assert.equal((await finish(id)).status, 201);
   assert.equal((await abort(id)).status, 200);
   assert.equal((await publish(query)).status, 404);
-  assert.equal((await change(id, { published: true })).status, 200);
+  assert.equal((await change(id, { revision: 1, published: true })).status, 200);
   const publicVideo = await publish(query, { headers: { Range: 'bytes=2-' } });
   assert.equal(publicVideo.status, 206);
   assert.equal(publicVideo.headers.get('Content-Length'), String(video.length - 2));
@@ -305,7 +314,7 @@ test('owner uploads an image and a document, documents download as attachments, 
   assert.equal((await chunk(pdfId, 0, content)).status, 200);
   assert.equal((await finish(pdfId)).status, 201);
   assert.equal((await publish('?id=' + pdfId)).status, 404);
-  assert.equal((await change(pdfId, { published: true })).status, 200);
+  assert.equal((await change(pdfId, { revision: 1, published: true })).status, 200);
   const pdf = await publish('?id=' + pdfId);
   assert.equal(pdf.status, 200);
   assert.equal(pdf.headers.get('Content-Type'), 'application/pdf');

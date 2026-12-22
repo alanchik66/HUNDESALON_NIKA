@@ -8,7 +8,19 @@
   const offerInputs = { badge: byId('offer-badge'), title: byId('offer-name'), description: byId('offer-description') };
   const api = '/api/admin/';
   let snapshot = null;
+  const hosted = location.hostname === 'admin.hundesalon-nika.com';
+  const scope = hosted ? 'Основной сайт' : 'Предпросмотр';
+  byId('site-scope').textContent = scope;
+  byId('site-scope').dataset.live = String(hosted);
+  byId('login-scope').textContent = hosted
+    ? 'Основной сайт. Изменения будут видны посетителям.'
+    : 'Предпросмотр. Изменения сохраняются отдельно от основного сайта.';
+  if (hosted) byId('open-site').href = 'https://hundesalon-nika.com/ru/';
+  else byId('open-site').firstChild.textContent = 'Открыть превью ';
+
   let bookingDraft = null;
+  let matteDraft = null;
+  let noticeTimer;
   let active = 'settings';
   let busy = false;
   let session = 0;
@@ -66,6 +78,12 @@
     const node = byId(id);
     node.textContent = text;
     node.dataset.error = String(error);
+    if (id === 'status') {
+      clearTimeout(noticeTimer);
+      if (text && !error && !byId('console').hidden && !text.endsWith('…')) {
+        noticeTimer = setTimeout(() => { node.textContent = ''; }, 4500);
+      }
+    }
   }
 
   async function request(endpoint, method = 'GET', data, signal) {
@@ -116,12 +134,13 @@
   }
 
   function comparisonFormHasDraft() {
-    return ['before', 'after'].some(side => byId('comparison-' + side).files.length > 0) ||
+    return byId('comparison-category').selectedIndex > 0 ||
+      ['before', 'after'].some(side => byId('comparison-' + side).files.length > 0) ||
       ['title', 'beforeAlt', 'afterAlt'].some(key => byId('comparison-' + comparisonFields[key]).value.trim());
   }
 
   function hasUnsavedChanges() {
-    return bookingDraft !== null || pageDirty || offerEditor?.dirty || mediaEditor?.dirty || comparisonEditor?.dirty || mediaFormHasDraft() || comparisonFormHasDraft();
+    return bookingDraft !== null || matteDraft !== null || pageDirty || offerEditor?.dirty || mediaEditor?.dirty || comparisonEditor?.dirty || mediaFormHasDraft() || comparisonFormHasDraft();
   }
 
   function updateGuard() {
@@ -156,6 +175,7 @@
     const dialog = byId('discard-dialog');
     byId('discard-title').textContent = labels.title || 'Несохранённые правки';
     byId('discard-question').textContent = question;
+    byId('discard-conflicts').replaceChildren(...(labels.conflicts || []));
     byId('discard-stay').textContent = labels.stay || 'Продолжить редактирование';
     byId('discard-action').textContent = labels.action || 'Отклонить правки';
     dialog.returnValue = 'stay';
@@ -183,10 +203,19 @@
     byId('media-reload').hidden = true;
     if (byId('page-preview-dialog').open) byId('page-preview-dialog').close();
     if (byId('page-history-dialog').open) byId('page-history-dialog').close();
+    if (byId('discard-dialog').open) byId('discard-dialog').close('stay');
     closeMediaEditor();
     closeComparisonEditor();
     snapshot = null;
     bookingDraft = null;
+    matteDraft = null;
+    byId('search').value = '';
+    byId('filter').value = 'all';
+    byId('media-language').value = 'ru';
+    byId('page-language').value = 'ru';
+    byId('media-visibility').hidden = true;
+    message('', false, 'page-status');
+    message('', false, 'media-status');
     byId('booking-settings').hidden = true;
     byId('booking-current').textContent = '';
     byId('booking-stage').value = 'entry';
@@ -197,8 +226,9 @@
     busy = false;
     closeOffer();
     setPageDirty(false);
-    for (const id of ['settings-rows', 'priority-setting', 'offers-list', 'offer-section', 'page-fields', 'page-select', 'page-list', 'page-preview-fields', 'page-versions', 'media-list', 'media-page', 'comparison-list']) byId(id).replaceChildren();
+    for (const id of ['settings-rows', 'shop-setting', 'priority-setting', 'offers-list', 'offer-section', 'page-fields', 'page-select', 'page-list', 'page-preview-fields', 'page-versions', 'media-list', 'media-page', 'comparison-list']) byId(id).replaceChildren();
     byId('google-check-status')?.replaceChildren();
+    byId('google-check').disabled = false;
     byId('page-search').value = '';
     byId('page-field-search').value = '';
     byId('page-links').hidden = true;
@@ -232,6 +262,7 @@
 
   function setBusy(value) {
     busy = value;
+    byId('material-save').disabled = value || matteDraft === null;
     for (const btn of nav) btn.disabled = value;
     byId('logout').disabled = value;
     byId('page-select').disabled = value;
@@ -326,9 +357,16 @@
     const query = byId('search').value.trim().toLocaleLowerCase('ru');
     const filter = byId('filter').value;
     const rows = [];
-    const priority = byId('priority-setting');
-    priority.hidden = true;
-    priority.replaceChildren();
+    const shortcuts = { shop: byId('shop-setting'), promotions: byId('priority-setting') };
+    for (const slot of Object.values(shortcuts)) {
+      slot.hidden = true;
+      slot.replaceChildren();
+    }
+    const total = snapshot.settings.length;
+    const enabled = snapshot.settings.filter(setting => setting.enabled).length;
+    byId('section-count').textContent = 'Включено ' + enabled + ' из ' + total;
+    const filtering = query !== '' || filter !== 'all';
+    byId('shop-setting').parentElement.hidden = filtering;
     for (const setting of snapshot.settings) {
       if (filter !== 'all' && setting.enabled !== (filter === 'on')) continue;
       const label = setting.key === 'booking' ? 'Показывать раздел «Онлайн-запись»' : setting.label;
@@ -336,12 +374,12 @@
       const control = toggleControl(label, setting.enabled, setting.editable, enabled => {
         saveSetting({ key: setting.key, enabled }, label, 'setting:' + setting.key);
       }, 'setting:' + setting.key);
-      const pinned = setting.key === 'promotions' && !query && filter === 'all';
+      const pinned = !filtering && shortcuts[setting.key];
       const name = element(pinned ? 'div' : 'td');
       name.append(element('span', label, 'field-title'), element('span', setting.description, 'detail'));
       if (pinned) {
-        priority.replaceChildren(name, control);
-        priority.hidden = false;
+        pinned.replaceChildren(name, control);
+        pinned.hidden = false;
         continue;
       }
       const tr = element('tr');
@@ -351,7 +389,10 @@
       rows.push(tr);
     }
     byId('settings-rows').replaceChildren(...rows);
-    byId('empty').hidden = rows.length > 0;
+    byId('empty').hidden = !filtering || rows.length > 0;
+    byId('settings-rows').closest('table').hidden = !rows.length;
+    byId('filter-result').hidden = !filtering || !rows.length;
+    byId('filter-result').textContent = filtering ? 'Найдено ' + rows.length + ' из ' + total : '';
   }
 
   function renderOffers() {
@@ -386,10 +427,19 @@
   function previewMaterial() {
     const level = Number(materialLevel.value);
     byId('material-value').value = level + '%';
+    matteDraft = snapshot && level !== snapshot.matte ? level : null;
+    byId('material-save').disabled = busy || matteDraft === null;
+    byId('material-cancel').hidden = matteDraft === null;
+    updateGuard();
     materialLevel.setAttribute('aria-valuetext', level + '%');
     byId('material-preview').style.setProperty('--opening-matte', level);
   }
   materialLevel.addEventListener('input', previewMaterial);
+  byId('material-cancel').onclick = () => {
+    materialLevel.value = snapshot.matte;
+    previewMaterial();
+    materialLevel.focus();
+  };
   byId('material-reset').onclick = () => {
     materialLevel.value = snapshot.defaultMatte;
     previewMaterial();
@@ -397,13 +447,14 @@
   byId('material-save').onclick = () => saveSetting({ matte: Number(materialLevel.value) }, 'Материал', 'material');
 
   function applySnapshot(next) {
-    if (next.bookingStage !== snapshot?.bookingStage) bookingDraft = null;
+    if (next.bookingStage === bookingDraft) bookingDraft = null;
     snapshot = next;
     renderBooking();
-    materialLevel.value = next.matte;
+    materialLevel.value = matteDraft ?? next.matte;
     previewMaterial();
     renderSettings();
     renderOffers();
+    if (currentPage) updatePageVisibility();
   }
 
   function restoreFocus(key) {
@@ -413,6 +464,20 @@
 
   async function saveSetting(change, label, focusKey) {
     if (busy || !snapshot) return;
+    const token = session;
+    if (change.key === 'shop' && change.enabled) {
+      renderSettings();
+      const confirmed = await confirmDiscard(
+        hosted ? 'Витрина и корзина станут доступны посетителям на всех четырёх языках.' :
+          'Витрина и корзина откроются только в предпросмотре. Основной сайт останется без изменений.',
+        { title: 'Открыть магазин?', stay: 'Оставить скрытым', action: 'Открыть магазин' }
+      );
+      if (token !== session || !snapshot) return;
+      if (!confirmed) {
+        restoreFocus(focusKey);
+        return;
+      }
+    }
     const showingBooking = change.key === 'booking' && change.enabled;
     if (change.bookingStage === 'open' || (showingBooking && snapshot.bookingStage === 'open')) {
       if (showingBooking) renderSettings();
@@ -425,6 +490,7 @@
         return;
       }
     }
+    if (token !== session || !snapshot || busy) return;
     setBusy(true);
     message('Сохраняем…');
     try {
@@ -513,6 +579,13 @@
   byId('google-check')?.addEventListener('click', async event => {
     const button = event.currentTarget;
     if (busy) return;
+    if (button.disabled) return;
+    if (hasUnsavedChanges()) {
+      message('Сначала сохраните или отмените несохранённые изменения.', true, 'google-check-status');
+      return;
+    }
+    const token = session;
+    setBusy(true);
     button.disabled = true;
     message('Проверяем подключение…', false, 'google-check-status');
     const labels = {
@@ -528,16 +601,25 @@
       const { ok, checks } = await request('google-integration-check', 'POST');
       const report = [['Авторизация Google', 'oauth'], ['Таблица', 'sheets'], ['Календарь', 'calendar']]
         .map(([label, key]) => label + ': ' + (labels[checks[key]] || 'неизвестно')).join('. ');
-      if (!byId('console').hidden) message(report + '.', !ok, 'google-check-status');
+      if (token === session) message(report + '.', !ok, 'google-check-status');
     } catch (error) {
-      if (!byId('console').hidden) message(problem(error), true, 'google-check-status');
+      if (token === session) handleError(error, 'google-check-status');
     } finally {
-      button.disabled = false;
+      setBusy(false);
+      if (token === session) button.disabled = false;
     }
   });
   byId('retry').addEventListener('click', start);
-  byId('search').addEventListener('input', renderSettings);
-  byId('filter').addEventListener('change', renderSettings);
+  function filterSettings(event) {
+    // The pinned cards move into the filtered list above the mobile keyboard.
+    const field = event.currentTarget;
+    const top = field.getBoundingClientRect().top;
+    renderSettings();
+    const shift = field.getBoundingClientRect().top - top;
+    if (shift) window.scrollBy({ top: shift, behavior: 'instant' });
+  }
+  byId('search').addEventListener('input', filterSettings);
+  byId('filter').addEventListener('change', filterSettings);
   for (const id of ['offer-language', 'page-language', 'media-language']) {
     for (const [code, text] of Object.entries(locales)) {
       const option = element('option', text);
@@ -715,13 +797,35 @@
     let url;
     try { if (value) url = new URL(value, window.location.origin); } catch { /* Omit unavailable links. */ }
     link.hidden = !url || url.origin !== window.location.origin;
-    if (link.hidden) link.removeAttribute('href');
-    else link.href = url.href;
+    if (link.hidden) {
+      link.removeAttribute('href');
+      return;
+    }
+    if (hosted && id === 'page-public-link') url.host = new URL(byId('open-site').href).host;
+    link.href = url.href;
+  }
+
+  function sectionFor(slug) {
+    return snapshot?.settings.find(item => item.slug === slug?.split('/')[0] || (slug === 'reviews' && item.key === 'reviews'));
+  }
+
+  function visibilityNote(slug) {
+    const section = sectionFor(slug);
+    if (!section) return '';
+    if (!section.enabled) return 'Раздел «' + section.label + '» скрыт. Публикация не откроет его посетителям.';
+    if (section.key === 'booking' && snapshot.bookingStage === 'entry') return 'Вместо страницы пока отображается уведомление о паузе.';
+    return '';
+  }
+
+  function updatePageVisibility() {
+    const note = visibilityNote(currentPage.slug);
+    byId('page-state').textContent = [pageStateLabel(), note].filter(Boolean).join('. ');
+    setPageLink('page-public-link', note ? null : currentPage.url);
   }
 
   function pageStateLabel() {
     const version = currentPage.publishedRevision || 0;
-    const text = version > 0 ? `На сайте версия ${version}` : 'На сайте исходная версия';
+    const text = version > 0 ? `Опубликована версия ${version}` : 'Исходная версия';
     return currentPage.hasDraft ? text + ' · Есть черновик' : text;
   }
 
@@ -783,8 +887,7 @@
     byId('page-fields').replaceChildren(...groups.values(), ...(seo ? [seo] : []));
     byId('page-field-search-row').hidden = !data.fields.length;
     filterPageFields();
-    byId('page-state').textContent = pageStateLabel();
-    setPageLink('page-public-link', data.url);
+    updatePageVisibility();
     setPageLink('page-preview-link', data.previewUrl);
     byId('page-links').hidden = false;
     byId('page-form').hidden = !data.fields.length && !data.hasDraft;
@@ -867,6 +970,21 @@
         message('Набор полей изменился. Скопируйте правки, затем отмените ввод и загрузите актуальную версию.', true, 'page-status');
         return;
       }
+      const base = new Map(currentPage.fields.map(field => [field.id, field.value]));
+      const conflicts = latest.fields.filter(field => Object.hasOwn(values, field.id) &&
+        base.get(field.id) !== field.value && values[field.id] !== field.value);
+      if (conflicts.length) {
+        const keep = await confirmDiscard('Эти поля изменили в другом сеансе. Перенести ваш текст в новую версию для дальнейшего редактирования?', {
+          title: 'Проверьте различия', stay: 'Вернуться', action: 'Перенести мои правки',
+          conflicts: conflicts.map(field => {
+            const row = element('section', undefined, 'copy-preview-item');
+            row.append(element('h3', field.label || field.id), element('strong', 'Свежая версия'),
+              element('p', field.value), element('strong', 'Ваш текст'), element('p', values[field.id] || field.original));
+            return row;
+          }),
+        });
+        if (!keep) return;
+      }
       showPage(latest);
       for (const input of byId('page-fields').querySelectorAll('[data-field]')) {
         if (Object.hasOwn(values, input.dataset.field)) input.value = values[input.dataset.field];
@@ -895,7 +1013,7 @@
       if (proposed === published) return [];
       const item = element('section', undefined, 'copy-preview-item');
       const columns = element('div', undefined, 'copy-preview-columns');
-      for (const [name, content] of [['На сайте', published], ['В редакторе', proposed]]) {
+      for (const [name, content] of [['Опубликовано', published], ['В редакторе', proposed]]) {
         const column = element('div');
         const text = element('p', content);
         text.lang = currentPage.locale;
@@ -929,7 +1047,8 @@
     message(pageMutationMessages[action][0], false, 'page-status');
     try {
       showPage(await request('page', 'PATCH', { locale, slug, revision, action, ...extra }));
-      message(pageMutationMessages[action][1], false, 'page-status');
+      const note = action === 'publish' ? visibilityNote(slug) : '';
+      message([pageMutationMessages[action][1], note].filter(Boolean).join(' '), false, 'page-status');
     } catch (error) {
       if (error.code === 'revision_conflict' || (error.status === 409 && !error.code)) {
         pageConflict = true;
@@ -965,7 +1084,8 @@
   });
   byId('page-publish').addEventListener('click', async () => {
     if (!byId('page-form').reportValidity()) return;
-    const confirmed = await confirmDiscard(`Опубликовать текущий текст страницы «${pageContext()}»? Посетители сразу увидят правки.`, {
+    const effect = visibilityNote(currentPage.slug) || (hosted ? 'Текст станет доступен посетителям.' : 'Изменится только предпросмотр.');
+    const confirmed = await confirmDiscard(`Опубликовать текущий текст страницы «${pageContext()}»? ${effect}`, {
       title: 'Публикация страницы', stay: 'Вернуться', action: 'Опубликовать',
     });
     if (confirmed) mutatePage('publish', pageDirty ? { values: changedFields() } : {});
@@ -985,7 +1105,7 @@
       const info = element('div');
       const name = version.revision === 0 ? 'Исходный текст' : `Версия ${version.revision}`;
       info.append(element('strong', name));
-      if (version.revision === (currentPage.publishedRevision || 0)) info.append(element('span', 'Сейчас на сайте', 'detail'));
+      if (version.revision === (currentPage.publishedRevision || 0)) info.append(element('span', 'Опубликованная версия', 'detail'));
       const date = new Date(version.createdAt);
       if (version.createdAt && Number.isFinite(date.getTime())) info.append(element('span', versionDate.format(date), 'detail'));
       const restore = element('button', 'Восстановить в черновик', 'secondary');
@@ -1010,6 +1130,18 @@
     })) return;
     mutatePage('restore', { version });
   });
+  function mediaStatus(item) {
+    if (!item.published) return 'Черновик';
+    const section = sectionFor(mediaMode === 'comparisons' ? 'do-i-posle' : mediaTarget().slug);
+    if (section?.enabled === false) return 'Раздел скрыт';
+    return section?.key === 'booking' && snapshot.bookingStage === 'entry' ? 'Опубликовано · запись на паузе' : 'Опубликовано';
+  }
+
+  function mediaNote() {
+    return visibilityNote(mediaMode === 'comparisons' ? 'do-i-posle' : mediaTarget().slug);
+  }
+
+  let selectedMedia = {};
   function mediaTarget() {
     const slug = mediaMode === 'pages' ? byId('media-page').value : 'galereya';
     return { locale: byId('media-language').value, slug };
@@ -1022,6 +1154,7 @@
     const form = byId(comparisons ? 'comparison-form' : 'media-form');
     const list = byId(comparisons ? 'comparison-list' : 'media-list');
     byId('media-filters').hidden = false;
+    byId('media-visibility').hidden = true;
     byId('media-page-choice').hidden = mode !== 'pages';
     byId('media-form').hidden = true;
     byId('comparison-form').hidden = true;
@@ -1048,6 +1181,10 @@
         if (!mediaPages.some(page => page.slug === 'promotions')) mediaPages.push({ slug: 'promotions', label: 'Акции' });
         setPageOptions('media-page', mediaPages);
       }
+      selectedMedia = { 'media-mode': mediaMode, 'media-language': byId('media-language').value, 'media-page': byId('media-page').value };
+      const note = mediaNote();
+      byId('media-visibility').textContent = note;
+      byId('media-visibility').hidden = !note;
       const target = comparisons ? { locale: byId('media-language').value } : mediaTarget();
       const { items } = await request((comparisons ? 'comparisons?' : 'media?') + new URLSearchParams(target));
       if (requestId !== mediaRequest) return;
@@ -1099,9 +1236,9 @@
           visibility.querySelector('input').checked = false;
           return;
         }
-        patchMedia(item, { published }, published ? 'Показ файла включён.' : 'Файл скрыт с сайта.', focusKey);
+        patchMedia(item, { published }, published ? mediaNote() || 'Показ файла включён.' : 'Файл скрыт с сайта.', focusKey);
       }, focusKey);
-      visibility.querySelector('span').textContent = item.published ? 'На сайте' : 'Черновик';
+      visibility.querySelector('span').textContent = mediaStatus(item);
       const edit = mediaButton('Изменить', 'Изменить описание «' + item.title + '»', () => openMediaEditor(item));
       edit.dataset.focusKey = 'media-edit:' + item.id;
       controls.append(visibility, edit);
@@ -1178,7 +1315,7 @@
     if (busy || !await confirmDiscard('Удалить черновик «' + item.title + '»? Файл исчезнет из медиатеки.', {
       title: 'Удаление черновика', stay: 'Отмена', action: 'Удалить черновик',
     })) return;
-    await mutateMedia('media?' + new URLSearchParams({ id: item.id }), 'DELETE', undefined, () => {
+    await mutateMedia('media?' + new URLSearchParams({ id: item.id, revision: item.revision }), 'DELETE', undefined, () => {
       mediaItems = mediaItems.filter(existing => existing.id !== item.id);
       message('Черновик удалён.', false, 'media-status');
     }, 'media-edit:' + item.id);
@@ -1265,9 +1402,9 @@
           openComparisonEditor(item, 'Введите описания обеих фотографий перед показом на сайте.');
           return;
         }
-        patchComparison(item, { published }, published ? 'Показ сравнения включён.' : 'Сравнение скрыто с сайта.', focusKey);
+        patchComparison(item, { published }, published ? mediaNote() || 'Показ сравнения включён.' : 'Сравнение скрыто с сайта.', focusKey);
       }, focusKey);
-      visibility.querySelector('span').textContent = item.published ? 'На сайте' : 'Черновик';
+      visibility.querySelector('span').textContent = mediaStatus(item);
       const edit = mediaButton('Изменить', 'Изменить сравнение «' + item.title + '»', () => openComparisonEditor(item));
       edit.dataset.focusKey = 'comparison-edit:' + item.id;
       actions.append(visibility, edit);
@@ -1478,21 +1615,23 @@
     }, { pending: 'Подготавливаем фотографии…' });
   });
 
-  byId('media-mode').addEventListener('change', async event => {
-    const next = event.currentTarget.value;
-    if (busy || next === mediaMode) return;
+  async function changeMediaTarget(event) {
+    const select = event.currentTarget;
+    const next = select.value;
     const comparisons = mediaMode === 'comparisons';
     const hasDraft = comparisons ? comparisonFormHasDraft() : mediaFormHasDraft();
-    if (hasDraft && !await confirmDiscard('Сменить раздел медиатеки без загрузки выбранных файлов?')) {
-      byId('media-mode').value = mediaMode;
+    if (busy || (hasDraft && !await confirmDiscard('При смене раздела, языка или страницы выбранные файлы и подписи сбросятся. Продолжить?', {
+      stay: 'Остаться', action: 'Сбросить и перейти',
+    }))) {
+      select.value = selectedMedia[select.id];
       return;
     }
     byId(comparisons ? 'comparison-form' : 'media-form').reset();
-    mediaMode = next;
+    if (select.id === 'media-mode') mediaMode = next;
     updateGuard();
     loadMedia();
-  });
-  for (const id of ['media-language', 'media-page']) byId(id).addEventListener('change', loadMedia);
+  }
+  for (const id of ['media-mode', 'media-language', 'media-page']) byId(id).addEventListener('change', changeMediaTarget);
   byId('media-reload').addEventListener('click', loadMedia);
   byId('media-form').addEventListener('input', updateGuard);
   byId('media-file').addEventListener('change', event => {

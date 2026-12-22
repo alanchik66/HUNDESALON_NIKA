@@ -131,10 +131,10 @@
       services: 'НАШИ УСЛУГИ',
       price: 'ПРАЙС-ЛИСТ',
       gallery: 'ГАЛЕРЕЯ',
-      galleryAll: 'НАША ГАЛЕРЕЯ',
-      galleryAllHint: 'Фото лучших работ салона',
-      beforeAfter: 'ДО И ПОСЛЕ',
-      beforeAfterHint: 'Интерактивный слайдер сравнения',
+      galleryAll: 'Наши работы',
+      galleryAllHint: 'Фото и видео из салона',
+      beforeAfter: 'До и после',
+      beforeAfterHint: 'Сравнение в одном кадре',
       contacts: 'КОНТАКТЫ',
       shop: 'МАГАЗИН',
       booking: 'ОНЛАЙН ЗАКАЗ',
@@ -154,10 +154,10 @@
       services: 'НАШІ ПОСЛУГИ',
       price: 'ПРАЙС-ЛИСТ',
       gallery: 'ГАЛЕРЕЯ',
-      galleryAll: 'НАША ГАЛЕРЕЯ',
-      beforeAfter: 'ДО ТА ПІСЛЯ',
-      galleryAllHint: 'Фото найкращих робіт салону',
-      beforeAfterHint: 'Інтерактивний слайдер порівняння',
+      galleryAll: 'Наші роботи',
+      beforeAfter: 'До та після',
+      galleryAllHint: 'Фото й відео із салону',
+      beforeAfterHint: 'Порівняння в одному кадрі',
       contacts: 'КОНТАКТИ',
       shop: 'МАГАЗИН',
       booking: 'ОНЛАЙН ЗАПИС',
@@ -177,10 +177,10 @@
       services: 'UNSERE LEISTUNGEN',
       price: 'PREISLISTE',
       gallery: 'GALERIE',
-      galleryAll: 'UNSERE GALERIE',
-      galleryAllHint: 'Fotos unserer besten Arbeiten',
-      beforeAfter: 'VORHER & NACHHER',
-      beforeAfterHint: 'Interaktiver Vorher-Nachher-Slider',
+      galleryAll: 'Unsere Arbeiten',
+      galleryAllHint: 'Fotos und Videos aus dem Salon',
+      beforeAfter: 'Vorher & Nachher',
+      beforeAfterHint: 'Zwei Bilder im Vergleich',
       contacts: 'KONTAKTE',
       shop: 'SHOP',
       booking: 'ONLINE BUCHEN',
@@ -200,10 +200,10 @@
       services: 'OUR SERVICES',
       price: 'PRICE LIST',
       gallery: 'GALLERY',
-      galleryAll: 'OUR GALLERY',
-      galleryAllHint: 'Photos of our best work',
-      beforeAfter: 'BEFORE & AFTER',
-      beforeAfterHint: 'Interactive comparison slider',
+      galleryAll: 'Our work',
+      galleryAllHint: 'Salon photos and videos',
+      beforeAfter: 'Before & after',
+      beforeAfterHint: 'Compare both photos side by side',
       contacts: 'CONTACTS',
       shop: 'SHOP',
       booking: 'BOOK ONLINE',
@@ -321,6 +321,7 @@
   const HEADER_WEATHER_SUN_DISC_FRACTION =
     0.7 / (Math.sqrt(4.55 ** 2 - 0.7 ** 2) * Math.tan(17.5 * Math.PI / 180));
   const HEADER_WEATHER_MOON_DISC_FRACTION = 0.51;
+  // Legacy base proportions for the compact header, without a panorama.
   const HEADER_WEATHER_MOON_DIAMETER_RATIO = 0.8;
   const HEADER_WEATHER_MOON_SIZE_FACTOR =
     HEADER_WEATHER_MOON_DIAMETER_RATIO * HEADER_WEATHER_SUN_DISC_FRACTION / HEADER_WEATHER_MOON_DISC_FRACTION;
@@ -1162,6 +1163,23 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   height: clamp(68px, 14vw, 92px) !important;
 }
 
+/* Both painted discs share one angular scale in the city panorama. The
+   percentage follows the sky stack, independent of the window and of the
+   collapsed hours. Transparent texture margins and the halo are not a limb. */
+.weather-orb-stack--dropdown .weather-orb-overlay--dropdown.is-sun {
+  --orb-disc-fraction: ${HEADER_WEATHER_SUN_DISC_FRACTION};
+}
+
+.weather-orb-stack--dropdown .weather-orb-overlay--dropdown.is-moon {
+  --orb-disc-fraction: ${HEADER_WEATHER_MOON_DISC_FRACTION};
+}
+
+.weather-orb-stack--dropdown .weather-orb-overlay--dropdown:is(.is-sun, .is-moon) {
+  width: calc(clamp(17px, 6%, 30px) * var(--orb-disc-scale, 1) / var(--orb-disc-fraction) / var(--orb-scale-visible, 1)) !important;
+  height: auto !important;
+  aspect-ratio: 1;
+}
+
 .weather-orb-overlay__video {
   display: block !important;
   width: 100% !important;
@@ -1755,22 +1773,12 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 .weather-location-consent strong { font-size: 1.18em; color: #ffe2a1; }
 .weather-location-consent p { margin: 12px 0; }
 .weather-location-consent a { display: block; color: #f9d690; font-size: 14px; text-decoration: underline; }
-.weather-location-consent button, .weather-city-save {
+.weather-location-consent button {
   cursor: pointer; border: 1px solid #eac57c70; border-radius: 30px; color: #ffe6b2;
-  background: #0c201edb; font: 500 14px/1.3 system-ui, sans-serif; padding: 8px 14px; min-height: 40px;
+  display: block; margin-top: 12px; width: 100%; min-height: 44px;
+  background: #0c201edb; font: 500 14px/1.3 system-ui, sans-serif; padding: 8px 14px;
 }
-.weather-location-consent button { display: block; margin-top: 12px; width: 100%; min-height: 44px; }
 .weather-location-consent button:first-of-type { background: #f5d992; color: #12241d; }
-.weather-city-controls {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
-  gap: 6px 10px; max-width: 100%;
-}
-.weather-city-controls[hidden], .weather-city-save[hidden] { display: none !important; }
-.weather-city-controls .weather-city-save:not([hidden]) {
-  min-height: 44px; margin: 0; white-space: normal; overflow-wrap: anywhere;
-}
-.weather-city-save { border-color: #99ffcf66; color: #e6fff1; }
-.weather-city-controls button:focus-visible { outline: 2px solid #ffe39d; outline-offset: 2px; }
 .weather-header-attribution {
   flex: none;
   min-width: 0;
@@ -3374,7 +3382,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   border: 1px solid rgb(255 232 176 / 18%) !important;
   background: rgb(5 12 10 / 48%) !important;
   color: rgb(255 246 228 / 92%) !important;
-  white-space: nowrap !important;
+  white-space: normal !important;
+  text-align: center;
+  text-wrap: balance;
   -webkit-backdrop-filter: blur(10px) !important;
   backdrop-filter: blur(10px) !important;
 }
@@ -3452,6 +3462,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
 .weather-header-dropdown {
   --weather-location-gap: 12px;
+  --weather-control-matte: 0.05;
+  --weather-control-filter: blur(calc(16px * var(--weather-control-matte))) saturate(1.12);
+  --weather-control-glass: linear-gradient(145deg, rgb(255 255 255 / 10%), transparent 40%, rgb(183 235 242 / 5%)) rgb(3 20 24 / 34%);
   /* Padding keeps the content inset while the absolute sky reaches the edge. */
   border: 0 !important;
   padding: 1px !important;
@@ -3570,12 +3583,14 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 }
 
 .weather-header-dropdown__toolbar {
+  /* Keep the tap targets within the existing row gaps. */
+  margin-block: -6px !important;
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) !important;
   justify-items: stretch !important;
   align-items: stretch !important;
   row-gap: 12px !important;
-  padding-inline: 16px !important;
+  padding-inline: 0 !important;
 }
 
 .weather-header-dropdown__toolbar:has(.weather-location-selector__suggestions) {
@@ -3584,106 +3599,116 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 }
 
 .weather-header-dropdown .weather-location-selector__suggestions {
+  border: 0 !important;
   background: #0b1513 !important;
   overscroll-behavior: contain;
 }
 
 .weather-location-selector--compact {
+  --location-hint-size: clamp(11px, 3.2vw, 14px);
   display: grid !important;
-  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-columns: minmax(0, 1fr) 44px !important;
   min-width: 0;
-  width: 100% !important;
-  justify-content: stretch !important;
-  align-items: stretch !important;
-  gap: var(--weather-location-gap, 12px) !important;
+  width: min(100%, calc(16 * var(--location-hint-size) + 104px)) !important;
+  justify-self: center;
+  gap: 0 !important;
 }
 
-.weather-location-selector__form--compact {
-  flex: 0 0 auto !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  justify-self: center !important;
-}
-
+.weather-location-selector__form--compact,
 .weather-location-selector__search-wrap,
 .weather-location-selector__search {
+  min-width: 0;
   width: 100% !important;
   max-width: 100% !important;
 }
 
-.weather-location-selector__input {
-  width: 100% !important;
+.weather-header-dropdown .weather-location-selector__search,
+.weather-header-dropdown .weather-location-selector__current--compact {
+  box-sizing: border-box;
+  height: 44px !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  border: 0 !important;
+  border-radius: 999px !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  position: relative;
+  isolation: isolate;
+}
+
+/* 32px of glass inside a 44px touch target. */
+.weather-header-dropdown .weather-location-selector__search::before,
+.weather-header-dropdown .weather-location-selector__current--compact::before {
+  content: '';
+  position: absolute;
+  inset: 6px 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--weather-control-glass);
+  -webkit-backdrop-filter: var(--weather-control-filter);
+  backdrop-filter: var(--weather-control-filter);
+}
+
+.weather-header-dropdown .weather-location-selector__current--compact::before {
+  inset-inline: 6px;
+}
+
+.weather-header-dropdown .weather-location-selector__search > button,
+.weather-header-dropdown .weather-location-selector__current--compact {
+  display: flex !important;
+  justify-content: center !important;
+  align-items: center !important;
+  width: 44px !important;
+  height: 44px !important;
+  flex: none;
+  outline: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.weather-header-dropdown .weather-location-selector__search > button:disabled {
+  color: rgb(255 254 246 / 68%);
+  opacity: 1;
+}
+
+.weather-header-dropdown .weather-location-selector__input {
+  min-width: 0;
+  flex: 1 1 0%;
+  height: 44px;
+  padding: 0 0 0 10px !important;
   letter-spacing: 0 !important;
   font-size: clamp(11px, 1.65vw, 15px) !important;
   line-height: 1.25 !important;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 90%);
 }
 
 @media (any-pointer: coarse), (max-width: 1000px) {
-  .weather-location-selector__input {
+  .weather-header-dropdown .weather-location-selector__input {
     font-size: max(16px, 1rem) !important;
   }
 }
 
 .weather-location-selector__input::placeholder {
-  font-size: clamp(11px, 1.65vw, 15px) !important;
+  color: rgb(255 254 246 / 90%) !important;
+  opacity: 1;
+  font-size: var(--location-hint-size, 14px) !important;
   letter-spacing: 0 !important;
 }
 
-.weather-header-dropdown .weather-location-selector__current--compact {
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  align-self: center !important;
-  justify-self: center !important;
-  width: fit-content !important;
-  min-width: 44px !important;
-  max-width: 100% !important;
-  min-height: 44px !important;
-  padding: 0 !important;
-  border: 0 !important;
-  border-radius: 999px !important;
-  background: transparent !important;
-  color: rgba(255, 244, 220, 0.96) !important;
-  line-height: 1.2 !important;
-  transform: none !important;
-}
-
-/* The inner pill is shorter than its 44px touch target. */
-.weather-header-dropdown .weather-location-selector__pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 34px;
-  max-width: 100%;
-  padding: 0 8px 0 3px;
-  border: 1px solid rgba(255, 224, 165, 0.32) !important;
-  border-radius: inherit;
-  background: linear-gradient(180deg, rgba(11, 18, 16, 0.94), rgba(8, 14, 12, 0.92)) !important;
-  transition: border-color 0.24s ease, box-shadow 0.24s ease;
-}
-
-.weather-header-dropdown .weather-location-selector__pill > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.weather-header-dropdown .weather-location-selector__current--compact:is(:hover, :focus-visible):not(:disabled) .weather-location-selector__pill {
-  border-color: rgba(245, 230, 178, 0.52) !important;
-  background: linear-gradient(180deg, rgba(14, 23, 20, 0.96) 0%, rgba(10, 17, 14, 0.94) 100%) !important;
-  box-shadow: 0 0 0 1px rgba(245, 230, 178, 0.28), inset 0 0 20px rgba(201, 168, 76, 0.1);
-}
-
-.weather-header-dropdown .weather-location-selector__current--compact:focus-visible {
-  outline: 2px solid rgb(245 230 178 / 75%);
-  outline-offset: 1px;
-}
-
 .weather-header-dropdown .weather-location-selector__pin {
-  width: 26px !important;
-  min-width: 26px !important;
-  height: 26px !important;
+  width: 28px !important;
+  height: 28px !important;
   object-fit: contain;
+  pointer-events: none;
+  transition: filter .2s ease, transform .2s ease;
+}
+
+.weather-location-selector__current--compact:is(:hover, :focus-visible):not(:disabled) .weather-location-selector__pin,
+.weather-location-selector__search > button:focus-visible svg {
+  filter: brightness(1.35) drop-shadow(0 0 4px #ffdc8a);
+  transform: scale(1.1);
 }
 
 .weather-header-trigger,
@@ -4305,10 +4330,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   text-shadow: 0 1px 2px #071722, 0 0 5px rgb(3 14 23 / 84%);
 }
 
-.weather-header-dropdown .weather-location-selector__input {
-  padding-block: 8px !important;
-}
-
 /* Drop repeated backdrop reads first. The tint, edge masks, glass gradients
    and all foreground weather layers remain at their original resolution. */
 :host([data-weather-performance]) .weather-header-dropdown__hero-chips > span,
@@ -4318,8 +4339,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 :host([data-weather-performance]) .weather-header-card__toggle,
 :host([data-weather-performance='fast']) .weather-header-dropdown-frame::before,
 :host([data-weather-performance='fast']) .weather-header-dropdown__close,
-:host([data-weather-performance='fast']) .weather-header-dropdown__close::before,
-:host([data-weather-performance='fast']) .weather-header-dropdown .weather-location-selector__search {
+:host([data-weather-performance='fast']) .weather-header-dropdown__close::before {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
@@ -4408,10 +4428,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   const HEADER_WEATHER_BERLIN_LABEL = 'Ber' + 'lin';
   const HEADER_WEATHER_BERLIN_ALIAS_KEY = ('ber' + 'lin').toLowerCase();
   const HEADER_WEATHER_SEARCH_PLACEHOLDER_BY_LANG = Object.freeze({
-    ru: 'Искать место: страна, город, индекс, село, район',
-    uk: 'Шукати місце: країна, місто, індекс',
-    de: 'Ort suchen: Land, Stadt, PLZ',
-    en: 'Search place: country, city, ZIP',
+    ru: 'Поиск по городу или индексу',
+    uk: 'Пошук за містом або індексом',
+    de: 'Ort oder Postleitzahl suchen',
+    en: 'Search by city or postal code',
   });
   const HEADER_WEATHER_LOCATION_STATUS_BY_LANG = Object.freeze({
     ru: Object.freeze({
@@ -4612,8 +4632,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     const galleryDesktopNavMarkup = `
       <div class="dropdown nav-gallery-dropdown">
-        <a href="${pathPrefix}galereya.html" class="btn-neon${activeClass('gallery')}"${activeAria('gallery')}>${copy.gallery}<span class="nav-dropdown-chevron" aria-hidden="true"></span></a>
-        <div class="dropdown-menu">
+        <button type="button" class="btn-neon nav-dropdown-trigger${activeClass('gallery')}" aria-expanded="false" aria-controls="gallery-menu">${copy.gallery}<span class="nav-dropdown-chevron" aria-hidden="true"></span></button>
+        <div class="dropdown-menu" id="gallery-menu">
           <a href="${pathPrefix}galereya.html"${submenuItemAttrs('galereya.html')}>
             <span class="dropdown-menu__item">
               <span class="dropdown-menu__label">${copy.galleryAll}</span>
@@ -4633,13 +4653,15 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   <a href="${pathPrefix}galereya${mobileExtension}"${submenuItemAttrs('galereya.html')}>${copy.gallery}</a>
   <a href="${pathPrefix}do-i-posle${mobileExtension}"${submenuItemAttrs('do-i-posle.html')}>${copy.beforeAfter}</a>`;
 
+    const disabled = (document.documentElement.dataset.disabledSections ?? 'promotions shop').split(' ');
+    const shopHidden = disabled.includes('shop');
     const primaryLinks = `
   <a href="${pathPrefix}nashi-uslugi${mobileExtension}"${mobileLinkAttrs('services')}>${copy.services}</a>
   <a href="${pathPrefix}prays-list${mobileExtension}"${mobileLinkAttrs('price')}>${copy.price}</a>
-  <a href="${pathPrefix}shop${mobileExtension}"${mobileLinkAttrs('shop')}>${copy.shop}</a>
+  ${shopHidden ? '' : `<a href="${pathPrefix}shop${mobileExtension}"${mobileLinkAttrs('shop')}>${copy.shop}</a>`}
   <a href="${pathPrefix}kontakty${mobileExtension}"${mobileLinkAttrs('contacts')}>${copy.contacts}</a>
   ${galleryMobileNavMarkup}`;
-    const promotionsLink = (document.documentElement.dataset.disabledSections ?? 'promotions').split(' ').includes('promotions') ? '' : `
+    const promotionsLink = disabled.includes('promotions') ? '' : `
   <a href="${pathPrefix}promotions${mobileExtension}" class="mobile-nav-link--promotions"${activeAria('promotions')}><img src="${assetPrefix}/images/icons/clash-royale.png" class="promo-btn-icon" alt="" aria-hidden="true" width="26" height="26"><span>${copy.promotions}</span></a>`;
     const isHomeRoute = currentRouteNormalized === 'index.html';
 
@@ -4683,7 +4705,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       <a href="${pathPrefix}o-nas.html" class="btn-neon${activeClass('about')}"${activeAria('about')}>${copy.about}</a>
       <a href="${pathPrefix}nashi-uslugi.html" class="btn-neon${activeClass('services')}"${activeAria('services')}>${copy.services}</a>
       <a href="${pathPrefix}prays-list.html" class="btn-neon${activeClass('price')}"${activeAria('price')}>${copy.price}</a>
-      <a href="${pathPrefix}shop.html" class="btn-neon nav-shop${activeClass('shop')}"${activeAria('shop')}><i class="fas fa-shopping-bag" aria-hidden="true"></i> ${copy.shop}</a>
+      ${shopHidden ? '' : `<a href="${pathPrefix}shop.html" class="btn-neon nav-shop${activeClass('shop')}"${activeAria('shop')}><i class="fas fa-shopping-bag" aria-hidden="true"></i> ${copy.shop}</a>`}
       ${galleryDesktopNavMarkup}
       <a href="${pathPrefix}kontakty.html" class="btn-neon${activeClass('contacts')}"${activeAria('contacts')}>${copy.contacts}</a>
     </nav>
@@ -8079,69 +8101,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       'Дозволити один раз', 'Скасувати'],
   };
 
-  // Only a named result deliberately chosen in the city search can be pinned.
-  // Never reuse a device position, a previous GPS grant or legacy location keys.
-  function weatherCityPreference(action = 'read', selected) {
-    const key = 'nika.weather.city.v1';
-    const lifetime = 90 * 86400000;
-    try {
-      const storage = window.localStorage;
-      if (action === 'clear') {
-        storage.removeItem(key);
-        return null;
-      }
-      const saving = action === 'save';
-      const entry = saving ? selected : JSON.parse(storage.getItem(key) || 'null');
-      if (!entry || entry.manual !== true || entry.deviceSelection ||
-          typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 120 ||
-          !Number.isFinite(entry.latitude) || !Number.isFinite(entry.longitude) ||
-          !hasValidHeaderWeatherCoordinates(entry.latitude, entry.longitude)) return null;
-      if (!saving && (!Number.isSafeInteger(entry.expires) || entry.expires <= Date.now() ||
-          entry.expires > Date.now() + lifetime)) {
-        storage.removeItem(key);
-        return null;
-      }
-      const city = {
-        manual: true, name: entry.name.trim(),
-        latitude: Number(entry.latitude.toFixed(2)), longitude: Number(entry.longitude.toFixed(2)),
-      };
-      for (const field of ['region', 'country', 'countryCode', 'timezone']) {
-        if (typeof entry[field] === 'string') city[field] = entry[field].slice(0, 120);
-      }
-      if (saving) storage.setItem(key, JSON.stringify({ ...city, expires: Date.now() + lifetime }));
-      return city;
-    } catch {
-      // Private browsing or a full storage quota must not disable live weather.
-      return undefined;
-    }
-  }
-
-  function syncWeatherCityControls(host, group, lang) {
-    const labels = {
-      de: ['Ort für 90 Tage merken', 'Gespeicherten Ort löschen', 'Speichern nicht möglich', 'Ort oder Postleitzahl suchen'],
-      en: ['Remember city for 90 days', 'Forget saved city', 'Storage unavailable', 'Search by city or postal code'],
-      ru: ['Запомнить город на 90 дней', 'Забыть сохранённый город', 'Хранилище недоступно', 'Поиск по городу или индексу'],
-      uk: ['Запам’ятати місто на 90 днів', 'Забути збережене місто', 'Сховище недоступне', 'Пошук за містом або індексом'],
-    }[lang] || [];
-    const input = group.parentElement?.querySelector('.weather-location-selector__input');
-    if (input && input.placeholder !== labels[3]) input.placeholder = labels[3];
-    const selected = host.__weatherWidgetInstance?.getState?.()?.location;
-    const isCity = host.dataset.weatherGeoSource === 'manual' && selected?.manual && selected.name;
-    const button = group.querySelector('.weather-city-save');
-    const saved = host.__weatherSavedCity;
-    const forget = saved && (!isCity || (selected.latitude === saved.latitude && selected.longitude === saved.longitude));
-    button.hidden = !isCity && !saved;
-    const label = host.__weatherCityStoreError ? labels[2] : forget ? labels[1] : labels[0];
-    if (button.textContent !== label) button.textContent = label;
-    button.onclick = () => {
-      const city = weatherCityPreference(forget ? 'clear' : 'save', selected);
-      host.__weatherCityStoreError = city === undefined;
-      if (!host.__weatherCityStoreError) host.__weatherSavedCity = city;
-      syncWeatherCityControls(host, group, lang);
-    };
-    group.hidden = button.hidden;
-  }
-
   function showWeatherLocationChoice(host) {
     const root = host.shadowRoot;
     if (host.__weatherGeoAbortController || root.querySelector('dialog.weather-location-consent')) return;
@@ -8235,6 +8194,26 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }
   }
 
+  let landscapeLoad;
+  function syncPlaceView(host, body, location, lang, addSource) {
+    if (host.dataset.weatherExpanded !== 'true') return;
+    if (!host.__weatherLandscape) {
+      if (!landscapeLoad) {
+        const url = resolveHeaderWeatherSunSceneModuleUrl().replace('header-weather-sun-scene.js', 'weather-landscape.js');
+        landscapeLoad = import(/* webpackIgnore: true */ url).catch(() => { landscapeLoad = null; });
+      }
+      landscapeLoad.then(module => {
+        if (!module || !host.isConnected || host.__weatherLandscape || host.dataset.weatherExpanded !== 'true') return;
+        host.__weatherLandscape = module;
+        syncHeaderWeatherAttribution(host);
+      });
+      return;
+    }
+    const panel = body.closest('.weather-header-dropdown');
+    const links = host.__weatherLandscape.syncLandscape(host, panel, location, lang, () => syncHeaderWeatherAttribution(host));
+    for (const [label, url] of links) addSource(label, url);
+  }
+
   function syncHeaderWeatherAttribution(host) {
     const root = host?.shadowRoot;
     const body = root?.querySelector('.weather-header-dropdown__body');
@@ -8246,20 +8225,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     const currentMeta = active?.weatherMeta || host.__weatherCurrentMeta || {};
     const lang = getHeaderWeatherPressureLang(host);
     const copy = weatherRights[lang] || weatherRights.en;
-    const geoButton = body.querySelector('button.weather-location-selector__current');
-    if (geoButton) {
-      let controls = body.querySelector('.weather-city-controls');
-      if (!controls) {
-        controls = document.createElement('div');
-        controls.className = 'weather-city-controls';
-        const save = document.createElement('button');
-        save.type = 'button';
-        save.className = 'weather-city-save';
-        controls.appendChild(save);
-        geoButton.after(controls);
-      }
-      syncWeatherCityControls(host, controls, lang);
-    }
     const sources = [];
     const addSource = (label, url) => {
       const normalizedLabel = String(label || '').trim();
@@ -8321,6 +8286,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       }).format(observed);
       addSource(meteosat('MSG CLM', observed) + ' · ' + time, 'https://view.eumetsat.int/productviewer/productDetails/msg_fes:clm');
     }
+    syncPlaceView(host, body, active?.location, lang, addSource);
     addSource('GeoNames', 'https://www.geonames.org/');
     addSource('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/');
     addSource(copy[2] + ' NIKA · ' + copy[3], '/' + lang + '/datenschutz#weather-sources');
@@ -10340,6 +10306,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       if (backdrop && !backdrop.hidden) {
         backdrop.hidden = true;
         glass.style.removeProperty('--weather-sky-daylight');
+        glass.style.removeProperty('--weather-city-light');
+        glass.style.removeProperty('--weather-city-windows');
+        glass.style.removeProperty('--weather-city-activity');
       }
       return;
     }
@@ -10351,13 +10320,15 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }
     backdrop.hidden = false;
     if (backdrop.dataset.skyPhase !== palette.phase) backdrop.dataset.skyPhase = palette.phase;
-    const daylight = String(palette.daylight);
-    if (glass.style.getPropertyValue('--weather-sky-daylight') !== daylight) {
-      glass.style.setProperty('--weather-sky-daylight', daylight);
+    for (const [name, level] of [['--weather-sky-daylight', palette.daylight],
+      ['--weather-city-light', palette.cityLight], ['--weather-city-windows', palette.cityWindows],
+      ['--weather-city-activity', palette.cityActivity]]) {
+      const value = String(level ?? 0);
+      if (glass.style.getPropertyValue(name) !== value) glass.style.setProperty(name, value);
     }
     const glow = palette.twilight;
     const menuSky = container.classList.contains('weather-header-dropdown');
-    const horizon = menuSky ? 'min(84%, 134px)' : '57%';
+    const horizon = menuSky ? 'var(--weather-ridge, min(84%, 134px))' : '57%';
     const light = glow && `ellipse 64% ${menuSky ? '86px' : '36%'} at ${(glow.x * 100).toFixed(1)}% ${horizon}`;
     const warmth = glow && `255 ${Math.round(155 - glow.evening * 44)} 93`;
     const values = {
@@ -11429,6 +11400,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     root?.querySelector('.weather-header-preview')?.toggleAttribute('inert', expanded && mobile);
     syncHeaderWeatherDropdownPlacement(host);
+    if (!expanded) host.__weatherLandscape?.resetLandscape(host);
     const setCurtain = open => {
       // The desktop header stays visible behind its popover. Only the mobile
       // curtain hides the preview and suspends the cloud, rain and sun clocks.
@@ -12417,6 +12389,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     if (!host) {
       return;
     }
+    host.__weatherLandscape?.resetLandscape(host);
+    delete host.__weatherLandscape;
 
     const header = host.closest?.('.header');
     if (host.__weatherCurtainFrame) window.cancelAnimationFrame(host.__weatherCurtainFrame);
@@ -12611,17 +12585,23 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     try {
       prepareHeaderWeatherLoadingState(host);
-      // Start the browser prompt in parallel with the widget, even for a saved city.
+      // Request a fresh device position in parallel with the widget on each page.
       const lookup = !host.dataset.weatherLocation &&
         (host.__weatherGeoResolvePromise || beginHeaderWeatherDeviceRequest(host));
+      if (lookup) {
+        // Retire the old city preference without reading it or touching other settings.
+        try {
+          window.localStorage.removeItem('nika.weather.city.v1');
+        } catch {
+          // Browser storage is optional, including in private browsing.
+        }
+      }
       const weatherWidget = await loadHeaderWeatherWidgetLoader(host.dataset.widgetSrc);
       if (!isCurrentMount()) return;
       let requestedLocation = host.dataset.weatherLocation;
       // Reattach a slow fix if a render retry already has the temporary fallback.
       let pendingLookup = host.__weatherGeoResolvePromise || null;
       if (lookup) {
-        const savedCity = weatherCityPreference();
-        host.__weatherSavedCity = savedCity || null;
         // A permission prompt can stay open indefinitely. Keep search available
         // and reuse the same request if the device answers after the first render.
         let timer;
@@ -12640,12 +12620,11 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
           commitHeaderWeatherDeviceLocation(host, point);
           requestedLocation = { latitude: point.latitude, longitude: point.longitude, deviceSelection: true };
         } else {
-          host.dataset.weatherLocation = savedCity ? `${savedCity.latitude}, ${savedCity.longitude}` : '51.34, 12.37';
-          host.dataset.weatherGeoSource = savedCity ? 'manual' : 'salon';
-          if (savedCity) host.dataset.weatherManualLocation = 'true';
+          host.dataset.weatherLocation = '51.34, 12.37';
+          host.dataset.weatherGeoSource = 'salon';
           host.dataset.weatherGeoResolved = 'true';
           host.dataset.weatherAreaState = 'resolved';
-          requestedLocation = savedCity || host.dataset.weatherLocation;
+          requestedLocation = host.dataset.weatherLocation;
         }
       }
 

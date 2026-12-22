@@ -11,7 +11,6 @@ const declaration = name => {
   return match[0];
 };
 const functions = [
-  'weatherCityPreference',
   'hasValidHeaderWeatherCoordinates', 'parseHeaderWeatherCoordinates', 'getHeaderWeatherGeoAccuracy', 'setHeaderWeatherGeoStatus',
   'beginHeaderWeatherDeviceRequest', 'commitHeaderWeatherDeviceLocation',
   'resolveHeaderWeatherBrowserGeoCoords', 'restoreHeaderWeatherDeviceLocation',
@@ -794,36 +793,7 @@ test('an unverified default city is not reverse geocoded or presented as the dev
   assert.equal(node.dataset.weatherLocationState, 'unavailable');
 });
 
-test('only an explicitly saved city survives a visit, never device coordinates', () => {
-  const h = harness();
-  const choose = h.context.weatherCityPreference;
-  const data = new Map();
-  h.window.localStorage = {
-    getItem: key => data.get(key), setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key),
-  };
-  const city = { manual: true, name: 'Hamm', latitude: 51.681212, longitude: 7.820555, accuracy: 37 };
-  assert.equal(choose(), null);
-  for (const bad of [{ manual: false }, { deviceSelection: true }, { latitude: 92 }, { name: '' }]) {
-    assert.equal(choose('save', { ...city, ...bad }), null);
-    assert.equal(data.size, 0);
-  }
-  choose('save', city);
-  assert.deepEqual({ ...choose() }, { manual: true, name: 'Hamm', latitude: 51.68, longitude: 7.82 });
-  const [key, value] = [...data.entries()][0];
-  assert.equal(key, 'nika.weather.city.v1');
-  assert.doesNotMatch(value, /681212|820555|accuracy/);
-  data.set(key, JSON.stringify({ ...city, expires: 1 }));
-  assert.equal(choose(), null);
-  assert.equal(data.size, 0);
-  choose('save', city);
-  assert.equal(choose('clear'), null);
-  assert.equal(data.size, 0);
-  h.window.localStorage = null;
-  assert.equal(choose(), undefined);
-  assert.equal(choose('save', city), undefined);
-});
-
-function startupHarness(savedCity) {
+function startupHarness(setupStorage) {
   let options;
   const h = harness(['mountHeaderWeatherWidget'], {
     prepareHeaderWeatherLoadingState() {},
@@ -832,44 +802,65 @@ function startupHarness(savedCity) {
       mountWeatherWidget: async (host, config) => { options = config; host.isConnected = false; },
     }),
   });
-  if (savedCity) h.window.localStorage.getItem = () => JSON.stringify(savedCity);
+  setupStorage?.(h.window);
   delete h.host.dataset.weatherLocation;
   h.host.dataset.weatherMounted = 'false';
   const operation = h.context.mountHeaderWeatherWidget('ru');
   return { ...h, operation, config: () => options };
 }
 
-test('entry starts one fresh high-accuracy fix before the widget loads, even with a saved city', async () => {
-  for (const saved of [null, { name: 'Berlin', manual: true, latitude: 52.52, longitude: 13.41, expires: 1700000060000 }]) {
-    const h = startupHarness(saved);
-    assert.equal(h.requests.length, 1);
-    assert.deepEqual({ ...h.requests[0].options }, { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
-    h.requests[0].success(position(h));
-    await h.operation;
-    assert.deepEqual({ ...h.config().initialLocation }, { latitude: 48.85, longitude: 2.35, deviceSelection: true });
-    assert.equal(h.config().fallbackLocation, '');
-    assert.equal(h.config().useGeolocation, false);
-    assert.equal(h.config().managedRefresh, true);
-    assert.equal(h.host.dataset.weatherGeoSource, 'gps');
-    assert.equal(h.host.dataset.weatherGeoPending, 'false');
-    assert.equal(h.host.__weatherGeoAbortController, null);
-    assert.equal(h.host.__weatherSavedCity?.name, saved?.name);
-    assert.deepEqual(h.unexpected, saved ? [] : [['read', 'nika.weather.city.v1']]);
-    assert.equal(h.clock.timers.size, 0);
-  }
+test('entry requests a fresh high-accuracy fix and removes only the obsolete city without reading it', async () => {
+  const legacy = 'nika.weather.city.v1';
+  const values = new Map([[legacy, JSON.stringify({ manual: true, name: 'Berlin', latitude: 52.52,
+    longitude: 13.41, expires: 1700000060000 })], ['theme', 'light']]);
+  const h = startupHarness(win => {
+    const storage = win.localStorage;
+    win.localStorage = {
+      getItem(key) { storage.getItem(key); return values.get(key); },
+      setItem: storage.setItem,
+      removeItem(key) { storage.removeItem(key); values.delete(key); },
+    };
+  });
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual({ ...h.requests[0].options }, { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
+  h.requests[0].success(position(h));
+  await h.operation;
+  assert.deepEqual({ ...h.config().initialLocation }, { latitude: 48.85, longitude: 2.35, deviceSelection: true });
+  assert.equal(h.config().fallbackLocation, '');
+  assert.equal(h.config().useGeolocation, false);
+  assert.equal(h.config().managedRefresh, true);
+  assert.equal(h.host.dataset.weatherGeoSource, 'gps');
+  assert.equal(h.host.dataset.weatherGeoPending, 'false');
+  assert.equal(h.host.__weatherGeoAbortController, null);
+  assert.deepEqual(h.unexpected, [['remove', legacy]]);
+  assert.deepEqual([...values], [['theme', 'light']]);
+  assert.equal(h.clock.timers.size, 0);
 });
 
-test('refusal falls back to the saved city or labelled salon without another request', async () => {
-  for (const saved of [null, { name: 'Berlin', manual: true, latitude: 52.52, longitude: 13.41, expires: 1700000060000 }]) {
-    const h = startupHarness(saved);
-    h.requests[0].error({ code: 1 });
+test('refusal shows the labelled salon without restoring a city or asking again', async () => {
+  const h = startupHarness();
+  h.requests[0].error({ code: 1 });
+  await h.operation;
+  assert.equal(h.host.dataset.weatherGeoError, 'denied');
+  assert.equal(h.host.dataset.weatherGeoSource, 'salon');
+  assert.equal(h.host.dataset.weatherManualLocation, undefined);
+  assert.equal(h.config().initialLocation, '51.34, 12.37');
+  assert.deepEqual(h.unexpected, [['remove', 'nika.weather.city.v1']]);
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.clock.timers.size, 0);
+});
+
+test('blocked storage does not prevent automatic location or the salon fallback', async () => {
+  for (const granted of [true, false]) {
+    const h = startupHarness(win => Object.defineProperty(win, 'localStorage', {
+      get() { throw new Error('Storage disabled'); },
+    }));
+    if (granted) h.requests[0].success(position(h));
+    else h.requests[0].error({ code: 1 });
     await h.operation;
-    assert.equal(h.host.dataset.weatherGeoError, 'denied');
-    assert.equal(h.host.dataset.weatherGeoSource, saved ? 'manual' : 'salon');
-    if (saved) assert.equal(h.config().initialLocation.name, saved.name);
-    else assert.equal(h.config().initialLocation, '51.34, 12.37');
+    assert.equal(h.host.dataset.weatherGeoSource, granted ? 'gps' : 'salon');
     assert.equal(h.requests.length, 1);
-    assert.equal(h.clock.timers.size, 0);
+    assert.deepEqual(h.unexpected, []);
   }
 });
 
@@ -891,18 +882,21 @@ test('an unanswered permission prompt does not block the widget or defeat later 
     assert.equal(h.requests.length, 1);
     assert.equal(h.host.dataset.weatherGeoSource, manual ? 'manual' : 'gps');
     assert.equal(h.host.dataset.weatherGeoPending, 'false');
+    assert.deepEqual(h.unexpected, [['remove', 'nika.weather.city.v1']]);
   }
 });
 
 test('weather menu has no reset control and all privacy notices explain the entry request', async () => {
   assert.doesNotMatch(source, /weather-location-reset|Reset to Leipzig|Zurück zu Leipzig|Вернуться к Лейпцигу|Повернутися до Лейпцига/);
-  assert.match(source, /group\.hidden = button\.hidden;/);
+  assert.doesNotMatch(source, /weather-city-(?:controls|save)|weatherCityPreference|__weatherSavedCity|__weatherCityStoreError/);
   for (const locale of ['de', 'en', 'ru', 'uk']) {
     const html = await readFile(new URL('../' + locale + '/datenschutz.html', import.meta.url), 'utf8');
     const weather = html.split('id="weather-sources"')[1].split('</h3>').slice(0, 2).join('');
     assert.match(weather, /0[.,]01°/);
     assert.match(weather, /beim Öffnen|when you open|при открытии|під час відкриття/i);
     assert.doesNotMatch(weather, /Rückkehr zu Leipzig|resetting to Leipzig|вернитесь к Лейпцигу|повернувшись до Лейпцига/i);
+    assert.doesNotMatch(weather, /90 (?:Tage|days|дней|днів)|gespeicherten Ort|saved city|сохранённого города|збереженого міста/i);
+    assert.match(weather, /nur für die geöffnete Seite|only to the current page|только на открытой странице|лише на відкритій сторінці/i);
   }
 });
 

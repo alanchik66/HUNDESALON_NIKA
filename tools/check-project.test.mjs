@@ -39,6 +39,18 @@ test('only GeoNames lookup tables can list Berlin as a city', () => {
   }
 });
 
+test('weather scene names and image credits never exempt unrelated business copy', () => {
+  const file = 'assets/js/weather-landscape.js';
+  const scene = "key: 'berlin', lat: 52.52, lon: 13.41, names: ['berlin', 'берлин', 'берлін', 'nikolaiviertel', 'berlin-mitte'], " +
+    "title: 'Berlin Skyline Architecture City Germany Lights.jpg', credit: '2197494'";
+  const facade = '  berlin: {\n    rows: [\n      [525, 493, 2, 8, 7, 6, 5, 3]] }';
+  assert.equal(hasOutdatedBusinessCity(file, scene + '\n' + facade), false);
+  assert.equal(hasOutdatedBusinessCity(file, facade + ', addressLocality: "Berlin"'), true);
+  assert.equal(hasOutdatedBusinessCity('assets/js/site-shell.js', facade), true);
+  assert.equal(hasOutdatedBusinessCity(file, scene + ', addressLocality: "Berlin"'), true);
+  assert.equal(hasOutdatedBusinessCity('assets/js/site-shell.js', scene), true);
+});
+
 test('the exact Europe/Berlin timezone exception never hides a separate outdated business address', () => {
   assert.equal(hasOutdatedBusinessCity('config/env.js', 'const timezone="Europe/Berlin";'), false);
   assert.equal(hasOutdatedBusinessCity('assets/js/solar.js', '"Europe/Berlin"; "Europe/Berlin";'), false);

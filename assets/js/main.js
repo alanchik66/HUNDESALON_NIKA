@@ -211,28 +211,35 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /* ========== THEME TOGGLE ========== */
-  // The standalone reviews page also follows the saved theme without a toggle.
-  try {
-    if (localStorage.getItem('theme') === 'light') document.body.classList.add('light');
-  } catch {
-    // Theme persistence is optional when browser storage is blocked.
-  }
-
   const themeToggle = document.getElementById('theme-toggle');
+  const applyTheme = light => {
+    document.documentElement.dataset.theme = light ? 'light' : 'dark';
+    document.body.classList.toggle('light', light);
+    themeToggle?.setAttribute('aria-label', getThemeToggleLabel(light));
+  };
+  const restoreTheme = () => {
+    let light = document.body.classList.contains('light');
+    try {
+      light = localStorage.getItem('theme') === 'light';
+    } catch { /* Keep the current choice if storage is unavailable. */ }
+    applyTheme(light);
+  };
+
+  // Also cover pages without a toggle and pages restored from the back/forward cache.
+  restoreTheme();
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) restoreTheme();
+  });
   if (themeToggle) {
     themeToggle.textContent = '';
-    themeToggle.setAttribute('aria-label', getThemeToggleLabel(document.body.classList.contains('light')));
-
     themeToggle.addEventListener('click', () => {
-      document.body.classList.toggle('light');
-      const isLight = document.body.classList.contains('light');
+      const isLight = !document.body.classList.contains('light');
+      applyTheme(isLight);
       try {
         localStorage.setItem('theme', isLight ? 'light' : 'dark');
       } catch {
         // Keep the visible theme and its accessible label in sync.
       }
-      themeToggle.textContent = '';
-      themeToggle.setAttribute('aria-label', getThemeToggleLabel(isLight));
     });
   }
 
@@ -1678,53 +1685,42 @@ document.addEventListener('DOMContentLoaded', () => {
     const dropdown = document.querySelector('.nav-gallery-dropdown');
     if (!dropdown) return;
 
-    const trigger = dropdown.querySelector(':scope > a');
-    const menuLinks = dropdown.querySelectorAll(':scope > .dropdown-menu a[href]');
-    if (!trigger) return;
+    const trigger = dropdown.querySelector('.nav-dropdown-trigger');
+    const links = [...dropdown.querySelectorAll('.dropdown-menu a[href]')];
+    if (!trigger || !links.length) return;
 
-    trigger.setAttribute('aria-haspopup', 'true');
-    trigger.setAttribute('aria-expanded', 'false');
-
-    let hoverPreview = false;
-    const setOpen = (isOpen, preview = false) => {
-      hoverPreview = preview;
-      dropdown.classList.toggle('is-open', isOpen);
-      trigger.setAttribute('aria-expanded', String(isOpen));
+    const isOpen = () => dropdown.classList.contains('is-open');
+    const setOpen = open => {
+      dropdown.classList.toggle('is-open', open);
+      trigger.setAttribute('aria-expanded', String(open));
     };
 
-    dropdown.addEventListener('pointerenter', event => {
-      if (event.pointerType === 'mouse' && !dropdown.classList.contains('is-open')) setOpen(true, true);
-    });
-    dropdown.addEventListener('pointerleave', () => {
-      if (hoverPreview && !dropdown.contains(document.activeElement)) setOpen(false);
-    });
-    dropdown.addEventListener('focusout', event => {
-      if (!dropdown.contains(event.relatedTarget)) setOpen(false);
-    });
-    trigger.addEventListener('click', event => {
-      event.preventDefault();
-      event.stopPropagation();
-      setOpen(hoverPreview || !dropdown.classList.contains('is-open'));
-    });
-    trigger.addEventListener('keydown', event => {
-      if (event.key !== 'ArrowDown' && event.key !== ' ') return;
+    trigger.addEventListener('click', () => setOpen(!isOpen()));
+    dropdown.addEventListener('keydown', event => {
+      const down = event.key === 'ArrowDown';
+      if (!down && event.key !== 'ArrowUp') return;
       event.preventDefault();
       setOpen(true);
-      menuLinks[0]?.focus();
+      const index = links.indexOf(event.target);
+      const next = index < 0 ? (down ? 0 : links.length - 1) : (index + (down ? 1 : -1) + links.length) % links.length;
+      links[next].focus({ preventScroll: true });
     });
 
-    menuLinks.forEach(link => {
-      link.addEventListener('click', () => setOpen(false));
-    });
-
-    document.addEventListener('click', event => {
-      if (!dropdown.contains(event.target)) setOpen(false);
-    });
-
+    // Capture outside clicks even when a neighbouring control stops propagation.
+    const closeOutside = event => {
+      if (isOpen() && !dropdown.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener('click', closeOutside, true);
+    document.addEventListener('focusin', closeOutside);
     document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || !dropdown.classList.contains('is-open')) return;
-      if (dropdown.contains(document.activeElement)) trigger.focus({ preventScroll: true });
+      if (event.key !== 'Escape' || !isOpen()) return;
       setOpen(false);
+      trigger.focus({ preventScroll: true });
+    });
+    links.forEach(link => link.addEventListener('click', () => setOpen(false)));
+    window.addEventListener('pagehide', () => setOpen(false));
+    window.addEventListener('resize', () => {
+      if (isOpen() && !trigger.getClientRects().length) setOpen(false);
     });
   };
 

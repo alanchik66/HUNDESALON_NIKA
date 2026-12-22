@@ -8,7 +8,7 @@ const sections = [
   ['services', 'Услуги', 'Салон', 'Каталог услуг салона', 'nashi-uslugi'],
   ['prices', 'Прайс-лист', 'Салон', 'Цены и каталог ухода', 'prays-list'],
   ['booking', 'Онлайн-запись', 'Сервисы', 'Показывать страницу и кнопки записи. Этап остановки настраивается отдельно.', 'onlayn-bronirovanie'],
-  ['shop', 'Магазин', 'Сервисы', 'Витрина товаров и корзина', 'shop'],
+  ['shop', 'Магазин', 'Сервисы', 'Витрина и корзина на всех языках', 'shop'],
   ['gallery', 'Галерея', 'Медиа', 'Фотогалерея салона', 'galereya'],
   ['beforeAfter', 'До и после', 'Медиа', 'Галерея результатов груминга', 'do-i-posle'],
   ['blog', 'Блог', 'Медиа', 'Оглавление и статьи блога', 'blog'],
@@ -47,7 +47,7 @@ const bookingStages = new Set(['entry', 'pet', 'schedule', 'contacts', 'submit',
 export function defaultSiteSettings() {
   return {
     revision: 0, matte: DEFAULT_MATTE, bookingStage: bookingIsOpen ? 'open' : 'entry',
-    sections: { promotions: false }, offers: {},
+    sections: { promotions: false, shop: false }, offers: {},
   };
 }
 
@@ -136,8 +136,9 @@ export function settingsSnapshot(state) {
     matte: state.matte,
     bookingStage: state.bookingStage,
     defaultMatte: DEFAULT_MATTE,
-    settings: sections.map(([key, label, group, description]) => ({
+    settings: sections.map(([key, label, group, description, slug]) => ({
       key,
+      slug: slug ?? null,
       label,
       group,
       description,

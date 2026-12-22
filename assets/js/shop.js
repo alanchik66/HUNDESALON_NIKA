@@ -9,6 +9,7 @@ const money = value => new Intl.NumberFormat(lang, { style: 'currency', currency
 const dialog = document.querySelector('[data-cart-dialog]');
 const search = document.querySelector('[data-shop-search]');
 const basketTrigger = document.querySelector('[data-cart-open]');
+const orderLink = document.querySelector('[data-cart-order]');
 const mountHeaderBasket = () => {
   const controls = document.querySelector('.header .header-controls');
   if (!document.body.classList.contains('shop-page') || !controls || !basketTrigger || basketTrigger.closest('.header-controls')) return;
@@ -74,7 +75,7 @@ function renderBasket() {
     empty.append(back);
     container.append(empty);
     bindSharedButtons(container);
-    document.querySelector('[data-cart-order]').setAttribute('href', 'kontakty.html');
+    orderLink?.setAttribute('href', 'kontakty.html');
     return;
   }
   for (const line of basket) {
@@ -121,7 +122,7 @@ function renderBasket() {
   const body = [copy.requestIntro, '', ...lines, '', `${copy.total}: ${money(subtotal)}`, '', copy.requestEnd].join(
     '\n'
   );
-  document.querySelector('[data-cart-order]').href =
+  if (orderLink) orderLink.href =
     `mailto:info@hundesalon-nika.com?subject=${encodeURIComponent(copy.requestSubject)}&body=${encodeURIComponent(body)}`;
   bindSharedButtons(container);
 }

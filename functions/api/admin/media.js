@@ -130,10 +130,8 @@ async function change(request, db) {
   }
   const row = await findSiteMedia(db, input.id);
   if (!row) return fail('not_found', 404);
-  if (Object.hasOwn(input, 'revision')) {
-    if (!Number.isSafeInteger(input.revision) || input.revision < 1) return fail('invalid_metadata', 400);
-    if (row.revision !== input.revision) return fail('revision_conflict', 409);
-  }
+  if (!Number.isSafeInteger(input.revision) || input.revision < 1) return fail('invalid_metadata', 400);
+  if (row.revision !== input.revision) return fail('revision_conflict', 409);
   const next = { locale: row.locale, slug: row.slug, title: row.title, alt: row.alt, published: row.published === 1 };
   for (const field of mutableFields) if (Object.hasOwn(input, field)) next[field] = input[field];
   if (!validSiteMediaPage(next.locale, next.slug)) return fail('invalid_page', 400);
@@ -178,7 +176,9 @@ export async function onRequest({ request, env }) {
       case 'DELETE': {
         const id = params.get('id');
         if (!validSiteMediaId(id)) return fail('not_found', 404);
-        const error = await deleteDraftSiteMedia(db, id);
+        const revision = params.get('revision') ?? '';
+        if (!/^[1-9]\d*$/.test(revision) || !Number.isSafeInteger(Number(revision))) return fail('invalid_metadata', 400);
+        const error = await deleteDraftSiteMedia(db, id, Number(revision));
         return error ? fail(error, error === 'not_found' ? 404 : 409) : adminJson({ ok: true });
       }
       default:

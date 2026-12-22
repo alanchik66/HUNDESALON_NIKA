@@ -18,6 +18,7 @@ const RIBBON_HALF_WIDTH = 0.32;
 const FALLBACK_HALF_WIDTH = RIBBON_HALF_WIDTH * FALLBACK_SCALE;
 const TRAIL_SIGMA = 0.86;
 const VISIBLE_TIP_LENGTH = 0.18;
+const LOCATION_BUTTON = '.weather-location-selector__current--compact';
 const WEATHER_HOST = '.header-weather-widget[data-weather-widget]';
 const isSocialBar = target => target.classList.contains('social-bar');
 const isOpeningContour = target => target.getAttribute('data-opening-contour') !== null;
@@ -237,9 +238,9 @@ function frameColors(reference, hue) {
   return reference.colorStops;
 }
 
-// Unfold the capsule onto a single row of device pixels.
+// Both edges share a gradient and a clock, even when their thickness differs.
 function drawSocialEdges(record, elapsed, reference) {
-  const { canvas, context, timing } = record;
+  const { canvas, context, timing, topRows } = record;
   const { width, height } = canvas;
   const motion = contourMotion(elapsed, timing);
   const colors = frameColors(reference, motion.hue);
@@ -247,9 +248,10 @@ function drawSocialEdges(record, elapsed, reference) {
   const paint = (gradient, x, length, alpha) => {
     context.globalAlpha = alpha;
     context.fillStyle = gradient;
-    context.fillRect(x, 0, length, 1);
+    context.fillRect(x, 0, length, topRows);
   };
-  context.clearRect(0, 0, width, 1);
+  // Clear the extra mobile row when switching back to desktop without resizing the buffer.
+  context.clearRect(0, 0, width, 2);
   context.clearRect(0, height - 1, width, 1);
   const track = context.createLinearGradient(0, 0, width, 0);
   for (const stop of colors) track.addColorStop(stop.offset, stop.color);
@@ -364,10 +366,24 @@ export const MENU_CONTOUR_STYLES = `
   transform:none!important; filter:var(--menu-contour-filter,${MENU_CONTOUR_FILTER})!important; opacity:1!important; pointer-events:none!important; z-index:2;
 }
 :is([data-price-breeds-toggle], .weather-header-card__toggle)[data-menu-contour='ready']::before { display:none!important; }
+/* Follow the 32px glass, with a 2px halo gap inside the 44px touch target. */
+.weather-header-dropdown ${LOCATION_BUTTON} > .hn-ai-launcher-rim {
+  position: absolute !important;
+  inset: 4px !important;
+  margin: 0 !important; /* Neutralize the button’s space-x-1 between children. */
+  width: calc(100% - 8px) !important;
+  height: calc(100% - 8px) !important;
+  min-width: 0 !important;
+  overflow: visible !important;
+  fill: none;
+  filter: ${MENU_CONTOUR_FILTER};
+  pointer-events: none;
+  z-index: 1;
+}
 #mobile-nav[data-menu-contour='ready']::after { display:none!important; }
 `;
 
-export function initMenuContours(environment = globalThis) {
+export function initMenuContours(environment = globalThis, createLauncherRim) {
   const window = environment.window || environment;
   const document = environment.document || window.document;
   if (!document || typeof window.requestAnimationFrame !== 'function') return null;
@@ -377,6 +393,8 @@ export function initMenuContours(environment = globalThis) {
   const Resize = environment.ResizeObserver || window.ResizeObserver;
   const reducedOpeningMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const bindings = new WeakMap(), failed = new WeakSet(), records = new Set(), roots = new Map();
+  const locationRims = new Map();
+  let nextRimId = 0;
   let reference = readContourReference(document, window);
   let disposed = false, suspended = false, frameId = 0, scanPending = false, origin = null;
   const addStyle = root => {
@@ -423,7 +441,8 @@ export function initMenuContours(environment = globalThis) {
     if (record.social) {
       const inset = Number.parseFloat(style.getPropertyValue('--social-divider-inset')) || 0;
       sizeBuffer(record.canvas, Math.round(width * ratio), Math.max(2, Math.round((height - 2 * inset) * ratio)));
-      // One device pixel with fractional coverage instead of a snapped CSS border.
+      // Keep the bottom hairline intact. Only the mobile edge over the sky needs extra coverage.
+      record.topRows = mobileLayout && ratio >= 2 && record.canvas.height > 2 ? 2 : 1;
       record.canvas.style.setProperty('opacity', String(Math.min(1, 0.3 * ratio)));
       record.dirty = false;
       return true;
@@ -605,6 +624,12 @@ export function initMenuContours(environment = globalThis) {
       if (!intersection) record.visible = inView(record.target);
       if (!resize) record.dirty = true;
     }
+    for (const [button, rim] of locationRims) {
+      if (!button.isConnected || !button.matches(LOCATION_BUTTON) || rim.parentNode !== button) {
+        rim.remove();
+        locationRims.delete(button);
+      }
+    }
     for (const [root, entry] of roots) if (!entry.host.isConnected || entry.host.shadowRoot !== root) { entry.observer?.disconnect(); roots.delete(root); }
     document.querySelectorAll('[data-price-breeds-toggle]').forEach(bind);
     document.querySelectorAll('.header .social-bar').forEach(bind);
@@ -618,12 +643,19 @@ export function initMenuContours(environment = globalThis) {
       if (!root) return;
       if (!roots.has(root)) {
         const observer = Mutation && new Mutation(records => {
-          if (affectsContours(records, '.weather-header-card__toggle, .site-menu-contour')) scheduleScan();
+          if (affectsContours(records, `.weather-header-card__toggle, .site-menu-contour, ${LOCATION_BUTTON}, .hn-ai-launcher-rim`)) scheduleScan();
         });
         observer?.observe(root, { childList: true, subtree: true });
         roots.set(root, { host, observer });
       }
       root.querySelectorAll('.weather-header-card__toggle').forEach(bind);
+      if (createLauncherRim) root.querySelectorAll(LOCATION_BUTTON).forEach(button => {
+        if (locationRims.has(button)) return;
+        addStyle(root);
+        const rim = createLauncherRim(`weather-location-${++nextRimId}`);
+        button.appendChild(rim);
+        locationRims.set(button, rim);
+      });
     });
     run();
   };
@@ -653,6 +685,8 @@ export function initMenuContours(environment = globalThis) {
       disposed = true; pause(); observer?.disconnect(); intersection?.disconnect(); resize?.disconnect();
       for (const entry of roots.values()) entry.observer?.disconnect();
       roots.clear();
+      for (const rim of locationRims.values()) rim.remove();
+      locationRims.clear();
       for (const record of [...records]) remove(record);
       document.removeEventListener('visibilitychange', visibility);
       reducedOpeningMotion?.removeEventListener('change', scheduleScan);

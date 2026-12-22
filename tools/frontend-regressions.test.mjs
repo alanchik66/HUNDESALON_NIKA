@@ -3319,10 +3319,12 @@ test('a late curtain timer keeps the exiting panel while its opacity is still ch
     addEventListener() {}, removeEventListener() {},
   };
   const React = {
-    useState() {
+    useState(initial) {
+      if (initial === 0) return [initial, () => assert.fail('closed panel must not tick')];
       const state = stateIndex++;
       return [true, value => writes.push([state, value])];
     },
+    useEffect: run => assert.equal(run(), undefined, 'no minute timer while closing'),
     useLayoutEffect: run => { cleanup = run(); },
   };
   const state = useHeaderWeatherPanelPresence(React, false, { current: panel });
@@ -4051,8 +4053,10 @@ test('theme initialization and toggling work when browser storage is blocked', a
   const themeCode = source.split('/* ========== THEME TOGGLE ========== */')[1].split('  const scrollRoot =')[0];
   const classes = new Set();
   let toggle;
+  const window = new globalThis.EventTarget();
   let label;
   const document = {
+    documentElement: { dataset: {} },
     getElementById: () => ({
       textContent: '',
       setAttribute: (name, value) => { label = value; },
@@ -4061,17 +4065,32 @@ test('theme initialization and toggling work when browser storage is blocked', a
     body: { classList: {
       add: value => classes.add(value),
       contains: value => classes.has(value),
-      toggle: value => classes.has(value) ? classes.delete(value) : classes.add(value),
+      toggle: (value, active) => active ? classes.add(value) : classes.delete(value),
     } },
   };
   const storage = {
     getItem() { throw new Error('Storage read denied'); },
     setItem() { throw new Error('Storage write denied'); },
   };
-  const initialize = new Function('document', 'localStorage', 'getThemeToggleLabel', `${themeCode}\nreturn true;`);
-  assert.equal(initialize(document, storage, light => light ? 'Dark theme' : 'Light theme'), true);
+  const initialize = new Function('window', 'document', 'localStorage', 'getThemeToggleLabel', `${themeCode}\nreturn true;`);
+  assert.equal(initialize(window, document, storage, light => light ? 'Dark theme' : 'Light theme'), true);
   assert.equal(label, 'Light theme');
   assert.doesNotThrow(() => toggle());
+  assert.equal(classes.has('light'), true);
+  assert.equal(label, 'Dark theme');
+  assert.equal(document.documentElement.dataset.theme, 'light');
+
+  const restored = Object.assign(new Event('pageshow'), { persisted: true });
+  window.dispatchEvent(restored);
+  assert.equal(classes.has('light'), true, 'blocked storage retains the visible theme');
+  storage.getItem = () => 'dark';
+  window.dispatchEvent(restored);
+  assert.equal(document.documentElement.dataset.theme, 'dark');
+  assert.equal(classes.has('light'), false);
+  assert.equal(label, 'Light theme');
+  storage.getItem = () => 'light';
+  window.dispatchEvent(restored);
+  assert.equal(document.documentElement.dataset.theme, 'light');
   assert.equal(classes.has('light'), true);
   assert.equal(label, 'Dark theme');
 });

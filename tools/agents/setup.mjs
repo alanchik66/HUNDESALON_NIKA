@@ -32,10 +32,13 @@ function mergeInstructions(old) {
 // Only the installer reads the checkout. The command pins both Node and a private copy of the modules.
 const modules = ['hook', 'events', 'project', 'schedule', 'snapshots', 'policy'];
 
+// Node's direct parent is a short-lived shell. Only track a confirmed Codex parent.
+const windowsHost = " $($p = (Get-Process -Id $PID).Parent; if ($p.ProcessName -eq 'codex' -and $p.StartTime) { '{0}:{1}' -f $p.Id, $p.StartTime.ToFileTimeUtc() })";
+
 function quote(file) {
   if (process.platform !== 'win32') return "'" + file.replaceAll("'", "'\\''") + "'";
-  if (/[%!"\r\n]/.test(file)) throw new Error('Путь небезопасен для cmd.exe.');
-  return '"' + file + '"';
+  // PowerShell also treats typographic apostrophes as delimiters.
+  return "'" + file.replace(/['\u2018-\u201B]/gu, '$&$&') + "'";
 }
 
 function prepareRuntime(agents, local) {
@@ -48,11 +51,17 @@ function prepareRuntime(agents, local) {
   const version = createHash('sha256').update(JSON.stringify(sources)).digest('hex');
   const base = path.join(local, 'runtime');
   const destination = path.join(base, version);
-  const launch = id => quote(process.execPath) + ' ' + quote(path.join(base, id, 'hook.mjs'));
+  const entry = id => path.join(base, id, 'hook.mjs');
+  const windows = process.platform === 'win32';
+  const invoke = id => (windows ? '& ' : '') + quote(process.execPath) + ' ' + quote(entry(id));
+  const launch = id => invoke(id) + (windows ? windowsHost : '');
   const command = launch(version);
   function owns(value) {
     if (value === legacyCommand) return true;
     const id = /[\\/]([a-f0-9]{64})[\\/]hook\.mjs/.exec(value)?.[1];
+    if (windows && id && value === invoke(id)) return true;
+    // Only migrate the previous cmd.exe syntax for this exact Node and runtime path.
+    if (windows && id && value === '"' + process.execPath + '" "' + entry(id) + '"') return true;
     if (id && value !== launch(id) && /[\\/]nika[\\/]runtime[\\/]/.test(value)) {
       throw new Error('Путь Node или проекта изменился. Проверьте прежнюю команду Nika в /hooks.');
     }
