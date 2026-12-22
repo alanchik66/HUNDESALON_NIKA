@@ -302,10 +302,10 @@ const styles = `
   -webkit-mask-image: linear-gradient(transparent calc(var(--weather-hero-edge) - 25px), black calc(var(--weather-hero-edge) + 10px));
   mask-image: linear-gradient(transparent calc(var(--weather-hero-edge) - 25px), black calc(var(--weather-hero-edge) + 10px));
   background:
-    radial-gradient(ellipse 88% 90px at 56% var(--ridge-y), rgb(255 221 169 / calc(.08 + .25 * var(--light))), transparent),
+    radial-gradient(ellipse 88% 90px at 56% var(--ridge-y), rgb(255 221 169 / calc(.33 * var(--light))), transparent),
     linear-gradient(to bottom, transparent calc(var(--weather-hero-edge) - 25px),
-      rgb(173 210 234 / calc(.08 + .28 * var(--light))) calc(var(--ridge-y) - 45px),
-      rgb(200 218 224 / calc(.1 + .4 * var(--light))) var(--ridge-y),
+      rgb(173 210 234 / calc(.05 + .31 * var(--light))) calc(var(--ridge-y) - 45px),
+      rgb(200 218 224 / calc(.08 + .42 * var(--light))) var(--ridge-y),
       rgb(16 37 47 / .58) calc(var(--ridge-y) + 105px), rgb(5 24 31 / .85));
 }
 .weather-horizon::before, .weather-horizon::after {
@@ -324,15 +324,10 @@ const styles = `
   /* Scroll the skyline with its slot, including in short landscape windows. */
   min-height: calc(var(--weather-hero-edge) + var(--weather-panorama-height) + 48px);
 }
+/* Only the solar backdrop paints sunset. Warm light stays on the mapped
+   windows and street lamps, with cool air visible above the roofline. */
 .weather-horizon[data-state="photo"]::before {
-  inset: calc(var(--ridge-y) - 125px) 0 0;
-  clip-path: none;
-  background:
-    radial-gradient(ellipse 32% 75px at 20% 118px, #ffae643d, transparent),
-    radial-gradient(ellipse 49% 84px at 78% 122px, #ff996432, transparent),
-    radial-gradient(ellipse 76% 108px at 50% 129px, #f588432a, transparent);
-  opacity: var(--weather-city-light, 0);
-  transition: opacity .65s ease;
+  content: none;
 }
 .weather-horizon img, .weather-horizon .city-lights {
   display: block !important;
@@ -348,7 +343,7 @@ const styles = `
   mask-image: var(--city-fade);
 }
 .weather-horizon img {
-  filter: saturate(calc(.52 + var(--light) * .46)) brightness(calc(.42 + var(--light) * .58));
+  filter: saturate(calc(.52 + var(--light) * .46)) brightness(calc(.42 + var(--light) * .58 - .1 * var(--weather-city-light, 0)));
 }
 .weather-horizon .city-streets { opacity: var(--weather-city-light, 0); }
 .weather-horizon .city-interiors { opacity: var(--weather-city-windows, 0); }

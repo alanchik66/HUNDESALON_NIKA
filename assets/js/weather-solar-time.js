@@ -366,10 +366,11 @@ export function solarHorizonX(azimuthDeg) {
 }
 
 // Scattered light survives after the disc sets. This is a display model:
-// total sky fraction alone cannot tell whether the distant horizon is open.
+// fade the warm component by civil dusk and retain the blue sky during
+// later twilight. Dawn uses the same solar altitude in reverse.
 export function solarTwilight(position, atmosphere) {
   const { elevationDeg: elevation, azimuthDeg, hourAngleDeg } = position || {};
-  if (!Number.isFinite(azimuthDeg) || !Number.isFinite(hourAngleDeg) || !(elevation > -7 && elevation < 7)) return null;
+  if (!Number.isFinite(azimuthDeg) || !Number.isFinite(hourAngleDeg) || !(elevation > CLOCK_CIVIL_DEG && elevation < 7)) return null;
   atmosphere ??= {};
   const evening = solarSmooth(-.22, .22, Math.sin(hourAngleDeg * Math.PI / 180));
   const low = Number.isFinite(atmosphere.lowCloudCover)
@@ -379,7 +380,7 @@ export function solarTwilight(position, atmosphere) {
   const weather = atmosphere.mode === 'fog' ? .08 : ['storm', 'blizzard'].includes(atmosphere.mode) ? .15
     : ['precipitation', 'rain', 'snow'].includes(atmosphere.mode) ? .32 : 1;
   const thickness = Number.isFinite(atmosphere.columnOpticalThickness) ? Math.max(0, atmosphere.columnOpticalThickness) : 0;
-  const strength = solarSmooth(-7, -2.7, elevation) * (1 - solarSmooth(.4, 7, elevation))
+  const strength = solarSmooth(CLOCK_CIVIL_DEG, -2.7, elevation) * (1 - solarSmooth(.4, 7, elevation))
     * (1 - .82 * low) * clearAir * weather / (1 + .10 * thickness);
   return { x: solarHorizonX(azimuthDeg), strength, evening };
 }
@@ -412,7 +413,7 @@ export function solarSkyBackdrop(position, atmosphere) {
   const twilightHorizon = solarSmooth(-17, -9, elevationDeg) * (1 - solarSmooth(-6, -2, elevationDeg));
   const horizonGlow = .82 * twilightHorizon * (1 - .75 * solarSmooth(.72, 1, cloudCover));
   const overcastDaylight = solarSmooth(0, 10, elevationDeg) * solarSmooth(.58, .96, cloudCover);
-  const lowSunColor = solarSmooth(-7, -1, elevationDeg) * (1 - solarSmooth(1, 7, elevationDeg));
+  const lowSunColor = solarSmooth(CLOCK_CIVIL_DEG, -1, elevationDeg) * (1 - solarSmooth(1, 7, elevationDeg));
   const desaturation = cloudCover * (.58 - .30 * lowSunColor * (1 - solarSmooth(.8, .95, cloudCover)));
   const mutedColor = color => {
     const gray = color[0] * .2126 + color[1] * .7152 + color[2] * .0722;

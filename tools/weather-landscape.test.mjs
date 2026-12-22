@@ -67,6 +67,26 @@ test('the panorama clips the celestial layer at the same ridge and scrolls with 
   assert.doesNotMatch(source, /--weather-dropdown-scene-scroll/);
 });
 
+test('city light stays on the ground after the warm sky fades at civil dusk', async () => {
+  for (const hourAngleDeg of [-90, 90]) {
+    const sky = elevationDeg => solarSkyBackdrop({ elevationDeg, hourAngleDeg, azimuthDeg: 270 });
+    assert.ok(sky(-1).twilight.strength > sky(-3).twilight.strength);
+    assert.ok(sky(-3).twilight.strength > sky(-5).twilight.strength);
+    assert.ok(sky(-5.99).twilight.strength < .001);
+    for (const elevation of [-6, -9, -12, -18, -35]) {
+      const palette = sky(elevation);
+      assert.equal(palette.twilight, null);
+      assert.equal(palette.daylight, 0);
+      assert.equal(palette.cityWindows, 1);
+      assert.equal(palette.cityLight, 1);
+      const [red, green, blue] = palette.bottom.split(' ').map(Number);
+      assert.ok(blue > green && green > red);
+    }
+  }
+  const source = await readFile(new URL('../assets/js/weather-landscape.js', import.meta.url), 'utf8');
+  assert.match(source, /\.weather-horizon\[data-state="photo"\]::before\s*\{\s*content: none;\s*\}/);
+});
+
 test('the full skyline and foreground fit between readings and hours at phone and desktop widths', () => {
   for (const [name, lat, lon, photoHeight] of [
     ['Leipzig', 51.34, 12.37, 854], ['Berlin', 52.52, 13.41, 854], ['Dresden', 51.05, 13.74, 288],
