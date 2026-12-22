@@ -138,8 +138,10 @@
 /assets/images/logo.png /assets/images/brand/logo.png 301
 /assets/images/hero-dog.jpg /assets/images/brand/hero-dog.jpg 301
 /assets/images/search-logo-clear-512.png /assets/images/brand/search-logo-clear-512.png 301
-/assets/images/search-logo-512.png /assets/images/brand/search-logo-512.png 301
-/assets/images/search-logo-transparent-512.png /assets/images/brand/search-logo-transparent-512.png 301
+/assets/images/search-logo-512.png /assets/images/favicon/favicon-search-512.png 301
+/assets/images/brand/search-logo-512.png /assets/images/favicon/favicon-search-512.png 301
+/assets/images/search-logo-transparent-512.png /assets/images/favicon/favicon-search-512.png 301
+/assets/images/brand/search-logo-transparent-512.png /assets/images/favicon/favicon-search-512.png 301
 /assets/images/social-preview-1200x630.png /assets/images/brand/social-preview-1200x630.png 301
 
 # Hero carousel slides renamed under /assets/images/hero/

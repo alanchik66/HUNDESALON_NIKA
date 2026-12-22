@@ -15,8 +15,6 @@ const brandPaths = [
   '/browserconfig.xml',
   '/assets/images/brand/logo.png',
   '/assets/images/brand/search-logo-clear-512.png',
-  '/assets/images/brand/search-logo-512.png',
-  '/assets/images/brand/search-logo-transparent-512.png',
   '/assets/images/brand/social-preview-1200x630.png',
   '/assets/images/ads/work/logo-from-card-crown-512.png',
   '/assets/images/favicon/favicon.ico',

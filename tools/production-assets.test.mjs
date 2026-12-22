@@ -85,6 +85,28 @@ test('retired 512px favicon URLs go directly to the maintained PNG', () => {
   assert.equal(fs.existsSync(new URL('..' + canonical, import.meta.url)), true);
 });
 
+test('duplicate brand logos are kept out of the build with one-hop canonical URLs', () => {
+  const redirects = readFileSync(new URL('../_redirects', import.meta.url), 'utf8').split(/\r?\n/);
+  const sitemap = readFileSync(new URL('../sitemap-brand.xml', import.meta.url), 'utf8');
+  const canonical = '/assets/images/favicon/favicon-search-512.png';
+  assert.ok(sitemap.includes(canonical));
+  for (const name of ['search-logo-512.png', 'search-logo-transparent-512.png']) {
+    const copy = '/assets/images/brand/' + name;
+    assert.ok(isProductionSourceOnlyPath(copy.slice(1)));
+    assert.deepEqual(
+      readFileSync(new URL('..' + copy, import.meta.url)),
+      readFileSync(new URL('..' + canonical, import.meta.url))
+    );
+    for (const former of [copy, '/assets/images/' + name]) {
+      assert.deepEqual(
+        redirects.filter(rule => rule.startsWith(former + ' ')),
+        [former + ' ' + canonical + ' 301']
+      );
+      assert.ok(!sitemap.includes(former));
+    }
+  }
+});
+
 test('keeps public brand and active favicon assets deployable', () => {
   assert.equal(isProductionSourceOnlyPath('assets/images/ads/work/logo-from-card-crown-512.png'), false);
   assert.equal(isProductionSourceOnlyPath('assets/images/favicon/favicon-search-512.png'), false);

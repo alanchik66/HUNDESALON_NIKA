@@ -22,6 +22,8 @@ const SOURCE_ONLY_PATHS = new Set([
   'assets/images/brand/hero-dog-source.jpg',
   'assets/images/brand/logo-beige-bg.png',
   'assets/images/brand/mailru-avatar-180.png',
+  'assets/images/brand/search-logo-transparent-512.png',
+  'assets/images/brand/search-logo-512.png',
   'assets/images/icons/cyclist-original.png',
   'assets/images/icons/gradient-heart.png',
   'assets/images/icons/heart-outline.png',
