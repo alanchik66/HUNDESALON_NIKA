@@ -558,20 +558,21 @@ body.light {
   color-scheme: light;
 
   /* One material, lit from the upper left. Keep the accent for actions and selection. */
-  --soft-surface: #dfe5e1;
+  --soft-surface: #c6d6c5;
+  --soft-highlight: 236 246 230;
   --soft-ink: #202b27;
-  --soft-muted: #46564f;
+  --soft-muted: #3e5045;
   --soft-accent: #ff824b;
-  --soft-link: #9c3711;
+  --soft-link: #8e320f;
   --soft-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   --soft-fill: linear-gradient(155deg, #ffab74 0%, var(--soft-accent) 60%, #ff7540);
   --soft-raised:
-    -9px -9px 18px rgb(255 255 255 / 84%), 10px 12px 20px rgb(64 83 73 / 23%),
-    inset 1px 1px 1px rgb(255 255 255 / 32%);
+    -9px -9px 18px rgb(var(--soft-highlight) / 73%), 10px 12px 20px rgb(64 83 73 / 23%),
+    inset 1px 1px 1px rgb(var(--soft-highlight) / 42%);
   --soft-control:
-    -4px -4px 8px rgb(255 255 255 / 90%), 4px 5px 9px rgb(64 83 73 / 26%),
-    inset 1px 1px 1px rgb(255 255 255 / 42%);
-  --soft-inset: inset 4px 4px 8px rgb(64 83 73 / 24%), inset -4px -4px 9px rgb(255 255 255 / 88%);
+    -4px -4px 8px rgb(var(--soft-highlight) / 78%), 4px 5px 9px rgb(64 83 73 / 26%),
+    inset 1px 1px 1px rgb(var(--soft-highlight) / 52%);
+  --soft-inset: inset 4px 4px 8px rgb(64 83 73 / 24%), inset -4px -4px 9px rgb(var(--soft-highlight) / 76%);
   --soft-glow:
     inset 1px 2px 6px rgb(255 249 228 / 60%), inset -1px -2px 4px rgb(208 67 11 / 15%),
     0 4px 12px rgb(221 86 31 / 22%);
@@ -582,7 +583,7 @@ body.light {
   --font-body: var(--soft-font);
   --font-script: var(--soft-font);
   --font-ui: var(--soft-font);
-  --site-surface-background: linear-gradient(145deg, #e6ebe8, var(--soft-surface) 52%, #d9e1dc);
+  --site-surface-background: linear-gradient(145deg, #cddccb, var(--soft-surface) 52%, #b9cdb9);
   --bg-dark: var(--soft-surface);
   --bg-light: var(--soft-surface);
   --text-dark: var(--soft-ink);
@@ -607,13 +608,13 @@ body.light {
   --glass-bg: var(--soft-surface);
   --glass-border: transparent;
   --shadow-sm: var(--soft-control);
-  --panel-grad-a: #e5eae7;
-  --panel-grad-b: #dfe5e1;
-  --panel-grad-c: #dbe1dd;
-  --panel-grad-d: #d9e0db;
+  --panel-grad-a: #cddccb;
+  --panel-grad-b: var(--soft-surface);
+  --panel-grad-c: #bfd1be;
+  --panel-grad-d: #b9cdb9;
   --liquid-panel-bg: var(--soft-surface);
   --liquid-panel-stroke: transparent;
-  --liquid-panel-highlight: rgb(255 255 255 / 60%);
+  --liquid-panel-highlight: rgb(var(--soft-highlight) / 60%);
   --liquid-panel-shadow: var(--soft-raised);
   --photo-depth-border: transparent;
   --photo-depth-shadow: var(--soft-raised);
@@ -5914,20 +5915,20 @@ body.light #mobile-nav {
 }
 
 body.light #mobile-nav a {
-  --menu-tile-fill:
-    var(--soft-surface);
+  --menu-tile-fill: var(--soft-surface);
 
   background: transparent;
   border: 0;
-  box-shadow: none;
-  color: var(--text-pearl-gold-deep, #6e5528);
-  text-shadow: 0 1px 2px rgb(255 255 249 / 85%);
+  box-shadow: var(--soft-control);
+  color: var(--soft-ink);
+  text-shadow: none;
 }
 
-body.light #mobile-nav a:is(:hover, :focus-visible, .active) {
+body.light #mobile-nav a:is(:hover, :focus-visible, .active, [aria-current='page']) {
   --menu-tile-fill: var(--soft-fill);
 
-  color: #644e26f2;
+  color: var(--soft-ink);
+  outline-color: var(--soft-ink);
 }
 
 @media (width <= 640px) {
@@ -12836,7 +12837,8 @@ body:not(.light) #mobile-nav {
 }
 
 body.light #mobile-nav a::before {
-  box-shadow: var(--soft-control);
+  opacity: 1;
+  box-shadow: none;
 }
 
 #mobile-nav a::after {

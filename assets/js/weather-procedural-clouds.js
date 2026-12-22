@@ -89,6 +89,8 @@ function frameOptions(options, width, height) {
     seed: ((options.seed >>> 0) % 9419) / 151,
     time: Math.max(0, options.time || 0),
     extraMixing: options.extraMixing ?? 0,
+    mixing: cover.map((_, band) => icon ? 0 : tracks?.[band]?.mixing ?? 0),
+    bankLift: variant === 'compact' || variant === 'menu' ? options.bankLift ?? 0 : 0,
     aspect: width / height,
     deck: condition === 'broken' ? 0 : condition === 'storm' ? 0.24 : condition === 'fog' ? 1 :
       condition === 'rain' ? 0.91 : 0.77,
@@ -132,6 +134,11 @@ function frameOptions(options, width, height) {
   // have a separate, at most 5% per-side, canvas playback margin.
   const padY = frame.margin?.[1] ?? (options.replace ? .05 : 0);
   frame.rim = icon ? 0 : (2 * padY + .025) / (1 + 2 * padY);
+  // One canvas can contain a panel-sized sheet and hero-sized banks.
+  // Convert the opening to texture coordinates after allowing for overscan.
+  const opening = options.bankWindow;
+  frame.bankHeight = opening?.height || 1;
+  frame.bankTop = opening ? (opening.top + padY * (1 - frame.bankHeight)) / (1 + 2 * padY) : 0;
   const veil = frame.stratus === 1 && frame.light.veil;
   if (veil) frame.veil = [veil.x, veil.y * (options.skyFraction || 1), veil.strength, 1 / (options.skyFraction || 1)];
   const glow = !icon && frame.light.twilight;
@@ -231,7 +238,10 @@ function vapor(x, y, field = taps) {
 
 // Shape time is artistic. Keep transport, worker timestamps and icon timing
 // on the original clock, including when a surface has no wind reports.
-const volumeTime = input => (input.time + (input.extraMixing ?? 0)) * (input.icon ? .6 : .22 - .16 * input.stratus);
+function volumeAge(input, band) {
+  const phase = input.time + (input.extraMixing ?? 0) + (input.mixing?.[band] ?? 0);
+  return phase * (input.icon ? .6 : .22 - .16 * input.stratus) * (.225 - band * .04);
+}
 
 // Each updraft has a stable phase and a slower growth/decay envelope. Eddies
 // reshape its flanks locally; translation comes only from the layer tracks.
@@ -270,15 +280,17 @@ function cloudColumns(input, width, pad) {
   makeTurbulence();
   const stride = width + pad * 2;
   const columns = new Float32Array(stride * 6 * 4);
-  const { icon, aspect, deck, storm } = input;
+  const { icon, deck, storm } = input;
+  const aspect = input.aspect / input.bankHeight;
   for (let band = 0; band < 3; band++) {
     const cover = input.cover[band];
     if (cover <= 0.001) continue;
     const center = icon ? 0.4 : 0.54 - band * 0.158;
-    const drift = input.drift[band * 2 + 1];
+    const drift = input.drift[band * 2 + 1] / input.bankHeight;
     const first = icon ? 0 : cloudVolumeRow(-drift, center);
     const last = icon ? 0 : cloudVolumeRow(1 - drift, center);
-    const age = volumeTime(input) * (0.225 - band * 0.04);
+    const age = volumeAge(input, band);
+    const lift = (input.bankLift || 0) * (1 - band * .5);
     const shear = input.shear[band];
     const step = icon ? 1 : aspect * (0.77 + band * 0.4 + random(band * 133 + Math.floor(input.seed * 151)) * 0.34);
     for (let row = first; row <= last; row++) {
@@ -289,7 +301,9 @@ function cloudColumns(input, width, pad) {
       const above = Math.max(0, .36 - axis);
       const below = Math.max(0, axis - .69);
       const shift = above * above / (above + .15) - below * below / (below + .08);
-      const headroom = Math.min(.34, axis - input.rim - .095);
+      // Raise the lobes along with their bases. Preserve the edge fade and
+      // the original row coordinates used by the CPU and the GPU.
+      const headroom = Math.min(.34 + lift * .7, axis - input.rim - (lift ? .035 : .095));
       const phase = random(key + 77) * 239;
       const start = (band * 2 + (row & 1)) * stride;
       const groups = new Map();
@@ -339,7 +353,7 @@ function cloudColumns(input, width, pad) {
         }
         // Protect the rounded silhouette without moving its base or changing
         // the translation speed. Keep local texture and smaller lobes intact.
-        if (!icon) base += shift;
+        if (!icon) base += shift - lift;
         if (!icon && depth > 0) {
           const room = Math.max(.01, headroom + base);
           const ratio = depth / room;
@@ -392,9 +406,10 @@ varying vec2 vPoint;
 uniform sampler2D uNoise;
 uniform vec3 uLight, uCover, uEdge;
 uniform vec2 uDrift[3];
-uniform vec2 uPixelSize;
+uniform vec2 uPixelSize, uBankWindow;
 uniform vec3 uTint;
-uniform float uTime, uSeed, uAspect, uDeck, uStorm, uDay, uKey, uIcon, uIceGain;
+uniform vec3 uAge;
+uniform float uSeed, uAspect, uDeck, uStorm, uDay, uKey, uIcon, uIceGain;
 
 uniform sampler2D uColumns;
 uniform float uStride, uRim;
@@ -407,21 +422,22 @@ vec4 readColumn(vec2 point) {
   return texture2D(uColumns, point) * 255.0 + texture2D(uColumns, point + vec2(0.0, 0.5));
 }
 
-vec4 ray(float band, float cover, vec2 drift) {
+vec4 ray(float band, float cover, vec2 drift, float age) {
   if (cover <= 0.001) return vec4(0.0);
   bool icon = uIcon > 0.5;
   bool ice = band > 1.5 && !icon;
   float sheet = icon ? 0.0 : clamp(uDeck + band * 0.44, 0.0, 1.0);
   float center = icon ? 0.4 : 0.54 - band * 0.158;
-  float worldY = vPoint.y - (icon ? 0.0 : drift.y);
+  float screenY = (vPoint.y - uBankWindow.x) / uBankWindow.y;
+  float worldY = screenY - (icon ? 0.0 : drift.y / uBankWindow.y);
   float row = icon ? 0.0 : floor((worldY - center) / 1.15 + 0.5);
   float local = worldY - center - row * 1.15;
   float rowAlpha = 1.0 - smoothstep(0.48, 0.575, abs(local));
   // Fade each departing bank, not the underlying sky or the glass.
   if (!icon) {
-    float marginY = min(vPoint.y, 1.0 - vPoint.y);
+    float marginY = min(screenY, 1.0 - screenY);
     rowAlpha *= smoothstep(uRim, uRim + 0.11, marginY);
-    float axis = vPoint.y - local;
+    float axis = screenY - local;
     rowAlpha *= smoothstep(-0.2, 0.1, axis) * (1.0 - smoothstep(0.8, 1.18, axis));
   }
   vec2 clip = vec2((vPoint.x - 0.5) / 0.425, local / 0.34);
@@ -441,10 +457,9 @@ vec4 ray(float band, float cover, vec2 drift) {
   if (below < -floorLimit || below > (ice ? 0.42 : 0.94)) return vec4(0.0);
   float shear = (profile.b - 128.0) / 255.0;
   float slope = (profile.a - 128.0) / 128.0;
-  float age = uTime * (0.225 - band * 0.04);
   float seed = uSeed + band * 31.37 + row * 11.73;
   vec2 span = icon ? vec2(66.0, 81.0) : ice ? vec2(34.0, 318.0) : vec2(106.0 + band * 25.0, 111.0 + sheet * 62.0);
-  vec2 uv = vec2((vPoint.x - drift.x) * uAspect, local - (icon ? drift.y : 0.0)) * span + seed * vec2(9.31, 7.43);
+  vec2 uv = vec2((vPoint.x - drift.x) * uAspect / uBankWindow.y, local - (icon ? drift.y : 0.0)) * span + seed * vec2(9.31, 7.43);
   float flow = vapor(uv * vec2(0.57, 0.47) + age * vec2(3.2, -4.1)) * (icon ? 0.36 : 1.0);
   vec2 eddy = uv + flow * vec2(8.0, 4.0) + vec2(shear * 4.0, ice ? uv.x * 0.41 : shear * 2.0) + age * vec2(1.33, -1.78);
   vec2 detail = mat2(4.12, 2.71, -2.71, 4.12) * eddy + age * vec2(4.0, -2.0);
@@ -516,7 +531,7 @@ float noiseAt(vec2 p) {
 
 vec3 cloudSheet() {
   float low = uCover.x / max(0.00001, uCover.x + uCover.y);
-  float span = 104.0 + mod(uSeed, 37.0);
+  float span = (104.0 + mod(uSeed, 37.0)) * clamp(uAspect / 4.0, 1.0, 1.75);
   vec2 scale = vec2(span, span * 1.38 / min(uAspect, 5.0));
   vec2 a = (vPoint - uDrift[0]) * scale + uSeed * vec2(12.31, 5.41);
   vec2 c = (vPoint - uDrift[1]) * scale + uSeed * vec2(3.17, 17.73);
@@ -527,7 +542,7 @@ vec3 cloudSheet() {
   float lower = noiseAt(vec2(a.x * 0.88 - a.y * 0.27, a.y * 1.06) + vec2(-bend.y, bend.x));
   float bank = mix(upper, lower, low);
   float roll = noiseAt(f * vec2(4.7, 5.1) + vec2(curl * 13.0, bank * 16.0) - uFold.yx);
-  float density = bank * 0.65 + curl * 0.24 + roll * 0.11;
+  float density = bank * 0.60 + curl * 0.24 + roll * 0.16;
   float diffuse = 0.5 + dot(vPoint - 0.5, uLight.xy);
   float beam = uKey * clamp(0.52 + diffuse * 0.34 - density, 0.0, 1.0);
   float scatter = (1.0 - vPoint.y) * 24.0 - density * 102.0;
@@ -581,9 +596,9 @@ void main() {
     gl_FragColor = twilight(vec4(cloudSheet(), 1.0));
     return;
   }
-  vec4 color = ray(0.0, uCover.x, uDrift[0]);
-  color += ray(1.0, uCover.y, uDrift[1]) * (1.0 - color.a);
-  color += ray(2.0, uCover.z, uDrift[2]) * (1.0 - color.a);
+  vec4 color = ray(0.0, uCover.x, uDrift[0], uAge.x);
+  color += ray(1.0, uCover.y, uDrift[1], uAge.y) * (1.0 - color.a);
+  color += ray(2.0, uCover.z, uDrift[2], uAge.z) * (1.0 - color.a);
   // ray() returns premultiplied colour. Match renderStratus even where
   // the banks are translucent and the continuous deck is only partial.
   if (uStratus > 0.0) color = mix(color, vec4(cloudSheet(), 1.0), uStratus);
@@ -688,11 +703,12 @@ function bindVolumeRenderer(canvas, gl, program, maxTextureSize) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   gl.uniform1i(gl.getUniformLocation(program, 'uColumns'), 1);
   const locations = Object.fromEntries([
-    'uCover', 'uDrift[0]', 'uPixelSize', 'uTime', 'uSeed', 'uAspect', 'uDeck', 'uStorm', 'uLight', 'uTint',
+    'uCover', 'uDrift[0]', 'uPixelSize', 'uBankWindow', 'uAge', 'uSeed', 'uAspect', 'uDeck', 'uStorm', 'uLight', 'uTint',
     'uDay', 'uKey', 'uIcon', 'uIceGain', 'uStride', 'uRim', 'uEdge', 'uSheet', 'uStratus', 'uFold', 'uTwilight', 'uVeil', 'uSkyScale',
   ].map(name => [name, gl.getUniformLocation(program, name)]));
   return (width, height, input) => {
-    const pad = Math.ceil(height * 0.23) + 2;
+    const bankHeight = height * input.bankHeight;
+    const pad = Math.ceil(bankHeight * 0.23) + 2;
     const stride = width + pad * 2;
     if (gl.isContextLost() || stride > maxTextureSize || height > maxTextureSize) return false;
     sizeVolumeCanvas(canvas, width, height);
@@ -700,12 +716,13 @@ function bindVolumeRenderer(canvas, gl, program, maxTextureSize) {
     if (gl.drawingBufferWidth !== canvas.width || gl.drawingBufferHeight !== canvas.height) return false;
     gl.viewport(0, 0, width, height);
     gl.uniform3fv(locations.uCover, input.cover);
-    gl.uniform3fv(locations.uEdge, cloudEdgeWidths(height, input.icon));
+    gl.uniform3fv(locations.uEdge, cloudEdgeWidths(bankHeight, input.icon));
+    gl.uniform2f(locations.uBankWindow, input.bankTop, input.bankHeight);
     gl.uniform2fv(locations['uDrift[0]'], input.drift);
-    gl.uniform2f(locations.uPixelSize, 1 / width, 1 / height);
+    gl.uniform2f(locations.uPixelSize, 1 / width, 1 / bankHeight);
     gl.uniform3fv(locations.uLight, input.light.direction);
     gl.uniform3fv(locations.uTint, input.light.tint || [1, 0.97, 0.91]);
-    gl.uniform1f(locations.uTime, volumeTime(input));
+    gl.uniform3fv(locations.uAge, [volumeAge(input, 0), volumeAge(input, 1), volumeAge(input, 2)]);
     gl.uniform1f(locations.uSeed, input.seed);
     gl.uniform1f(locations.uAspect, input.aspect);
     gl.uniform1f(locations.uDeck, input.deck);
@@ -735,10 +752,12 @@ const sheetExposure = input => input.tile ? 0.76 : 0.68;
 // A bounded eddy bends neighbouring patches in opposite directions. Only
 // measured layer drift can carry a bank across the sky. Evaluate once per
 // sample for both renderers, retaining the four existing noise lookups.
-function sheetFold({ seed, time: seconds, extraMixing = 0 }) {
+function sheetFold({ seed, time: seconds, extraMixing = 0, mixing, cover }) {
   // Local mixing in a closed sheet is slow. Faster ripples can appear
   // to reverse the apparent wind direction between two density samples.
-  const time = (seconds + extraMixing) * .055;
+  const low = cover[0] / (cover[0] + cover[1] || 1);
+  const mixingTime = mixing ? mix(mixing[1], mixing[0], low) : 0;
+  const time = (seconds + extraMixing + mixingTime) * .055;
   return [
     10 * Math.sin(seed + time * 0.34), 12 * Math.cos(seed * 1.17 + time * 0.29),
     10 * Math.sin(seed * 2.33 + time * 0.53), 12 * Math.cos(seed * 1.61 + time * 0.47),
@@ -758,7 +777,9 @@ function renderStratus(pixels, input, start, end) {
   const low = cover[0] / (cover[0] + cover[1] || 1);
   // A continuous ceiling is still opaque at night. Expose cloud relief
   // separately from the daylight colour, including unlit middle decks.
-  const scale = 104 + seed % 37;
+  // A wide, shallow header needs more than a single soft roll across its
+  // height. Match cloudSheet without adding a fifth noise sample.
+  const scale = (104 + seed % 37) * clamp(aspect / 4, 1, 1.75);
   const vertical = scale * 1.38 / Math.min(input.aspect, 5);
   const xLow = seed * 12.31 - drift[0] * scale;
   const yLow = seed * 5.41 - drift[1] * vertical;
@@ -784,7 +805,7 @@ function renderStratus(pixels, input, start, end) {
       const lower = low === 0 ? 0 : vapor(a * 0.88 - b * 0.27 - dy, b * 1.06 + dx, diffuseTaps);
       const bank = mix(upper, lower, low);
       const roll = vapor(fx * 4.7 + curl * 13 - eddyY, fy * 5.1 + bank * 16 - eddyX, diffuseTaps);
-      const density = bank * 0.65 + curl * 0.24 + roll * 0.11;
+      const density = bank * 0.60 + curl * 0.24 + roll * 0.16;
       const diffuse = 0.5 + (sx - 0.5) * lx + (sy - 0.5) * ly;
       const transmitted = beam * clamp(0.52 + diffuse * 0.34 - density, 0, 1);
       const scatter = (1 - sy) * 24 - density * 102;
@@ -865,7 +886,8 @@ function tintTwilight({ data, width, height }, input, start, end) {
 // Changing the light can reveal a crest, but must never move its outline.
 function renderProfile(frame, start = 0, end = frame.height) {
   const { width, height, input, steps } = frame;
-  const pad = Math.ceil(height * 0.23) + 2;
+  const bankHeight = height * input.bankHeight;
+  const pad = Math.ceil(bankHeight * 0.23) + 2;
   const stride = width + pad * 2;
   const pixels = frame.pixels ??= { width, height, data: new Uint8ClampedArray(width * height * 4) };
   if (input.stratus === 1) {
@@ -876,11 +898,12 @@ function renderProfile(frame, start = 0, end = frame.height) {
   }
   const columns = frame.columns ??= cloudColumns(input, width, pad);
   const out = pixels.data;
-  const { light, storm, deck, aspect, icon } = input;
+  const { light, storm, deck, icon } = input;
+  const aspect = input.aspect / input.bankHeight;
   const { intensity, daylight, tint = [1, 0.97, 0.91], direction } = light;
   const lx = direction[0] * intensity, ly = direction[1] * intensity - (1 - intensity) * 0.84;
   const beamX = lx * 9.2, beamY = ly * 10.3;
-  const [edgeWidth, baseWidth, bandWidth] = cloudEdgeWidths(height, icon);
+  const [edgeWidth, baseWidth, bandWidth] = cloudEdgeWidths(bankHeight, icon);
   const samples = icon ? 4 : steps;
   for (let band = 0; band < 3; band++) {
     const cover = input.cover[band];
@@ -888,8 +911,8 @@ function renderProfile(frame, start = 0, end = frame.height) {
     const ice = band === 2 && !icon;
     const sheet = icon ? 0 : clamp(deck + band * 0.44, 0, 1);
     const center = icon ? 0.4 : 0.54 - band * 0.158;
-    const dx = input.drift[band * 2], dy = input.drift[band * 2 + 1];
-    const age = volumeTime(input) * (0.225 - band * 0.04);
+    const dx = input.drift[band * 2], dy = input.drift[band * 2 + 1] / input.bankHeight;
+    const age = volumeAge(input, band);
     const scaleX = icon ? 66 : ice ? 34 : 106 + band * 25;
     const scaleY = icon ? 81 : ice ? 318 : 111 + sheet * 62;
     const erosion = (icon ? 0.066 : 0.138 + sheet * 0.047) * (1 - band * 0.18);
@@ -903,7 +926,8 @@ function renderProfile(frame, start = 0, end = frame.height) {
     const day = 0.335 + 0.665 * daylight;
     const lightScale = intensity * (1 - storm * 0.64) * (1 - sheet * 0.22) * (1 - band * 0.14);
     for (let y = start; y < end; y++) {
-      const screenY = (y + 0.5) / height;
+      const screenY = (y + 0.5 - input.bankTop * height) / bankHeight;
+      if (screenY < 0 || screenY > 1) continue;
       const worldY = screenY - (icon ? 0 : dy);
       const row = icon ? 0 : cloudVolumeRow(worldY, center);
       const local = worldY - center - row * ROW_PERIOD;
@@ -942,7 +966,7 @@ function renderProfile(frame, start = 0, end = frame.height) {
         const fold = ice || icon ? 0 : vapor(ex * 1.83 + ey * 0.59 + age * 3, ey * 1.83 - ex * 0.59);
         const drift = fine * 0.038 + flow * 0.126 + fold * 0.012;
         const bend = clamp(flow * 0.126 + fine * 0.028 + 0.055 * shear, -0.15, 0.15);
-        const centerX = x + height * bend;
+        const centerX = x + bankHeight * bend;
         const crestIndex = Math.floor(centerX);
         const crest = (first + crestIndex) * 4;
         const depth = mix(columns[crest + 1], columns[crest + 5], centerX - crestIndex) / 255 - 0.12;
@@ -958,7 +982,7 @@ function renderProfile(frame, start = 0, end = frame.height) {
           const z = (k + 0.5) * 2 / samples - 1;
           const px = tx + z * (21 + shear * 13);
           const py = ty + z * 12 + z * z * 5;
-          const rx = centerX + z * height * (icon ? 0.026 : 0.078);
+          const rx = centerX + z * bankHeight * (icon ? 0.026 : 0.078);
           const j = (first + Math.floor(rx)) * 4;
           const thickness = mix(columns[j + 1], columns[j + 5], rx - Math.floor(rx)) / 255 - 0.12;
           // Do not sample turbulence above the maximum possible crest.

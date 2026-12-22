@@ -375,6 +375,9 @@ test('the header sky fades completely while the menu and forecast cards retain t
     assert.equal(lastDeclaration(base, prop), undefined);
   }
   const sky = '.header > .weather-sky-backdrop:not([hidden])';
+  const discs = matchingRules(root, selector =>
+    selector === ':host([data-weather-opaque-sky]) .weather-header-preview > .weather-orb-stack--preview');
+  assert.equal(lastDeclaration(discs, 'opacity').value, '0', 'a solid ceiling must cover both discs even in the edge fade');
   const clouds = ":host([data-weather-variant='header']) .weather-header-preview [data-weather-cloud-ceiling]";
   const menu = '.weather-header-dropdown-frame > .weather-header-dropdown';
   const card = '.weather-forecast-card > .weather-header-dropdown__forecast-pill[data-forecast-date]:not(:focus-visible)';

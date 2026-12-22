@@ -567,13 +567,13 @@ button {
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --telegram-ink: #dfe5e1;
-  --telegram-emerald-deep: #dfe5e1;
-  --telegram-emerald-core: #dfe5e1;
-  --telegram-gold: #9c3711;
+  --telegram-ink: #c6d6c5;
+  --telegram-emerald-deep: var(--telegram-ink);
+  --telegram-emerald-core: var(--telegram-ink);
+  --telegram-gold: #8e320f;
   --telegram-gold-bright: #202b27;
   --telegram-text: #202b27;
-  --telegram-muted: #46564f;
+  --telegram-muted: #3e5045;
   --telegram-font-display: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   --telegram-font-copy: var(--telegram-font-display);
 }
@@ -581,7 +581,7 @@ button {
 [data-theme='light'] :is(.telegram-menu__action, .telegram-menu__brand-mark, [data-current-language], .telegram-menu__sheet-panel, .telegram-menu__language-grid button) {
   background: var(--telegram-ink);
   border-color: transparent;
-  box-shadow: -5px -5px 12px rgb(255 255 255 / 84%), 5px 6px 12px rgb(64 83 73 / 23%);
+  box-shadow: -5px -5px 12px rgb(236 246 230 / 73%), 5px 6px 12px rgb(64 83 73 / 23%);
 }
 
 [data-theme='light'] :is(.telegram-menu__action--primary, .telegram-menu__language-grid button[aria-pressed='true']) {

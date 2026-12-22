@@ -39,6 +39,11 @@ test('production integration injection excludes only the fixed isolated map entr
   assert.ok(start >= 0 && end > start, 'Read only the maintained injector, not the executable build entry.');
   const inject = new Function('fs', 'path', `${source.slice(start, end)}\nreturn injectSendPulseIntegrations;`)(fs, path);
   assert.equal(inject(directory, 'fixture-release'), 2);
+  const home = path.join(directory, 'de/index.html');
+  assert.match(readFileSync(home, 'utf8'), /web\.webpushs\.com\/js\/push\//u);
+  writeFileSync(home, html);
+  inject(directory, 'fixture-release', false);
+  assert.doesNotMatch(readFileSync(home, 'utf8'), /web\.webpushs\.com/u);
   assert.equal(readFileSync(path.join(directory, 'assets/frames/contact-map.html'), 'utf8'), html);
   assert.equal(readFileSync(path.join(directory, 'telegram-menu.html'), 'utf8'), html);
   for (const file of ['assets/frames/other.html', 'de/index.html']) {

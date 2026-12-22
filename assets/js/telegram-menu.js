@@ -43,7 +43,8 @@ try {
   // The host may disable storage in an embedded web view.
 }
 const lightMenu = document.documentElement.dataset.theme === 'light';
-if (lightMenu) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#dfe5e1');
+const lightMenuColor = '#c6d6c5';
+if (lightMenu) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', lightMenuColor);
 
 function initializeTelegramWebApp() {
   if (!telegramWebApp) return;
@@ -53,8 +54,8 @@ function initializeTelegramWebApp() {
   if (typeof telegramWebApp.isVersionAtLeast !== 'function' || !telegramWebApp.isVersionAtLeast('6.1')) return;
 
   try {
-    telegramWebApp.setHeaderColor(lightMenu ? '#dfe5e1' : '#031910');
-    telegramWebApp.setBackgroundColor(lightMenu ? '#dfe5e1' : '#010502');
+    telegramWebApp.setHeaderColor(lightMenu ? lightMenuColor : '#031910');
+    telegramWebApp.setBackgroundColor(lightMenu ? lightMenuColor : '#010502');
   } catch {
     // Older Telegram clients keep their own WebView colors.
   }

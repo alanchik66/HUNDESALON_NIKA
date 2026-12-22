@@ -441,7 +441,10 @@ test('weather sources remain one native disclosure across locale and observation
   const list = details.lastElementChild;
   assert.equal(details.tag, 'details');
   assert.equal(summary.tag, 'summary');
-  assert.equal(summary.textContent, 'Источники и лицензии');
+  const label = summary.firstElementChild;
+  assert.equal(label.tag, 'span');
+  assert.equal(label.className, 'weather-header-attribution__label');
+  assert.equal(label.textContent, 'Источники и лицензии');
   assert.ok(!details.open);
   body.scrollTop = 0;
   body.getBoundingClientRect = () => ({ top: 200, bottom: 600 });
@@ -455,7 +458,8 @@ test('weather sources remain one native disclosure across locale and observation
     render(body, locale, [{ ...a, label: 'DWD Radar · 12:15' }, b]);
     assert.equal(body.children.length, 1);
     assert.equal(details.open, true);
-    assert.equal(summary.textContent, title);
+    assert.equal(summary.firstElementChild, label);
+    assert.equal(label.textContent, title);
     assert.equal(list.firstElementChild.textContent, 'DWD Radar · 12:15');
     assert.equal(list.lastElementChild, focused);
     assert.equal(focused.rel, 'noopener noreferrer');
@@ -722,7 +726,7 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
     assertLayer(day.preview.stars, 'preview', '1.000', true);
     assertDropdown(day, '0.000', false);
   });
-  await t.test('site navigation stays on the current palette while the open weather menu can show a forecast', () => {
+  await t.test('only the header and weather menu use sky backgrounds, leaving site navigation on its own theme', () => {
     const ui = createHarness();
     const current = { phase: 'noon' }, forecast = { phase: 'evening' };
     Object.assign(ui.host.__weatherSolarClock, {
@@ -732,14 +736,14 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
     });
     ui.render();
     assert.equal(ui.header.backdrop, current);
-    assert.equal(ui.mobileNav.backdrop, current);
+    assert.equal(ui.mobileNav.backdrop, undefined);
     assert.equal(ui.dropdown.backdrop, current);
     assert.equal(ui.preview.backdrop, undefined, 'the old compact panel no longer paints a second color layer');
 
     ui.host.selectedForecast = { date: '2026-11-06', available: true, cloudCover: 0, day: { condition: { code: 1000 } } };
     ui.render();
     assert.equal(ui.header.backdrop, current);
-    assert.equal(ui.mobileNav.backdrop, current);
+    assert.equal(ui.mobileNav.backdrop, undefined);
     assert.equal(ui.dropdown.backdrop, forecast);
   });
 });

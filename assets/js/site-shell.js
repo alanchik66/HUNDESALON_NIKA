@@ -536,11 +536,6 @@ body.header-weather-expanded:has(.header-weather-widget[data-weather-performance
 :host([data-weather-variant='header']) .weather-header-preview .weather-scene-recovery__overcast-surface {
   display: var(--header-overcast-fallback, block);
 }
-
-#mobile-nav > .weather-sky-backdrop {
-  position: absolute;
-  z-index: -1;
-}
 `;
 
   const HEADER_WEATHER_TRANSPARENT_STYLES = `
@@ -682,8 +677,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
    so only the 3D animation is visible. */
 :host([data-weather-variant='header']) .weather-app,
 :host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *),
-:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-attribution__toggle, .weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back, .weather-header-dropdown__forecast-pill, .weather-header-dropdown__detail-card, .weather-forecast-card__rim-segment, .weather-header-dropdown-frame)::before,
-:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-attribution__toggle, .weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back, .weather-header-dropdown-frame)::after {
+:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-attribution__toggle, .weather-header-attribution__label, .weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back, .weather-header-dropdown__forecast-pill, .weather-header-dropdown__detail-card, .weather-forecast-card__rim-segment, .weather-header-dropdown-frame)::before,
+:host([data-weather-variant='header']) .weather-app *:not(.weather-header-dropdown__close):not(.weather-header-dropdown):not(.weather-header-dropdown *):not(.weather-location-selector):not(.weather-location-selector *):not(.weather-header-preview):not(.weather-header-preview *):not(.weather-header-attribution__toggle, .weather-header-attribution__label, .weather-header-shooting-star, .weather-header-preview__stars-back, .weather-header-dropdown__stars-back, .weather-header-dropdown-frame)::after {
   background: transparent !important;
   background-color: transparent !important;
   background-image: none !important;
@@ -988,7 +983,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   pointer-events: none !important;
 }
 
-/* A bright disk can obscure the status shown while the preview has no readings. */
+/* The feather at the edge of a solid ceiling blends into the header,
+   not into a second view of a bright disc behind the clouds. */
+:host([data-weather-opaque-sky]) .weather-header-preview > .weather-orb-stack--preview,
 .weather-header-preview:has(> .weather-header-state--recovery) > .weather-orb-stack--preview {
   opacity: 0 !important;
 }
@@ -1777,7 +1774,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 .weather-header-attribution {
   flex: none;
   min-width: 0;
-  margin: 2px 0 10px;
+  margin: -6px 0 4px;
   color: #fff3d8;
   font-size: 13px;
   line-height: 1.4;
@@ -1787,22 +1784,18 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
   box-sizing: border-box;
   width: fit-content;
   max-width: 100%;
   min-height: 44px;
   margin-inline: auto;
-  padding: 8px 18px 8px 14px;
+  padding: 0;
   list-style: none;
-  border: 1px solid rgb(233 199 128 / 48%);
-  border-radius: 24px;
-  background: linear-gradient(115deg, rgb(29 53 52 / 92%), rgb(7 22 26 / 92%));
-  box-shadow: inset 0 1px rgb(255 249 216 / 8%), 0 3px 10px rgb(0 8 13 / 16%);
+  border-radius: 999px;
   color: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.35;
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.3;
   text-align: center;
   cursor: pointer;
   touch-action: manipulation;
@@ -1812,39 +1805,58 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   display: none;
 }
 
-.weather-header-attribution > summary::before {
+/* The visible pill is compact. The whole 44px summary still responds to taps. */
+.weather-header-attribution > summary > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 30px;
+  box-sizing: border-box;
+  padding: 4px 12px 4px 10px;
+  border: 1px solid rgb(233 199 128 / 42%);
+  border-radius: inherit;
+  background: linear-gradient(115deg, rgb(25 49 47 / 90%), rgb(6 22 25 / 88%));
+  box-shadow: inset 0 1px rgb(255 249 216 / 7%), 0 2px 6px rgb(0 8 13 / 16%);
+}
+
+.weather-header-attribution > summary > span::before {
   content: 'i' / '';
   flex: none;
-  width: 16px;
-  height: 16px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
   border: 1px solid currentColor;
   border-radius: 50%;
-  font: bold 13px/16px Georgia, serif;
+  font: bold 11px/1 Georgia, serif;
   color: #f0d093;
 }
 
-.weather-header-attribution > summary::after {
+.weather-header-attribution > summary > span::after {
   content: '';
   flex: none;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border: solid #f0d093;
   border-width: 0 1.5px 1.5px 0;
   transform: translateY(-2px) rotate(45deg);
 }
 
-.weather-header-attribution[open] > summary::after {
+.weather-header-attribution[open] > summary > span::after {
   transform: translateY(2px) rotate(225deg);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .weather-header-attribution > summary::after {
+  .weather-header-attribution > summary > span::after {
     transition: transform 180ms ease;
   }
 }
 
-.weather-header-attribution > summary:hover,
-.weather-header-attribution[open] > summary {
+.weather-header-attribution > summary:hover > span,
+.weather-header-attribution[open] > summary > span {
   border-color: #e8c887;
   background-color: #244440;
 }
@@ -1853,7 +1865,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
   gap: 2px 12px;
-  margin-top: 8px;
+  margin-top: 2px;
   padding: 6px 10px;
   border-radius: 16px;
   background: rgb(5 20 24 / 90%);
@@ -8180,6 +8192,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       details.className = 'weather-header-attribution';
       const toggle = document.createElement('summary');
       toggle.className = 'weather-header-attribution__toggle';
+      const label = document.createElement('span');
+      label.className = 'weather-header-attribution__label';
+      toggle.append(label);
       details.append(toggle, document.createElement('div'));
       details.addEventListener('toggle', () => {
         if (!details.open) return;
@@ -8196,7 +8211,8 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     const summary = details.firstElementChild;
     const list = details.lastElementChild;
     const title = titles[lang] || titles.en;
-    if (summary.textContent !== title) summary.textContent = title;
+    const toggleLabel = summary.firstElementChild;
+    if (toggleLabel.textContent !== title) toggleLabel.textContent = title;
 
     // Updates can arrive while a visitor is reading or tabbing through the sources.
     const existing = list.children;
@@ -10745,7 +10761,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       if (!current()) return;
       const scene = await module.createHeaderWeatherMoonScene(canvas, {
         image,
-        geoState: overlay.__moonLatestAssetConfig.geoState, getTimeMs: getHeaderWeatherNowMs, isCurrent: current, skyProjection: 'dome', deferTerrain: true,
+        geoState: overlay.__moonLatestAssetConfig.geoState, getTimeMs: getHeaderWeatherNowMs, isCurrent: current,
+        // The sky chart positions the center only. Keep the disk upright to the observer's horizon.
+        skyProjection: 'local', deferTerrain: true,
         discFraction: HEADER_WEATHER_MOON_DISC_FRACTION, terrainSize: 768, fallbackTerrainSize: 512,
         getGeoState: () => overlay.__moonLatestAssetConfig?.geoState,
         onReady: () => { if (current()) overlay.dataset.moonScene = 'ready'; },
@@ -11217,7 +11235,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     };
 
     const header = host.closest('.header');
-    const mobileNav = document.getElementById('mobile-nav');
     const currentBackdrop = backdropFor(currentContext, currentSky, orbAtmosphere);
     host.__weatherCurrentBackdrop = currentBackdrop;
     const horizonLight = (currentBackdrop?.twilight?.strength ?? 0).toFixed(3);
@@ -11225,7 +11242,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       host.style.setProperty('--weather-horizon-light', horizonLight);
     }
     if (header) applyHeaderWeatherSkyBackdrop(header, currentBackdrop);
-    if (mobileNav) applyHeaderWeatherSkyBackdrop(mobileNav, currentBackdrop);
     const previewContainer = host.shadowRoot.querySelector('.weather-header-preview');
     if (previewContainer && !(clockTick && host.hasAttribute('data-weather-curtain-open'))) {
       const starWeight = resolveHeaderWeatherStarOpacity(presentation);
@@ -12412,10 +12428,10 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     delete host.__weatherReadingClock;
     host.__stopWeatherPerformance?.();
     host.__stopWeatherMeter?.();
-    const mobileNav = document.getElementById?.('mobile-nav');
-    for (const region of [header, mobileNav]) if (region) clearHeaderWeatherOrbResources(region);
-    if (header) applyHeaderWeatherSkyBackdrop(header, null);
-    if (mobileNav) applyHeaderWeatherSkyBackdrop(mobileNav, null);
+    if (header) {
+      clearHeaderWeatherOrbResources(header);
+      applyHeaderWeatherSkyBackdrop(header, null);
+    }
     host.__weatherLifecycleGeneration = (host.__weatherLifecycleGeneration || 0) + 1;
     invalidateHeaderWeatherLocationRequest(host);
     delete host.__weatherManualSelectionPending;

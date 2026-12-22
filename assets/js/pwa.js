@@ -24,7 +24,8 @@
     }
   }
 
-  if (!('serviceWorker' in navigator)) {
+  // Guest gateways intentionally deny production workers, including the embedded tunnel.
+  if (!('serviceWorker' in navigator) || location.hostname === 'preview.hundesalon-nika.com' || location.hostname.endsWith('.trycloudflare.com')) {
     return;
   }
 

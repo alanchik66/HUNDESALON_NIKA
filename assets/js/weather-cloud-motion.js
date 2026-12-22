@@ -340,6 +340,15 @@ export function cloudProjectionScale() {
   return Math.tan(23 * Math.PI / 180) / Math.tan(36 * Math.PI / 180);
 }
 
+// A bounded, artistic growth rate. Use the full horizontal vectors: two
+// layers can have the same screen speed and still slide past one another.
+function billowRate(wind, above) {
+  if (!wind) return 0;
+  const speed = Math.hypot(wind.cross, wind.depth);
+  const shear = above ? Math.hypot(wind.cross - above.cross, wind.depth - above.depth) : 0;
+  return 1.25 * speed / (speed + 6) + .85 * shear / (shear + 8);
+}
+
 /** Low, middle and high model wind reports, each at its supplied altitude above ground. */
 export function advanceCloudLayerFlow(flow, now, reports, { continuous = false, surfaceSpeed, appearance } = {}) {
   const tracks = flow.windTracks ??= Array.from({ length: 3 }, () => ({
@@ -347,11 +356,16 @@ export function advanceCloudLayerFlow(flow, now, reports, { continuous = false, 
   }));
   const dt = cloudTimeStep(flow, now, continuous);
   const layers = Array.isArray(reports) && reports.length === tracks.length ? reports : null;
+  const winds = layers?.map(cloudLayerVelocity);
   let hasVisibleReport = false;
   for (const [index, track] of tracks.entries()) {
-    const report = layers?.[index];
-    const velocity = cloudLayerVelocity(report, index);
-    if (visibleCloudWind(report, index, appearance, velocity)) hasVisibleReport = true;
+    const velocity = winds?.[index];
+    const visible = visibleCloudWind(layers?.[index], index, appearance, velocity);
+    if (visible) hasVisibleReport = true;
+    // Integrate the phase, never multiply all elapsed time by a new wind.
+    const above = index === 1 && appearance?.stratus === 1 ? null : winds?.[index + 1];
+    track.mixingRate = visible ? billowRate(velocity, above) : 0;
+    track.mixing = (track.mixing ?? 0) + dt * track.mixingRate;
     // The first visible frame already knows the instantaneous displacement
     // per second, even when no simulation time has elapsed yet.
     track.rate = velocity ? {
@@ -370,9 +384,9 @@ export function advanceCloudLayerFlow(flow, now, reports, { continuous = false, 
   }
   // With no usable wind for the visible clouds, surface wind can only
   // modulate local deformation. It never sets a layer's direction or speed.
-  if (dt && !hasVisibleReport && Number.isFinite(surfaceSpeed) && surfaceSpeed > 0) {
-    flow.extraMixing = (flow.extraMixing ?? 0) + dt * 6 * surfaceSpeed / (surfaceSpeed + 16);
-  }
+  flow.surfaceMixingRate = !hasVisibleReport && Number.isFinite(surfaceSpeed) && surfaceSpeed > 0
+    ? 6 * surfaceSpeed / (surfaceSpeed + 16) : 0;
+  if (dt && flow.surfaceMixingRate) flow.extraMixing = (flow.extraMixing ?? 0) + dt * flow.surfaceMixingRate;
   return flow;
 }
 
@@ -493,6 +507,16 @@ function watchCloudFrame(document, target, setVisible) {
   };
 }
 
+// The solar/lunar lane ends at the first control. Estimate the same
+// boundary on resize, keeping the full projection for wind and light.
+function cloudBankLift(frame, rect, compact) {
+  if (!frame || !rect?.height) return 0;
+  const control = frame.querySelector?.(compact ? '.weather-header-card__toggle' : '.weather-header-dropdown__hero-chips');
+  const box = control?.getBoundingClientRect();
+  const reserved = box?.height > 0 ? (rect.top + rect.height - box.top) / rect.height : .2;
+  return clamp(.05 + reserved * .35, .065, .15);
+}
+
 /** Keep the same wind integration for the live compact widget and forecast hero. */
 export function createProceduralCloudMotion(container, weather, renderer, astronomy, now = Date.now) {
   const document = container.ownerDocument, view = document.defaultView;
@@ -505,10 +529,11 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
   const scope = panel?.querySelector('.weather-header-dropdown__scene') || compact || container.closest('.weather-app') || container;
   const painter = renderer.getProceduralCloudPainter(document);
   const appearance = resolveCloudAppearance(weather);
-  // A continuous ceiling follows the whole sky, including the mobile logo and social rows.
-  // Keep the original framing for individual banks and their wind projection.
+  // Only the continuous sheet fills the whole panel. In mixed skies the
+  // separate banks still cross the same opening as the Sun and Moon.
   const ceiling = appearance.stratus > 0 && (panel ? scope : compact && host?.closest?.('.header'));
-  const frame = ceiling || panel?.querySelector('.weather-header-dropdown__hero') || compact || container;
+  const opening = panel?.querySelector('.weather-header-dropdown__hero') || compact;
+  const frame = ceiling || opening || container;
   const headerCeiling = Boolean(ceiling && compact && !panel);
   const opaqueSky = headerCeiling && appearance.stratus === 1;
   const wind = weather?.weatherMeta?.cloudWindLayers;
@@ -521,7 +546,7 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
   const reduced = view.__nikaWeatherMotionMedia || view.matchMedia?.('(prefers-reduced-motion: reduce)') || { matches: false };
   let visible = true, paused = true, disposed = false, failed = false, painted = false;
   let raf = 0, last = null, light, litAt, projectionScale, paintCost = 0, bitmapFallback;
-  let skyFraction = 1, skyLeft = 0, skyWidth = 1;
+  let skyFraction = 1, skyLeft = 0, skyWidth = 1, bankLift = 0, bankWindow;
   canvas.setAttribute('data-weather-procedural-cloud', variant);
   canvas.setAttribute('aria-hidden', 'true');
   canvas.style.cssText = 'position:absolute!important;pointer-events:none;display:block';
@@ -595,7 +620,7 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
     try {
       const options = {
         appearance, seed, time: flow.elapsed - flow.origin, tracks: flow.windTracks, light, variant,
-        projectionScale, skyFraction, extraMixing: flow.extraMixing, preview: !painted, replace: true,
+        projectionScale, skyFraction, bankLift, bankWindow, extraMixing: flow.extraMixing, preview: !painted, replace: true,
         compositor, requestedAt: view.performance?.now(), budget: host?.dataset?.weatherPerformance,
       };
       if (!painted && painter.prepare?.(canvas, context, canvas.width, canvas.height, options, revealClouds, useFallback)) return;
@@ -632,15 +657,31 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
     let redraw = !painted;
     if (show) {
       projectionScale = cloudProjectionScale(appearance);
+      const openingRect = opening === frame ? visibleBounds : opening?.getBoundingClientRect();
+      const hostRect = headerCeiling && host.getBoundingClientRect();
+      const mixed = appearance.stratus < 1 && openingRect?.height > 0;
+      const nextLift = mixed ? cloudBankLift(opening, openingRect, compact) : 0;
+      const nextWindow = ceiling && mixed ? {
+        top: ((hostRect?.top ?? openingRect.top) - visibleBounds.top) / height,
+        height: Math.min(1, openingRect.height / height),
+      } : undefined;
+      // A still sky has no next tick to replace a stale frame at the same canvas size.
+      if (reduced.matches && (bankLift !== nextLift || bankWindow?.top !== nextWindow?.top ||
+          bankWindow?.height !== nextWindow?.height)) {
+        if (!painted) painter.cancel(canvas);
+        redraw = true;
+      }
+      bankLift = nextLift;
+      bankWindow = nextWindow;
       // The solid ceiling extends behind the scrolling panel. Keep its sunlit
       // horizon in the visible sky above the search and forecast controls.
-      const heroHeight = ceiling && panel?.querySelector('.weather-header-dropdown__hero')?.getBoundingClientRect?.().height;
+      const heroHeight = ceiling && panel && openingRect?.height;
       skyFraction = headerCeiling ? .68 : heroHeight > 0 ? Math.min(1, heroHeight / height) : 1;
       // Resolve the menu at display density including fine cloud edges on high-DPI phones.
       // Portrait ceilings need height, wide headers need width. Bound total
       // work rather than forcing a tall sky into a landscape texture.
       const budget = ceiling ? 1_080_000 : 720_000;
-      const resolution = Math.min(3, Math.max(1.5, view.devicePixelRatio || 1), 2304 / width,
+      const resolution = Math.min(3, Math.max(ceiling ? 1.5 : 2, view.devicePixelRatio || 1), 2304 / width,
         1920 / height, Math.sqrt(budget / (width * height)));
       const w = Math.max(1, Math.round(width * resolution)), h = Math.max(1, Math.round(height * resolution));
       redraw ||= canvas.width !== w || canvas.height !== h ||
@@ -660,7 +701,6 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
       // the curtain's travel into the canvas position.
       // In a wide header the sky spans the navigation, but the solar lane
       // belongs to the widget. Use its stationary host, never its animated offset.
-      const hostRect = headerCeiling && host.getBoundingClientRect();
       if (hostRect?.width && visibleBounds.width) {
         const left = (hostRect.left - visibleBounds.left) / width;
         const span = hostRect.width / width;
@@ -700,6 +740,7 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
   const resize = view.ResizeObserver && new view.ResizeObserver(sync);
   resize?.observe(container);
   if (frame !== container) resize?.observe(frame);
+  if (opening && opening !== frame && appearance.stratus < 1) resize?.observe(opening);
   // The collapsed header keeps its reveal strip on screen. Size the sky to
   // the full header, but stop its motion when the preview leaves the viewport.
   const unwatch = watchCloudFrame(document, headerCeiling ? compact : frame, (shown, staleClock) => {
@@ -759,7 +800,7 @@ function cloudRegionTransform(progress, seed, index) {
   return `translate3d(${x.toFixed(2)}%,${y.toFixed(2)}%,0) rotate(${tilt.toFixed(2)}deg) scale(${scaleX.toFixed(4)},${scaleY.toFixed(4)})`;
 }
 
-function moveCloudRegions(bank, elapsed) {
+function moveCloudRegions(bank, elapsed, rate) {
   bank.regions.forEach((region, index) => {
     const { layer, seconds } = region;
     if (region.animation) {
@@ -772,6 +813,7 @@ function moveCloudRegions(bank, elapsed) {
       }));
       try {
         region.animation = layer.animate(keyframes, { duration: seconds * 1000, iterations: Infinity });
+        region.animation.playbackRate = rate;
         region.animation.currentTime = (elapsed % seconds) * 1000;
         return;
       } catch {
@@ -900,8 +942,9 @@ export function createFallbackCloudMotion(container, weather) {
   const nodes = [...container.children], scope = container.closest('.weather-header-preview,.weather-header-dropdown > .weather-header-dropdown__scene,.weather-app') || container;
   const flow = sharedCloudFlow(scope, cloudMotionNow(view)), poses = nodes.map(() => ({}));
   const windLayers = weather?.weatherMeta?.cloudWindLayers;
-  advanceCloudLayerFlow(flow, flow.time, windLayers);
   const appearance = resolveCloudAppearance(weather);
+  const motionOptions = { continuous: true, surfaceSpeed: cloudWind(weather).speed, appearance };
+  advanceCloudLayerFlow(flow, flow.time, windLayers, motionOptions);
   const targets = nodes.map((_, index) => resolveCloudBandAppearance(appearance, index));
   const screenClouds = container.parentElement?.hasAttribute('data-weather-cloud-field');
   const panelHero = screenClouds ? container.closest('.weather-header-dropdown')?.querySelector('.weather-header-dropdown__hero') : null;
@@ -928,7 +971,7 @@ export function createFallbackCloudMotion(container, weather) {
       velocity: cloudLayerVelocity(windLayers?.[index], index),
       ratio: design.ratio,
       center: design.x + (random(seed, 1) - .5) * .18,
-      altitude: design.y + (random(seed, 2) - .5) * .13 + (compactFrame ? .14 : 0),
+      altitude: design.y + (random(seed, 2) - .5) * .13,
       width: design.width * (.83 + random(seed, 3) * .24),
       opacity: design.opacity * (.91 + random(seed, 5) * .08) * (screenClouds ? 1 : index === 2 ? .68 : .86),
       mirror: random(seed, 4) < .40 ? -1 : 1,
@@ -937,7 +980,7 @@ export function createFallbackCloudMotion(container, weather) {
   const bandStates = flow.bands ||= [];
   const motion = view.__nikaWeatherMotionMedia || view.matchMedia?.('(prefers-reduced-motion: reduce)');
   let disposed = false, raf = 0, width = 0, viewportWidth = 0, height = 0, frameOffset = 0, visible = true;
-  let resizeObserver, unwatch;
+  let resizeObserver, unwatch, bankLift = 0;
   const textures = new Map(), decoded = new Map();
   const urlValue = texture => `url("${texture.src}")`;
   const hidden = () => document.hidden || container.isConnected === false;
@@ -980,7 +1023,7 @@ export function createFallbackCloudMotion(container, weather) {
   function paint(advance = false) {
     if (disposed || !width || !height || hidden()) return;
     const now = cloudMotionNow(view);
-    if (advance) advanceCloudLayerFlow(flow, now, windLayers, { continuous: true });
+    if (advance) advanceCloudLayerFlow(flow, now, windLayers, motionOptions);
     const elapsed = flow.elapsed - flow.origin;
     nodes.forEach((node, index) => {
       const appearance = smoothCloudAppearance(bandStates[index] ||= {}, targets[index], now, motion?.matches);
@@ -991,14 +1034,18 @@ export function createFallbackCloudMotion(container, weather) {
       const drift = sampleCloudAdvection(flow, bank.center, horizontalMargin, viewportWidth / width * scale, index);
       const spriteHeight = bank.width * width / bank.ratio;
       const verticalMargin = .65 * spriteHeight / height + .12;
-      const elevation = sampleCloudVerticalAdvection(flow, bank.altitude - appearance.lift,
+      const elevation = sampleCloudVerticalAdvection(flow, bank.altitude - appearance.lift - bankLift * (1 - index * .5),
         verticalMargin, height / viewportWidth, scale, index);
       const left = (drift - bank.width / 2) * width;
       const top = frameOffset + elevation * height - spriteHeight / 2;
       const volume = (pose.scaleX + pose.scaleY) / 2;
       moveCloud(node, bank, now, { left, top, drift, elevation, horizontalMargin, verticalMargin, volume });
       node.style.setProperty('opacity', (pose.opacity * bank.opacity * density).toFixed(4), 'important');
-      if (bank.deforming && visible && !motion?.matches) moveCloudRegions(bank, elapsed);
+      if (bank.deforming && visible && !motion?.matches) {
+        const track = flow.windTracks[index];
+        const phase = elapsed + track.mixing + (flow.extraMixing ?? 0) * .25;
+        moveCloudRegions(bank, phase, 1 + track.mixingRate + flow.surfaceMixingRate * .25);
+      }
     });
   }
   function frame() {
@@ -1011,10 +1058,13 @@ export function createFallbackCloudMotion(container, weather) {
     if (disposed) return;
     const rect = container.getBoundingClientRect();
     const frameRect = visibleFrame?.getBoundingClientRect();
+    const nextLift = cloudBankLift(visibleFrame, frameRect, compactFrame) * (1 - appearance.stratus);
     const nextViewportWidth = frameRect?.width || rect.width;
     const nextHeight = frameRect?.height || rect.height;
     const nextOffset = frameRect?.height ? frameRect.top - rect.top : 0;
-    if (width !== rect.width || viewportWidth !== nextViewportWidth || height !== nextHeight || frameOffset !== nextOffset) cancelTracks();
+    if (width !== rect.width || viewportWidth !== nextViewportWidth || height !== nextHeight ||
+      frameOffset !== nextOffset || bankLift !== nextLift) cancelTracks();
+    bankLift = nextLift;
     width = rect.width;
     viewportWidth = nextViewportWidth;
     height = nextHeight;

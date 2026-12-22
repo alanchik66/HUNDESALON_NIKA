@@ -55,6 +55,7 @@ test('physical Moon mounts a versioned PNG presenter with a hidden 2D buffer', a
   assert.equal(h.imports[0].searchParams.get('v'), 'release&one');
   assert.equal(h.factories.length, 1); assert.equal(h.factories[0].canvas, orb.canvas);
   assert.equal(h.factories[0].options.image, orb.image);
+  assert.equal(h.factories[0].options.skyProjection, 'local', 'do not rotate the lunar portrait with the sky chart');
   assert.equal(h.factories[0].options.getTimeMs, h.clock); assert.equal(h.factories[0].options.isCurrent(), true);
   assert.equal(h.factories[0].options.terrainSize, 768);
   assert.equal(h.factories[0].options.fallbackTerrainSize, 512);

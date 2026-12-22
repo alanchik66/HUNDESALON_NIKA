@@ -418,7 +418,7 @@ function deferNonCriticalScripts(directory, version) {
   return htmlFiles;
 }
 
-function injectSendPulseIntegrations(directory, version) {
+function injectSendPulseIntegrations(directory, version, enablePush = true) {
   let htmlFiles = 0;
   const integrationScriptPattern = /\s*<script\s+src="[^"]*sendpulse-integrations\.js\?[^"\s]+"[^>]*><\/script>/g;
   const aiChatScriptPattern = /\s*<script\s+src="[^"]*ai-chat\.js\?[^"\s]+"[^>]*><\/script>/g;
@@ -464,7 +464,7 @@ function injectSendPulseIntegrations(directory, version) {
         `<script src="${scriptPrefix}/sendpulse-integrations.js?v=${version}"></script>`,
         `<script src="${scriptPrefix}/ai-chat.js?v=${version}"></script>`,
       ].join('\n');
-      const pushLoader = pushHomePages.has(relativePath)
+      const pushLoader = enablePush && pushHomePages.has(relativePath)
         ? '<script charset="UTF-8" src="//web.webpushs.com/js/push/ad3860c1c56016022bf413f3d7ab36f6_1.js" async></script>'
         : '';
       const next = cleaned
@@ -521,7 +521,7 @@ const stamped = stampDistAssetVersions(dist, assetVersion);
 assertNoSecretArtifacts(dist);
 const publicContactFiles = normalizePublicContact(dist);
 const deferredScriptFiles = deferNonCriticalScripts(dist, assetVersion);
-const sendPulseFiles = injectSendPulseIntegrations(dist, assetVersion);
+const sendPulseFiles = injectSendPulseIntegrations(dist, assetVersion, !previewDirectory);
 const siteLoaderFiles = injectSiteLoader(dist, assetVersion);
 annotateLocalizedPages(dist, assetVersion);
 assertLocalAssetVersions(dist, assetVersion);

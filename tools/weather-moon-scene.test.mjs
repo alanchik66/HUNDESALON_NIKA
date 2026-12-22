@@ -282,6 +282,43 @@ async function withDeferredFactory(run) {
 
 const loadingOptions=timeMs=>({size:97,geoState:{latitude:51.23,longitude:6.78,timeMs},getTimeMs:()=>timeMs});
 
+test('the Moon follows the local horizon in Leipzig as the observing hour changes', async () => {
+  // JPL Horizons, 51.32 N, 12.43 E, 120 m, 2026-12-21. Angles clockwise
+  // from local up, derived from the Sun and Moon apparent azimuth/elevation.
+  const day = Date.parse('2026-12-21T14:52:00+01:00');
+  const evening = Date.parse('2026-12-21T20:52:00+01:00');
+  await withDeferredFactory(async ({ mount, target, release }) => {
+    const view = target();
+    const geoState = { latitude: 51.32, longitude: 12.43, timeMs: day };
+    const pending = mount(view.canvas, { ...loadingOptions(day), geoState, skyProjection: 'local', fallbackTerrainSize: 97 });
+    const check = (pixels, angle, fraction) => {
+      // Measure the terminator in the rendered image, independently of its metadata.
+      let dx = 0, dy = 0, unlit = 0, total = 0;
+      const radius = 97 * .51 / 2;
+      for (let y = -24; y <= 24; y++) {
+        for (let x = -24; x <= 24; x++) {
+          if (Math.hypot(x, y) >= radius) continue;
+          total++;
+          if (pixels[((48 + y) * 97 + 48 + x) * 4] > 16) continue;
+          dx += x; dy += y; unlit++;
+        }
+      }
+      assert.ok(Math.abs((1 - unlit / total) - fraction) < .015);
+      assert.ok(difference(Math.atan2(-dx, dy) * 180 / Math.PI, angle) < 3);
+    };
+    check(view.frames[0], 59.53, .91089);
+    release();
+    const scene = await pending;
+    try {
+      check(view.pixels, 59.53, .91089);
+      scene.setGeoState({ ...geoState, appearanceTimeMs: evening });
+      assert.equal(await scene.whenRendered, true);
+      assert.equal(scene.getLightingState().timeMs, evening);
+      check(view.pixels, 77.35, .92522);
+    } finally { scene.dispose(); }
+  });
+});
+
 test('dome scenes apply the sky roll to loading and terrain pixels while keeping the same phase', async () => {
   await withDeferredFactory(async ({ mount, target, release }) => {
     const time = Date.parse('2026-11-06T11:00:00Z'), laboratory = target(), dome = target();

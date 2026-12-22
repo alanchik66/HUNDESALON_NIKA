@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { COPY_ENTRIES } from './lib/production-build-inputs.mjs';
 
@@ -21,6 +22,21 @@ test('SendPulse Web Push and PWA share one root-scoped worker', () => {
   assert.match(pwaWorker, /importScripts\('\/sw\.js'\)/);
   assert.match(pwaWorker, new RegExp(RegExp.escape(SENDPULSE_WORKER)));
   assert.match(cacheWorker, /key\.startsWith\('hundesalon-nika-static-'\) && key !== CACHE_NAME/);
+});
+
+test('the preview and guest tunnel never register the production push worker', () => {
+  const script = read('assets/js/pwa.js');
+  const build = read('tools/build-production.js');
+  assert.match(build, /injectSendPulseIntegrations\(dist, assetVersion, !previewDirectory\)/);
+  for (const hostname of ['preview.hundesalon-nika.com', 'test.trycloudflare.com', 'hundesalon-nika.com']) {
+    const calls = [];
+    runInNewContext(script, {
+      location: { hostname },
+      window: { NikaSiteLoader: {}, addEventListener(event, callback) { if (event === 'load') callback(); } },
+      navigator: { serviceWorker: { async register(url) { calls.push(url); } } },
+    });
+    assert.deepEqual(calls, hostname === 'hundesalon-nika.com' ? ['/sp-push-worker-fb.js'] : []);
+  }
 });
 
 test('production output has the exact opt-in loader and required CSP permissions', () => {

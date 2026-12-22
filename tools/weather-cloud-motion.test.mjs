@@ -690,6 +690,50 @@ test('volume shape evolves without wind and wind moves only the reported band', 
   assert.ok(centers[0] > centers[1] && centers[1] > centers[2]);
 });
 
+test('lower banks share the visible sky with the sun and moon without lifting icons or cirrus', () => {
+  for (const variant of ['compact', 'menu', 'tile', 'icon']) {
+    const draw = cloudProfileFixture(224, 96, variant);
+    const center = (bankLift, band = 0) => {
+      const bandCoverage = [0, 0, 0];
+      bandCoverage[band] = 68;
+      const appearance = { condition: 'broken', coverage: 68, bandCoverage };
+      const data = draw(90, 0, { appearance, bankLift });
+      let weight = 0, moment = 0;
+      for (let i = 3; i < data.length; i += 4) {
+        weight += data[i];
+        moment += data[i] * Math.floor(i / (224 * 4));
+      }
+      assert.ok(weight > 0);
+      return moment / weight / 96;
+    };
+    if (variant === 'compact' || variant === 'menu') {
+      const low = center(.14), middle = center(.14, 1);
+      assert.ok(center(0) - low > .075 && low > middle && middle > center(.14, 2), variant);
+      assert.equal(center(0, 2), center(.14, 2));
+    } else assert.equal(center(.14), center(0));
+  }
+});
+
+test('a partial ceiling fills the panel while bank shapes and wind remain in the hero', () => {
+  const panel = cloudProfileFixture(240, 320, 'menu');
+  const hero = cloudProfileFixture(240, 80, 'menu');
+  const appearance = { condition: 'overcast', coverage: 76, bandCoverage: [76, 25, 0], stratus: .25 };
+  const bankWindow = { top: .125, height: .25 };
+  const tracks = [{ crossProjected: .09, depthProjected: .04 }];
+  const a = panel(90, 0, { appearance, tracks, bankWindow, bankLift: .1 });
+  const b = hero(90, 0, { appearance, tracks, bankLift: .1 });
+  let peak = 0;
+  for (let i = 3; i < a.length; i += 4) {
+    const y = Math.floor(i / (240 * 4));
+    if (y < 40 || y >= 120) assert.equal(a[i], 64, 'only the continuous sheet fills the lower controls');
+    else {
+      assert.equal(a[i], b[i - 40 * 240 * 4], 'the same bank must pass at the same projected height');
+      peak = Math.max(peak, a[i]);
+    }
+  }
+  assert.ok(peak > 180);
+});
+
 test('cloud crests and bases clear the visible window through a whole row of wind travel', () => {
   for (const [variant, width, height] of [['compact', 224, 52], ['menu', 200, 80], ['tile', 128, 60]]) {
     const draw = cloudProfileFixture(width, height, variant);
@@ -699,7 +743,7 @@ test('cloud crests and bases clear the visible window through a whole row of win
       const tracks = [1, .52, .27].map(v => ({
         crossProjected: offset * .25 * v, depthProjected: -offset * v * height / width / Math.SQRT1_2,
       }));
-      const data = draw(90, 0, { appearance, tracks, replace: true });
+      const data = draw(90, 0, { appearance, tracks, replace: true, bankLift: .15 });
       // Allow for the entire 5% motion guard above and below the visible window.
       const border = Math.floor(height * .1 / 1.1);
       let visible = 0, edge = 0;
@@ -1536,6 +1580,32 @@ test('wind drift is frame-rate independent and weather changes accelerate smooth
   assert.ok(calm.crossMetres > 0 && calm.crossMetres < .01);
 });
 
+test('layer growth follows wind and shear in both axes without resetting its phase or moving other bands', () => {
+  const sample = (speed, upper, frames = 1) => {
+    const flow = cloud.createCloudFlow();
+    const layers = [componentWind(850, speed, 0), componentWind(3000, speed, upper), null];
+    for (let i = 1; i <= frames; i++) cloud.advanceCloudLayerFlow(flow, i * 6 / frames, layers, { continuous: true });
+    return flow;
+  };
+  const still = sample(0, 0), slow = sample(4, 0), fast = sample(36, 0), shear = sample(36, 180);
+  const phase = flow => flow.windTracks[0].mixing;
+  assert.equal(phase(still), 0);
+  assert.ok(phase(slow) > 0 && phase(fast) > phase(slow) && phase(shear) > phase(fast));
+  assert.equal(shear.windTracks[2].mixing, 0);
+  assert.equal(shear.windTracks[0].depthProjected, fast.windTracks[0].depthProjected);
+  assert.ok(Math.abs(phase(shear) - phase(sample(36, 180, 360))) < 1e-10);
+  // Compare only the shape, with identical projected coordinates and lighting.
+  for (const stratus of [0, 1]) {
+    const draw = cloudProfileFixture(176, 88, 'menu');
+    const appearance = { condition: stratus ? 'overcast' : 'broken', coverage: 76, bandCoverage: [76, 0, 0], stratus };
+    const pixels = flow => draw(90, 0, { appearance, tracks: flow.windTracks.map(({ mixing }) => ({ mixing })) });
+    assert.notDeepEqual(pixels(fast), pixels(shear));
+  }
+  const accumulated = phase(shear);
+  cloud.advanceCloudLayerFlow(shear, 7, [componentWind(850, 0, null), null, null], { continuous: true });
+  assert.equal(phase(shear), accumulated);
+});
+
 test('vertical shear depends on the wind difference, independent of perspective', () => {
   const draw = cloudProfileFixture(256, 96, 'tile');
   const appearance = { condition: 'broken', coverage: 55, bandCoverage: [55, 0, 0] };
@@ -1705,7 +1775,7 @@ function fixture({ observerFailure = false } = {}) {
   };
 }
 
-function makeNativeController() {
+function makeNativeController(controlHeight = 0) {
   const f = fixture();
   const styles = new Map();
   const style = { setProperty(name, value, priority) { styles.set(name, { value, priority }); } };
@@ -1715,7 +1785,10 @@ function makeNativeController() {
     closest: selector => selector === '.weather-header-preview' ? f.container : null,
     getRootNode: () => ({}), appendChild() {}, setAttribute() {}, removeAttribute() {},
   });
-  let running = false, paused = 0, resumed = 0;
+  let running = false, paused = 0, resumed = 0, bankLift;
+  f.container.getBoundingClientRect = () => ({ top: 50, width: 375, height: 100 });
+  f.container.querySelector = selector => selector === '.weather-header-card__toggle'
+    ? { getBoundingClientRect: () => ({ top: 150 - controlHeight, height: controlHeight }) } : null;
   const weather = cloudy(65);
   weather.weatherMeta = { ...weather.weatherMeta, ...uniformCloudWind(36, 270).weatherMeta };
   const controller = cloud.createProceduralCloudMotion(f.container, weather, {
@@ -1727,15 +1800,27 @@ function makeNativeController() {
     }),
     getProceduralCloudPainter: () => ({
       schedule: (target, paint) => paint(0), cancel() {},
-      paint() {
+      paint(context, width, height, options) {
+        bankLift = options.bankLift;
         if (!f.motion.matches) { running = true; canvas.dataset.weatherCloudPlayback = 'native'; }
         return true;
       },
     }),
     proceduralCloudLight,
   });
-  return { f, controller, styles, get running() { return running; }, get paused() { return paused; }, get resumed() { return resumed; } };
+  return { f, controller, styles, get bankLift() { return bankLift; },
+    get running() { return running; }, get paused() { return paused; }, get resumed() { return resumed; } };
 }
+
+test('the header measures the control before positioning banks and bounds the lift on short screens', () => {
+  const lift = height => {
+    const scene = makeNativeController(height);
+    scene.controller.dispose();
+    return scene.bankLift;
+  };
+  assert.ok(lift(12) < lift(24));
+  assert.equal(lift(65), .15);
+});
 
 test('batched intersection events keep the latest visibility when reopening the menu', () => {
   const scene = makeNativeController();
@@ -1830,6 +1915,41 @@ test('a reduced-motion frame stops native transport even before the media change
   assert.equal(scene.running, true);
   controller.dispose();
   assert.equal(f.frames.size, 0);
+});
+
+test('a still cloud deck follows a resized forecast opening inside a fixed panel', () => {
+  const f = fixture();
+  f.motion.matches = true;
+  let height = 150;
+  const opening = { getBoundingClientRect: () => ({ top: 20, height }) };
+  const scene = { getBoundingClientRect: () => ({ top: 0, left: 0, width: 375, height: 600 }) };
+  const panel = { querySelector: key => key.endsWith('__scene') ? scene : opening };
+  Object.assign(f.container, {
+    closest: key => key === '.weather-header-dropdown' ? panel : null,
+    getRootNode: () => ({}), appendChild() {}, setAttribute() {}, removeAttribute() {},
+  });
+  f.document.createElement = () => ({
+    dataset: {}, style: { setProperty() {} }, getContext: () => ({}), setAttribute() {}, remove() {},
+  });
+  const frames = [];
+  const controller = cloud.createProceduralCloudMotion(f.container, cloudy(85), {
+    getProceduralCloudPainter: () => ({
+      schedule: (canvas, paint) => paint(0), cancel() {},
+      paint(context, w, h, options) { frames.push(options.bankWindow?.height); return true; },
+    }),
+    proceduralCloudLight,
+  });
+  try {
+    assert.equal(frames.at(-1), .25);
+    height = 180;
+    f.resize();
+    f.resize();
+    assert.deepEqual(frames, [.25, .3]);
+    height = 0;
+    f.resize();
+    assert.equal(frames.at(-1), undefined);
+    assert.equal(f.frames.size, 0);
+  } finally { controller.dispose(); }
 });
 
 test('closing the header curtain never adds its travel to the cloud ceiling', () => {
