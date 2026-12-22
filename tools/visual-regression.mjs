@@ -628,10 +628,22 @@ try {
     });
 
     assert(`${scenario.name}: both gallery destinations are direct links`, galleryState.flat && galleryState.gallery && galleryState.beforeAfter, JSON.stringify(galleryState));
+    // The static page has no admin override. The enabled shop and promotions
+    // are exercised separately in burger-menu-smoke with explicit section state.
+    const expectedLinks = [
+      'nashi-uslugi', 'prays-list', 'kontakty', 'galereya', 'do-i-posle',
+      'o-nas', 'vvedenie', 'social', 'reyting', 'blog/blog', 'partnerstvo', 'documents',
+    ];
+    assert(
+      `${scenario.name}: default drawer contains every public destination exactly once`,
+      galleryState.checked.length === expectedLinks.length &&
+        expectedLinks.every(slug => galleryState.checked.includes(`${slug}.html`)),
+      JSON.stringify(galleryState.checked)
+    );
     // Native subpixel bounds can differ slightly from the 44–48px CSS touch-target height.
     assert(
       `${scenario.name}: ordinary menu tiles share equal compact dimensions`,
-      new Set(galleryState.checked).size === 13 && galleryState.details.every(item =>
+      galleryState.details.every(item =>
         item.height >= 43.5 && item.height <= 48.5 && Math.abs(item.width - galleryState.details[0].width) <= 1 &&
         Math.abs(item.height - galleryState.details[0].height) <= 1),
       JSON.stringify(galleryState)
