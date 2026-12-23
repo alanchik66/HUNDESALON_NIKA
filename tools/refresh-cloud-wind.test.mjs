@@ -3,7 +3,7 @@ import test from 'node:test';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { exportWindSite, latestCycle, readWindCache, subsetUrl, validateSeries } from './refresh-cloud-wind.mjs';
+import { downloadCloudWindSlice, exportWindSite, latestCycle, readWindCache, subsetUrl, validateSeries } from './refresh-cloud-wind.mjs';
 
 test('a damaged optional cache falls back to the original preview assets', async () => {
   assert.equal(await readWindCache(new URL(import.meta.url)), null);
@@ -11,6 +11,53 @@ test('a damaged optional cache falls back to the original preview assets', async
 
 const hour = 3600000;
 const run = Date.UTC(2026, 11, 16, 18);
+
+test('NOMADS retries the same slice with a fresh timeout and discards a partial response', async () => {
+  const waits = [];
+  const signals = new Set();
+  const bytes = await downloadCloudWindSlice(72, run, async (url, options) => {
+    assert.equal(url.href, subsetUrl(run, 72).href);
+    assert.equal(options.redirect, 'error');
+    assert.ok(!signals.has(options.signal));
+    signals.add(options.signal);
+    if (signals.size === 1) throw new globalThis.DOMException('timeout', 'TimeoutError');
+    if (signals.size === 2) {
+      return {
+        ok: true, headers: new Headers({ 'content-type': 'application/octet-stream' }),
+        body: (async function* () {
+          yield Buffer.from('partial');
+          throw new TypeError('connection lost', { cause: { code: 'ECONNRESET' } });
+        })(),
+      };
+    }
+    return new Response('complete', { headers: { 'content-type': 'application/octet-stream' } });
+  }, ms => waits.push(ms));
+  assert.equal(bytes.toString(), 'complete');
+  assert.deepEqual(waits, [10500, 15000, 30000]);
+});
+
+test('NOMADS gives up after three timeouts and reports the failed hour', async () => {
+  const waits = [];
+  let attempts = 0;
+  await assert.rejects(downloadCloudWindSlice(0, run, async () => {
+    attempts++;
+    throw new globalThis.DOMException('timeout', 'TimeoutError');
+  }, ms => waits.push(ms)), /forecast hour 0 after 3 attempts/);
+  assert.equal(attempts, 3);
+  assert.deepEqual(waits, [15000, 30000]);
+});
+
+test('NOMADS does not retry rejected requests, redirects or invalid content', async () => {
+  for (const request of [
+    () => new Response(null, { status: 429 }),
+    () => { throw new TypeError('unexpected redirect'); },
+    () => new Response('unavailable', { headers: { 'content-type': 'text/html' } }),
+  ]) {
+    const waits = [];
+    await assert.rejects(downloadCloudWindSlice(6, run, request, ms => waits.push(ms)), /GFS subset|redirect/);
+    assert.deepEqual(waits, [10500]);
+  }
+});
 
 test('wind publication stages only a complete validated region in a fresh directory', async t => {
   const root = await mkdtemp(join(tmpdir(), 'nika-regional-wind-'));

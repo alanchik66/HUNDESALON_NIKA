@@ -32,12 +32,8 @@ export function subsetUrl(run, hour) {
   return new URL('https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl?' + query);
 }
 
-async function download(hour, run) {
-  // NOMADS requires a pause between automated requests.
-  if (hour) await delay(10500);
-  const response = await fetch(subsetUrl(run, hour), {
-    redirect: 'error', signal: AbortSignal.timeout(32000),
-  });
+async function downloadOnce(hour, run, request, signal) {
+  const response = await request(subsetUrl(run, hour), { redirect: 'error', signal });
   if (!response.ok || !response.headers.get('content-type')?.includes('octet-stream')) {
     await response.body?.cancel();
     throw new Error('GFS subset unavailable at hour ' + hour + ' (HTTP ' + response.status + ')');
@@ -50,6 +46,29 @@ async function download(hour, run) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
+}
+
+const retryDelays = [15000, 30000];
+const transientCodes = new Set([
+  'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET',
+]);
+
+export async function downloadCloudWindSlice(hour, run, request = fetch, wait = delay) {
+  // Keep the NOMADS pause between slices and retry only the failed forecast hour.
+  if (hour) await wait(10500);
+  for (let attempt = 0; ; attempt++) {
+    const signal = AbortSignal.timeout(32000);
+    try {
+      return await downloadOnce(hour, run, request, signal);
+    } catch (error) {
+      if (!signal.aborted && error.name !== 'TimeoutError' && !transientCodes.has(error.cause?.code)) throw error;
+      if (attempt === retryDelays.length) {
+        throw new Error('GFS download failed at forecast hour ' + hour + ' after ' + (attempt + 1) + ' attempts', { cause: error });
+      }
+      await wait(retryDelays[attempt]);
+    }
+  }
 }
 
 export function validateSeries({ index, tiles }, now) {
@@ -66,7 +85,7 @@ export function validateSeries({ index, tiles }, now) {
   }
 }
 
-export async function refreshCloudWind(run, readSlice = download) {
+export async function refreshCloudWind(run, readSlice = downloadCloudWindSlice) {
   const slices = [];
   let surface;
   for (let hour = 0; hour <= 120; hour += 3) {
