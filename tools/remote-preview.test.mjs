@@ -54,8 +54,14 @@ test('the named guest shell embeds only its active tunnel and returns to plain H
     const map = await fetch(inner.baseUrl + '/assets/frames/contact-map');
     assert.equal(map.headers.get('content-security-policy'), "frame-ancestors 'self' https://preview.hundesalon-nika.com");
     assert.ok(!(await map.text()).includes('/__preview_visitor_actions.js'));
-    assert.ok((await (await fetch(inner.baseUrl + '/assets/js/pwa.js')).text()).includes('test-guest.trycloudflare.com'));
-    assert.ok((await (await fetch(inner.baseUrl + PREVIEW_BUILD_REFRESH_PATH)).text()).includes('test-guest.trycloudflare.com'));
+    const pwa = await fetch(inner.baseUrl + '/assets/js/pwa.js');
+    const refresh = await fetch(inner.baseUrl + PREVIEW_BUILD_REFRESH_PATH);
+    assert.equal(pwa.status, 200);
+    assert.equal(refresh.status, 200);
+    assert.equal(await pwa.text(), "location.hostname === 'test-guest.trycloudflare.com'");
+    assert.equal(await refresh.text(), PREVIEW_BUILD_REFRESH_SCRIPT.replace(
+      "hostname === 'preview.hundesalon-nika.com'", "hostname === 'test-guest.trycloudflare.com'"
+    ));
     assert.equal((await fetch(inner.baseUrl + '/ru/', { method: 'POST' })).status, 405);
     origin = '';
     const fallback = await fetch(outer.baseUrl + '/ru/');
