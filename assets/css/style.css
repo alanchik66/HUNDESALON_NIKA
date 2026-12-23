@@ -5245,9 +5245,7 @@ body.light .header-controls .lang-dropdown-menu li:hover .flag {
   pointer-events: none !important;
 }
 
-.custom-scrollbar-track:has(.custom-scrollbar-thumb.scrolling),
-.custom-scrollbar-track:has(.custom-scrollbar-thumb.dragging),
-.custom-scrollbar-track:has(.custom-scrollbar-thumb.active) {
+.custom-scrollbar-track.is-scrolling {
   opacity: 1 !important;
   visibility: visible !important;
   transition-delay: 0s;

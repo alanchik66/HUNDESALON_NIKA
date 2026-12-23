@@ -9282,20 +9282,9 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       return true;
     }
 
-    if (host?.__weatherPlacementApplying) {
-      if (host.__weatherEnsureMetricsRetryTimer) {
-        window.clearTimeout(host.__weatherEnsureMetricsRetryTimer);
-      }
-
-      host.__weatherEnsureMetricsRetryTimer = window.setTimeout(() => {
-        host.__weatherEnsureMetricsRetryTimer = null;
-        host.__weatherPreviewLayoutReady = false;
-        host.__weatherMetricsStructureReady = false;
-        enforceHeaderWeatherMenuPlacement(host);
-      }, 60);
-
-      return false;
-    }
+    // The active placement pass already schedules bounded retries for missing
+    // metrics. The DOM observer picks up new readings after an API failure.
+    if (host.__weatherPlacementApplying) return false;
 
     host.__weatherPreviewLayoutReady = false;
     host.__weatherMetricsStructureReady = false;

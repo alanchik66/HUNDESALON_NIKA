@@ -6,12 +6,6 @@
 #mobile-nav:not(.active) *,
 #mobile-nav:not(.active) *::before,
 #mobile-nav:not(.active) *::after,
-body.hide-header .header .top-row,
-body.hide-header .header .top-row::before,
-body.hide-header .header .top-row::after,
-body.hide-header .header .top-row *,
-body.hide-header .header .top-row *::before,
-body.hide-header .header .top-row *::after,
 :is(.social-icons, .social-service-picker)[hidden] *,
 :is(.social-icons, .social-service-picker)[hidden] *::before,
 :is(.social-icons, .social-service-picker)[hidden] *::after,
@@ -111,14 +105,5 @@ body.price-page .price-page-hero :is(.price-page-hero__actions, .price-page-hero
 
   body.price-page .site-scroll-root main[data-price-page] .price-card::before {
     transition-property: opacity;
-  }
-}
-
-/* Skip the moving fixed header backdrop during primary-touch scroll bursts. */
-@media (hover: none) and (pointer: coarse) {
-  body.price-page.hide-header:not(:is(.nav-open, .header-weather-expanded, .price-modal-open, .booking-modal-open, .price-breed-menu-open)) .site-scroll-root .header,
-  body.price-page:not(:is(.nav-open, .header-weather-expanded, .price-modal-open, .booking-modal-open, .price-breed-menu-open)) .site-scroll-root.site-scroll-active .header {
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
   }
 }

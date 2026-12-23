@@ -52,11 +52,19 @@ export function verifyMapFrameDelivery({ asset, url, status, headers, bytes, red
   if (bodyEnd < 0 || bodyEnd !== raw.lastIndexOf(closeBody)) fail('one closing body required');
   const scriptEnd = bodyEnd - Buffer.byteLength('</script>');
   if (scriptEnd < 0 || raw.subarray(scriptEnd, bodyEnd).toString('utf8') !== '</script>') fail('bootstrap must immediately precede closing body');
-  const scriptStart = raw.lastIndexOf(Buffer.from('<script>'), scriptEnd);
+  const csp = responseHeaders.get('content-security-policy');
+  const scriptPolicy = csp?.split(';').map(part => part.trim()).find(part => part.startsWith('script-src '));
+  const nonces = scriptPolicy?.split(/\s+/u).filter(token => token.startsWith("'nonce-")) || [];
+  if (nonces.length !== 1 || !/^'nonce-[A-Za-z0-9+/]{22}=='$/u.test(nonces[0])) fail('expected one map script nonce');
+  const opening = '<script nonce="' + nonces[0].slice(7, -1) + '">';
+  const scriptStart = raw.lastIndexOf(Buffer.from(opening), scriptEnd);
   if (scriptStart < 0) fail('one exact bootstrap element required');
   const bootstrapBytes = raw.subarray(scriptStart, bodyEnd);
-  if (![642, 666].includes(bootstrapBytes.length) || bootstrapBytes.some(byte => byte > 127)) fail('unknown bootstrap size or encoding');
-  const bootstrap = bootstrapBytes.toString('ascii');
+  // Only the exact CSP-bound attribute is variable. Keep the original byte,
+  // parameter, transport and static skeleton checks for the script itself.
+  const normalizedSize = bootstrapBytes.length - opening.length + '<script>'.length;
+  if (![642, 666].includes(normalizedSize) || bootstrapBytes.some(byte => byte > 127)) fail('unknown bootstrap size or encoding');
+  const bootstrap = '<script>' + bootstrapBytes.toString('ascii', opening.length);
   const match = PRECURSOR_PARAMS.exec(bootstrap);
   if (!match) fail('unknown parameter schema');
   const { r, t } = match.groups;

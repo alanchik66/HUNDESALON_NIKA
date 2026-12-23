@@ -55,7 +55,16 @@ function withSecurityHeaders(response, url) {
   }
   // Only the isolated map document can host Google's keyless share embed.
   if (/^\/assets\/frames\/contact-map(?:\.html)?$/.test(url.pathname)) {
-    const policy = headers.get('Content-Security-Policy');
+    let policy = headers.get('Content-Security-Policy');
+    if (response.status === 200 && /^text\/html(?:;|$)/i.test(headers.get('Content-Type') || '')) {
+      // Cloudflare Precursor copies the response nonce to its injected script.
+      // Never reuse a personalized policy with a cached frame body.
+      const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+      policy = policy.replace(/(^|;\s*)script-src /, "$1script-src 'nonce-" + nonce + "' ");
+      headers.set('Cache-Control', 'private, no-store');
+      headers.delete('ETag');
+      headers.delete('Last-Modified');
+    }
     headers.set('Content-Security-Policy', policy.replace(/(^|;\s*)frame-src [^;]*/, "$1frame-src 'self' https://www.google.com/maps/embed"));
   }
   // WebKit upgrades loopback asset URLs to HTTPS even when the local server only speaks HTTP.

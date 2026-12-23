@@ -208,17 +208,39 @@ const PRECURSOR_T = Buffer.from(String(PRECURSOR_TIME)).toString('base64');
 const PRECURSOR_TEMPLATE = "<script>window.__CF$cv$params={r:'[CF_R]',t:'[CF_T]',u:'[CF_U]',ut:'[CF_UT]',i:60};(function(){if(!document.body)return;var l=window.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/precursor/main.js?ray=[CF_R]',s=document.createElement('script');s.src=o?new URL(u,o).href:u;document.head.appendChild(s);})();</script>";
 const precursorBootstrap = (tokenLength = 170) => PRECURSOR_TEMPLATE.replaceAll('[CF_R]', PRECURSOR_R)
   .replace('[CF_T]', PRECURSOR_T).replace('[CF_U]', 'a'.repeat(32)).replace('[CF_UT]', 'A'.repeat(tokenLength));
-const precursorBody = (bootstrap = precursorBootstrap()) => Buffer.from(MAP_FRAME_HTML.replace('</body>', bootstrap + '</body>'));
+const TEST_NONCE = Buffer.alloc(16, 5).toString('base64');
+const PRECURSOR_OPEN = '<script nonce="' + TEST_NONCE + '">';
+const precursorBody = (bootstrap = precursorBootstrap()) =>
+  Buffer.from(MAP_FRAME_HTML.replace('</body>', bootstrap.replace('<script>', PRECURSOR_OPEN) + '</body>'));
 const precursorInput = () => ({
   asset: { path: MAP_FRAME, contentType: 'text/html', sha256: sha256(MAP_FRAME_HTML) },
   url: PRODUCTION_ORIGIN + MAP_FRAME, status: 200,
-  headers: { 'content-type': 'text/html; charset=utf-8', 'cf-ray': PRECURSOR_R + '-FRA', date: new Date(PRECURSOR_TIME * 1000).toUTCString() },
+  headers: { 'content-type': 'text/html; charset=utf-8', 'cf-ray': PRECURSOR_R + '-FRA', date: new Date(PRECURSOR_TIME * 1000).toUTCString(),
+    'content-security-policy': "default-src 'self'; script-src 'nonce-" + TEST_NONCE + "' 'self'" },
   bytes: precursorBody(), redirects: [],
 });
 const canonicalFixtureFetcher = f => (url, request) => {
   assert.equal(url.origin, PRODUCTION_ORIGIN);
   return fetch(new URL(url.pathname + url.search, f.baseUrl), request);
 };
+
+test('only the exact script nonce from the frame CSP can qualify the known Precursor bootstrap', () => {
+  const input = precursorInput();
+  const nonce = TEST_NONCE;
+  const tag = PRECURSOR_OPEN;
+  const wrap = opening => Buffer.from(precursorBody().toString().replace(tag, opening));
+  const delivery = verifyMapFrameDelivery({ ...input, bytes: wrap(tag) });
+  assert.equal(delivery.authoredSha256, input.asset.sha256);
+  assert.equal(delivery.bootstrapBytes, 642 + tag.length - '<script>'.length);
+  assert.ok(!JSON.stringify(delivery).includes(nonce));
+  for (const opening of ['<script>', tag.replace(nonce, Buffer.alloc(16, 6).toString('base64')), tag.replace('>', ' async>')]) {
+    assert.throws(() => verifyMapFrameDelivery({ ...input, bytes: wrap(opening) }));
+  }
+  delete input.headers['content-security-policy'];
+  assert.throws(() => verifyMapFrameDelivery(input), /expected one map script nonce/);
+  input.headers['content-security-policy'] = "script-src 'self'; style-src 'nonce-" + nonce + "'";
+  assert.throws(() => verifyMapFrameDelivery({ ...input, bytes: wrap(tag) }));
+});
 
 test('frame delivery separates exact bytes from one pinned canonical Precursor envelope without logging opaque fields', () => {
   assert.equal(precursorBootstrap().length, 642);
@@ -239,7 +261,7 @@ test('frame delivery separates exact bytes from one pinned canonical Precursor e
   const updatedToken = precursorBootstrap(194);
   const updatedInput = { ...input, bytes: precursorBody(updatedToken) };
   const updated = verifyMapFrameDelivery(updatedInput);
-  assert.equal(updated.bootstrapBytes, 666);
+  assert.equal(updated.bootstrapBytes, 666 + PRECURSOR_OPEN.length - '<script>'.length);
   assert.equal(updated.rawServedSha256, sha256(updatedInput.bytes));
   assert.equal(updated.authoredSha256, input.asset.sha256);
   assert.equal(updated.bootstrapStaticSha256, PRECURSOR_BOOTSTRAP_STATIC_SHA256);
@@ -368,9 +390,9 @@ test('challenge evidence fails before both raw-exact and edge-qualified fast pat
 });
 
 test('canonical release evidence retains raw body and reports authored recovery instead of an exact-byte claim', async t => {
-  const headers = precursorInput().headers;
+  const { 'content-type': type, ...headers } = precursorInput().headers;
   const f = await mapFrameFixture(t, ({ url }) => url.pathname === MAP_FRAME_PATH
-    ? { type: headers['content-type'], headers: { 'cf-ray': headers['cf-ray'], date: headers.date }, body: precursorBody() } : null);
+    ? { type, headers, body: precursorBody() } : null);
   const result = await verifyProductionRelease({ ...verification(f), baseUrl: PRODUCTION_ORIGIN, fetcher: canonicalFixtureFetcher(f) });
   assert.equal(result.verified, true);
   assert.equal(result.assetVerificationMode, 'exact-assets-with-known-cloudflare-frame-envelope');

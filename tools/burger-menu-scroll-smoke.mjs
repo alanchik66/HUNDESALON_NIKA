@@ -47,10 +47,13 @@ async function nativeTouch(page, cdp, point, delta, stream = false) {
     if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
     send('touchMove' + step, 'touchMove', [{ x: point.x, y: point.y - Math.sign(delta) * step * 30, id: 1, force: 1 }], step * intervalMs);
   }
-  // A release in the last move's time slot can reach Chromium before that
-  // scroll is committed. Keep the stream cadence through the release.
+  // Keep the eight moves on their original clock. Under compositor load
+  // several moves can still be queued after the nominal release time.
+  // Hold the final point for one interval after the last bounded ACK.
+  await Promise.all(pending);
+  result.movesAcknowledgedMs = performance.now() - start;
   await new Promise(resolve => setTimeout(resolve, intervalMs));
-  send('touchEnd', 'touchEnd', [], 9 * intervalMs);
+  send('touchEnd', 'touchEnd', [], result.movesAcknowledgedMs + intervalMs);
   result.emissionMs = performance.now() - start;
   await Promise.all(pending);
   if (result.acknowledgements.some(record => !record.withinBound)) {

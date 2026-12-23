@@ -77,10 +77,30 @@ test('only the contact map frame may render the Google Maps share embed', async 
     const frames = policy.split(';').map(directive => directive.trim()).find(directive => directive.startsWith('frame-src '));
     if (path.endsWith('contact-map') || path.endsWith('contact-map.html')) {
       assert.equal(frames, "frame-src 'self' https://www.google.com/maps/embed");
+      assert.match(policy, /script-src 'nonce-[A-Za-z0-9+/]{22}==' 'self'/);
+      assert.doesNotMatch(policy, /script-src [^;]*'unsafe-inline'/);
+      assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
     } else {
       assert.doesNotMatch(frames, /google\.com/);
+      assert.doesNotMatch(policy, /'nonce-/);
     }
     assert.ok(policy.includes("frame-ancestors 'self'"));
+  }
+});
+
+test('map script nonces are unique per successful HTML response and never added to redirects or errors', async () => {
+  const frame = (status = 200, type = 'text/html; charset=utf-8') => onRequest({
+    request: new Request('https://hundesalon-nika.com/assets/frames/contact-map?v=test'),
+    next: async () => new Response('body', { status, headers: {
+      'Content-Type': type, 'Cache-Control': 'public', ETag: '"cached"', 'Last-Modified': new Date(0).toUTCString(),
+    } }),
+  });
+  const first = await frame();
+  assert.notEqual(first.headers.get('Content-Security-Policy'), (await frame()).headers.get('Content-Security-Policy'));
+  assert.equal(first.headers.has('ETag'), false);
+  assert.equal(first.headers.has('Last-Modified'), false);
+  for (const response of [await frame(301), await frame(404), await frame(200, 'application/json')]) {
+    assert.doesNotMatch(response.headers.get('Content-Security-Policy'), /'nonce-/);
   }
 });
 

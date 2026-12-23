@@ -139,6 +139,11 @@ test('liquid scrollbar coalesces scroll and observer work without reading layout
   frames.shift()();
   assert.equal(reads.filter(name => name === 'scrollTop').length, 1);
   assert.equal(scrollbar.thumb.style.top, '225px');
+  assert.equal(scrollbar.track.classList.contains('is-scrolling'), true);
+  for (const css of [sharedStyles, pageStyles]) {
+    assert.match(css, /\.custom-scrollbar-track\.is-scrolling/);
+    assert.doesNotMatch(css, /\.custom-scrollbar-track:has\(\.custom-scrollbar-thumb\.scrolling/);
+  }
   assert.equal(scrollbar.thumb.classList.contains('scrolling-down'), true);
   assert.equal(scrollbar.thumb.classList.contains('scrolling-up'), false);
   assert.equal(timers.size, 1);
@@ -155,6 +160,9 @@ test('liquid scrollbar coalesces scroll and observer work without reading layout
   assert.equal(scrollbar.thumb.classList.contains('scrolling-up'), true);
   assert.equal(scrollbar.thumb.classList.contains('scrolling-down'), false);
   assert.equal(timers.size, 1, 'the next scroll replaces its prior idle timer');
+  [...timers.values()][0].callback();
+  assert.equal(scrollbar.track.classList.contains('is-scrolling'), false);
+  assert.equal(scrollbar.thumb.classList.contains('scrolling'), false);
 });
 
 test('page scrolling preserves content offsets until an actual layout resize or load', () => {

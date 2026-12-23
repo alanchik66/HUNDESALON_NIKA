@@ -450,10 +450,12 @@ document.addEventListener('DOMContentLoaded', () => {
       thumb.style.removeProperty('opacity');
       if (scrolling) {
         const directionClass = scrollOffset >= lastScrollOffset ? scrollingForwardClass : scrollingBackwardClass;
-        thumb.classList.remove('scrolling-up', 'scrolling-down', 'scrolling-forward', 'scrolling-backward');
+        thumb.classList.remove(directionClass === scrollingForwardClass ? scrollingBackwardClass : scrollingForwardClass);
+        track.classList.add('is-scrolling');
         thumb.classList.add('scrolling', directionClass);
         if (scrollAnimTimeout) clearTimeout(scrollAnimTimeout);
         scrollAnimTimeout = setTimeout(() => {
+          if (!isDragging) track.classList.remove('is-scrolling');
           thumb.classList.remove('scrolling', 'scrolling-up', 'scrolling-down', 'scrolling-forward', 'scrolling-backward');
         }, 1100);
         lastScrollOffset = scrollOffset;
@@ -488,6 +490,7 @@ document.addEventListener('DOMContentLoaded', () => {
       startPointer = e[pointerKey];
       startOffset = parseFloat(thumb.style[offsetKey]) || 0;
       document.body.classList.add('scrollbar-dragging');
+      track.classList.add('is-scrolling');
       thumb.classList.add('active', 'dragging');
       e.preventDefault();
     });
@@ -516,6 +519,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!isDragging) return;
       isDragging = false;
       document.body.classList.remove('scrollbar-dragging');
+      track.classList.remove('is-scrolling');
       thumb.classList.remove(
         'active',
         'dragging',
@@ -1459,6 +1463,11 @@ document.addEventListener('DOMContentLoaded', () => {
       ? Math.max(hideAfterOffset, Math.min(540, Math.round(hero.offsetHeight * 0.6)))
       : hideAfterOffset;
 
+    // Read the scroll range and visible header before changing classes or
+    // transforms. The next frame / transitionend picks up the moving header.
+    const maxProgress = navProgressBar ? scrollRoot.scrollHeight - scrollRoot.clientHeight : 0;
+    updatePageScrollbarOffset();
+
     /* Hide header on scroll down, restore on upward scroll or near top */
     if (!shouldAutoHideHeader || current <= 24) {
       if (document.body.classList.contains('hide-header')) document.body.classList.remove('hide-header');
@@ -1487,12 +1496,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (navProgressBar) {
-      const max = scrollRoot.scrollHeight - scrollRoot.clientHeight;
-      const progress = max > 0 ? current / max : 0;
+      const progress = maxProgress > 0 ? current / maxProgress : 0;
       navProgressBar.style.transform = `scaleX(${Math.min(1, Math.max(0, progress))})`;
     }
-
-    updatePageScrollbarOffset();
 
     lastScroll = current;
     ticking = false;

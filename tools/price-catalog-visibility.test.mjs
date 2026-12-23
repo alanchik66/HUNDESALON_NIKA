@@ -6,11 +6,23 @@ import { renderAdminPage } from '../functions/_lib/admin-page.js';
 import { defaultSiteSettings, settingsSnapshot } from '../functions/_lib/site-settings.js';
 import { startStaticTestServer } from './lib/static-test-server.mjs';
 
-test('price selection and totals work independently of the booking section', async t => {
+async function openTestSite(t) {
   const server = await startStaticTestServer(fileURLToPath(new URL('../', import.meta.url)));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  let browser;
+  // Chromium may still hold an active response when the assertions finish.
+  t.after(async () => {
+    try {
+      await browser?.close();
+    } finally {
+      await server.close();
+    }
+  });
+  browser = await chromium.launch();
+  return { server, browser };
+}
+
+test('price selection and totals work independently of the booking section', async t => {
+  const { server, browser } = await openTestSite(t);
   const page = await browser.newPage({ serviceWorkers: 'block' });
   const errors = [];
   let defaultLead;
@@ -69,10 +81,7 @@ test('price selection and totals work independently of the booking section', asy
 });
 
 test('mobile admin keeps a closed shop off until confirmation and preserves the appearance draft', async t => {
-  const server = await startStaticTestServer(fileURLToPath(new URL('../', import.meta.url)));
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { server, browser } = await openTestSite(t);
   const page = await browser.newPage({ viewport: { width: 320, height: 690 }, hasTouch: true, isMobile: true });
   const state = defaultSiteSettings();
   state.sections.shop = false;

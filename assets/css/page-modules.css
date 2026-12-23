@@ -3475,9 +3475,7 @@ body.light #booking-modal .booking-selection__field select:not(.site-select__nat
   height: 0 !important;
 }
 
-#booking-modal .custom-scrollbar-track:has(.custom-scrollbar-thumb.scrolling),
-#booking-modal .custom-scrollbar-track:has(.custom-scrollbar-thumb.dragging),
-#booking-modal .custom-scrollbar-track:has(.custom-scrollbar-thumb.active) {
+#booking-modal .custom-scrollbar-track.is-scrolling {
   opacity: 0.38 !important;
   visibility: visible !important;
   pointer-events: none !important;
