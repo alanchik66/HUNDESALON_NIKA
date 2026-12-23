@@ -210,8 +210,11 @@ const precursorBootstrap = (tokenLength = 170) => PRECURSOR_TEMPLATE.replaceAll(
   .replace('[CF_T]', PRECURSOR_T).replace('[CF_U]', 'a'.repeat(32)).replace('[CF_UT]', 'A'.repeat(tokenLength));
 const TEST_NONCE = Buffer.alloc(16, 5).toString('base64');
 const PRECURSOR_OPEN = '<script nonce="' + TEST_NONCE + '">';
-const precursorBody = (bootstrap = precursorBootstrap()) =>
-  Buffer.from(MAP_FRAME_HTML.replace('</body>', bootstrap.replace('<script>', PRECURSOR_OPEN) + '</body>'));
+const TEST_LOADER_NONCE = "s.nonce='" + TEST_NONCE + "';";
+const precursorBody = (bootstrap = precursorBootstrap(), assignment = TEST_LOADER_NONCE) => {
+  const script = bootstrap.replace('<script>', PRECURSOR_OPEN).replace('s.src=', assignment + 's.src=');
+  return Buffer.from(MAP_FRAME_HTML.replace('</body>', script + '</body>'));
+};
 const precursorInput = () => ({
   asset: { path: MAP_FRAME, contentType: 'text/html', sha256: sha256(MAP_FRAME_HTML) },
   url: PRODUCTION_ORIGIN + MAP_FRAME, status: 200,
@@ -231,10 +234,13 @@ test('only the exact script nonce from the frame CSP can qualify the known Precu
   const wrap = opening => Buffer.from(precursorBody().toString().replace(tag, opening));
   const delivery = verifyMapFrameDelivery({ ...input, bytes: wrap(tag) });
   assert.equal(delivery.authoredSha256, input.asset.sha256);
-  assert.equal(delivery.bootstrapBytes, 642 + tag.length - '<script>'.length);
+  assert.equal(delivery.bootstrapBytes, 642 + tag.length - '<script>'.length + TEST_LOADER_NONCE.length);
   assert.ok(!JSON.stringify(delivery).includes(nonce));
   for (const opening of ['<script>', tag.replace(nonce, Buffer.alloc(16, 6).toString('base64')), '<script nonce="' + nonce + '" async>']) {
     assert.throws(() => verifyMapFrameDelivery({ ...input, bytes: wrap(opening) }));
+  }
+  for (const assignment of ['', TEST_LOADER_NONCE.repeat(2), "s.nonce='" + Buffer.alloc(16, 6).toString('base64') + "';"]) {
+    assert.throws(() => verifyMapFrameDelivery({ ...input, bytes: precursorBody(precursorBootstrap(), assignment) }));
   }
   delete input.headers['content-security-policy'];
   assert.throws(() => verifyMapFrameDelivery(input), /expected one map script nonce/);
@@ -261,7 +267,7 @@ test('frame delivery separates exact bytes from one pinned canonical Precursor e
   const updatedToken = precursorBootstrap(194);
   const updatedInput = { ...input, bytes: precursorBody(updatedToken) };
   const updated = verifyMapFrameDelivery(updatedInput);
-  assert.equal(updated.bootstrapBytes, 666 + PRECURSOR_OPEN.length - '<script>'.length);
+  assert.equal(updated.bootstrapBytes, 666 + PRECURSOR_OPEN.length - '<script>'.length + TEST_LOADER_NONCE.length);
   assert.equal(updated.rawServedSha256, sha256(updatedInput.bytes));
   assert.equal(updated.authoredSha256, input.asset.sha256);
   assert.equal(updated.bootstrapStaticSha256, PRECURSOR_BOOTSTRAP_STATIC_SHA256);

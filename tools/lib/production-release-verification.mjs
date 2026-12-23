@@ -60,11 +60,16 @@ export function verifyMapFrameDelivery({ asset, url, status, headers, bytes, red
   const scriptStart = raw.lastIndexOf(Buffer.from(opening), scriptEnd);
   if (scriptStart < 0) fail('one exact bootstrap element required');
   const bootstrapBytes = raw.subarray(scriptStart, bodyEnd);
-  // Only the exact CSP-bound attribute is variable. Keep the original byte,
-  // parameter, transport and static skeleton checks for the script itself.
-  const normalizedSize = bootstrapBytes.length - opening.length + '<script>'.length;
+  // The edge copies the same response nonce to the bootstrap and its loader.
+  // Match the exact assignment in place before checking the pinned skeleton.
+  const assignment = "s.nonce='" + nonces[0].slice(7, -1) + "';";
+  const normalizedSize = bootstrapBytes.length - opening.length + '<script>'.length - assignment.length;
   if (![642, 666].includes(normalizedSize) || bootstrapBytes.some(byte => byte > 127)) fail('unknown bootstrap size or encoding');
-  const bootstrap = '<script>' + bootstrapBytes.toString('ascii', opening.length);
+  const source = bootstrapBytes.toString('ascii', opening.length);
+  const marker = "s=document.createElement('script');";
+  const pieces = source.split(marker + assignment + 's.src=');
+  if (pieces.length !== 2) fail('one CSP-bound loader nonce required');
+  const bootstrap = '<script>' + pieces[0] + marker + 's.src=' + pieces[1];
   const match = PRECURSOR_PARAMS.exec(bootstrap);
   if (!match) fail('unknown parameter schema');
   const { r, t } = match.groups;
