@@ -305,6 +305,8 @@ export function mountForecastTileScenes(list) {
   const tiles = new Map();
   const scrollport = list.closest('.weather-header-dropdown');
   const widget = list.getRootNode?.().host;
+  const curtain = scrollport?.closest?.('.weather-header-dropdown-frame');
+  const opening = () => curtain && view.innerWidth <= 900 && widget?.dataset?.weatherExpanded === 'true';
   const viewport = view.visualViewport;
   const reducedMotion = motionMedia(view);
   let pageHidden = false;
@@ -435,7 +437,7 @@ export function mountForecastTileScenes(list) {
       const active = tile.visible && !pageHidden && !document.hidden;
       if (!active) {
         tile.lastCloudTick = null;
-        renderer?.cancelCloudJob?.(tile.canvas);
+        renderer?.cancelCloudJob?.(tile.canvas, true);
       } else if (tile.paintFailed && !retryTimer) {
         tile.paintFailed = false;
       }
@@ -456,8 +458,12 @@ export function mountForecastTileScenes(list) {
     const clip = scrollport?.getBoundingClientRect();
     const left = Math.max(viewportLeft, clip?.left ?? viewportLeft);
     const right = Math.min(viewportRight, clip?.right ?? viewportRight);
-    const top = Math.max(viewportTop, clip?.top ?? viewportTop);
-    const bottom = Math.min(viewportBottom, clip?.bottom ?? viewportBottom);
+    // The mobile sheet is translated outside the screen before it slides in.
+    // Its own clipping rect travels with the tiles. Prepare only rows that
+    // will be visible inside that rect, without waiting for transitionend.
+    const entering = opening() && clip && clip.bottom - clip.top <= viewportBottom - viewportTop;
+    const top = entering ? clip.top : Math.max(viewportTop, clip?.top ?? viewportTop);
+    const bottom = entering ? clip.bottom : Math.min(viewportBottom, clip?.bottom ?? viewportBottom);
     let changed = visibilityDirty;
     visibilityDirty = false;
     for (const [card, tile] of tiles) {
@@ -577,7 +583,6 @@ export function mountForecastTileScenes(list) {
   view.addEventListener('pageshow', onDocumentVisibility);
   // The mobile sheet starts outside the viewport. WebKit may deliver its
   // first intersection before the entrance transition has finished.
-  const curtain = scrollport?.closest?.('.weather-header-dropdown-frame');
   const onCurtainEnd = event => {
     if (event.target === curtain && event.propertyName === 'transform') scheduleVisibility();
   };
@@ -609,6 +614,11 @@ export function mountForecastTileScenes(list) {
     if (disposed) { result.dispose(); return; }
     renderer = result;
     updateMotion();
+    // Dispatch this one pending frame now, before the next expensive layout.
+    if (frame && opening() && renderer.usesCloudPaintQueue && view.performance?.now) {
+      view.cancelAnimationFrame(frame);
+      paint(view.performance.now());
+    }
   }).catch(() => { /* Forecast text remains usable if optional scene art is unavailable. */ });
 
   return () => {

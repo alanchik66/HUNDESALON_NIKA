@@ -1663,8 +1663,11 @@ test('the solar lens flare axis follows the host callback while its optical phas
 test('camera ghosts share a finite source-centre axis, bounded separation and smooth on-axis extinction', async () => {
   const h = await solarRecoveryHarness();
   let center = { x: .2, y: .2 };
-  const scene = await h.mount(h.canvas, { sunTextureUrl: '/solar.jpg', getOpticalCenter: () => center });
-  const material = scene.flareMesh.material, time = h.epoch + 100000;
+  const scene = await h.mount(h.canvas, {
+    sunTextureUrl: '/solar.jpg', getOpticalCenter: () => center,
+    geoState: { latitude: 0, longitude: 0, sunTransmission: 1 },
+  });
+  const material = scene.flareMesh.material, time = h.epoch + 12 * 3600000;
   const radius = scene.sunMesh.geometry.parameters.radius;
   for (const x of [.2, .8]) for (const y of [.2, .8]) {
     center = { x, y };
@@ -1700,8 +1703,40 @@ test('camera ghosts share a finite source-centre axis, bounded separation and sm
   }
   assert.ok(opacity.every((value, index) => !index || value >= opacity[index - 1]));
   assert.ok(opacity.slice(1).every((value, index) => Math.abs(value - opacity[index]) < .02));
-  assert.equal(material.uniforms.uOpticsEnabled.value, 1);
+  assert.equal(material.uniforms.uOpticsEnabled.value, .075);
   assert.equal(scene.sunMesh.geometry.parameters.radius, radius);
+  scene.dispose();
+});
+
+test('solar ghosts disappear at both horizons and under a dense deck in WebGL and recovery', async () => {
+  const h = await solarRecoveryHarness();
+  const scene = await h.mount(h.canvas, { sunTextureUrl: '/solar.jpg', getOpticalCenter: () => ({ x: .2, y: .2 }) });
+  const uniforms = scene.flareMesh.material.uniforms;
+  const noon = Date.UTC(2026, 2, 20, 12);
+  const sample = (hour, minute, sunTransmission, live = false) => {
+    const time = Date.UTC(2026, 2, 20, hour, minute);
+    scene.setGeoState({ latitude: 0, longitude: 0, sunTransmission, appearanceTimeMs: live ? null : time });
+    // The animation clock can be at noon while the selected forecast is sunset.
+    const clock = live ? time : noon;
+    scene.updateAnimation(clock);
+    const gpu = uniforms.uOpticsEnabled.value;
+    const recovery = scene.getOpticalState(clock).map(state => state.opacity);
+    assert.equal(uniforms.uOpticsEnabled.value, gpu);
+    assert.ok(recovery.every(value => Number.isFinite(value) && value >= 0 && value <= .045));
+    assert.equal(recovery.some(value => value > 0), gpu > 0);
+    return gpu;
+  };
+  assert.equal(sample(12, 0, 1), .075);
+  for (const live of [false, true]) {
+    for (const [hour, minute] of [[5, 50], [6, 20], [17, 50], [18, 30], [23, 0]]) {
+      assert.equal(sample(hour, minute, 1, live), 0);
+    }
+    const rising = sample(7, 0, 1, live), falling = sample(17, 0, 1, live);
+    assert.ok(rising > 0 && rising < .075 && falling > 0 && falling < .075);
+    for (const cover of [0, .015, .12, undefined, NaN]) assert.equal(sample(12, 0, cover, live), 0);
+    assert.ok(sample(12, 0, .5, live) > 0 && sample(12, 0, .5, live) < sample(12, 0, 1, live));
+  }
+  assert.equal(uniforms.uPlasmaEnabled.value, 1);
   scene.dispose();
 });
 
@@ -3488,7 +3523,9 @@ test('only an opt-in preview counts actual sky and rain paints, resetting on vis
   const view = { location: { hostname: 'hundesalon-nika.com', search: '?weather-fps=1' },
     requestAnimationFrame(cb) { tick = cb; return 1; }, cancelAnimationFrame() { tick = null; } };
   const bind = new Function('window', 'document', code + ';return bindWeatherFrameMeter')(view, doc);
-  const clouds = {}, rain = {};
+  let holding = false;
+  const clouds = { closest: selector => selector === '[data-cloud-handoff]' && holding ? {} : null };
+  const rain = { closest: () => null };
   const root = { querySelector: name => name.includes('cloud') ? clouds : rain };
   const host = { isConnected: true, dataset: {}, shadowRoot: { querySelector: () => root } };
   bind(host); assert.equal(tick, undefined);
@@ -3505,6 +3542,12 @@ test('only an opt-in preview counts actual sky and rain paints, resetting on vis
   clouds.dataset = { weatherCloudPlayback: 'native' };
   view.__nikaWeatherFrame(clouds); tick(4000);
   assert.match(label.textContent, /WAAPI/, 'sample uploads are not the compositor frame rate');
+  holding = true;
+  tick(6000);
+  assert.match(label.textContent, /….*—/, 'a retained static cloud must not be reported as running');
+  holding = false;
+  tick(8000);
+  assert.match(label.textContent, /WAAPI/, 'motion is reported again after the next surface takes over');
   delete clouds.dataset.weatherCloudPlayback;
   doc.hidden = true; onVisibility(); assert.equal(tick, null);
   doc.hidden = false; onVisibility(); tick(20000); tick(22000);

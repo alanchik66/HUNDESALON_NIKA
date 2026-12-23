@@ -233,7 +233,12 @@ const googleMapsMock = `
       constructor(options = {}) {
         super(); Object.assign(this, options); state.constructorCount += 1; state.instances.push(this);
       }
-      connectedCallback() { state.connectionCount += 1; }
+      connectedCallback() {
+        state.connectionCount += 1;
+        if (!window.holdGoogleScene) {
+          queueMicrotask(() => this.dispatchEvent(Object.assign(new Event('gmp-steadychange'), { isSteady: true })));
+        }
+      }
       disconnectedCallback() { state.disconnectionCount += 1; }
       flyCameraTo(options) { state.flyCount += 1; this.lastFlyCameraTo = options; Object.assign(this, options.endCamera); }
       stopCameraAnimation() { state.stopCount += 1; }
@@ -319,6 +324,9 @@ try {
       if (url.hostname === 'maps.googleapis.com' && url.pathname === '/maps/api/js') {
         return route.fulfill({ contentType: 'application/javascript', body: googleMapsMock });
       }
+      if (url.origin === 'https://www.google.com' && url.pathname === '/maps/embed' && url.searchParams.has('pb')) {
+        return route.fulfill({ contentType: 'text/html', body: '<p>Google Maps fallback</p>' });
+      }
       if (url.origin !== previewOrigin) return route.abort();
       if (url.pathname === '/api/maps-config') return route.fulfill({ json: { enabled: true, apiKey: 'fixture' } });
       if (url.pathname === '/ru/kontakty.html') return route.fulfill({
@@ -334,10 +342,17 @@ try {
     });
     const page = await preview.newPage();
     await page.clock.install();
+    await page.addInitScript(() => { window.holdGoogleScene = true; });
     await page.goto(`${previewOrigin}/ru/kontakty.html`, { waitUntil: 'domcontentloaded' });
     await page.locator('.map-native').scrollIntoViewIfNeeded();
-    await page.waitForSelector('.map-native[data-map-provider="google"]');
     const child = page.frameLocator(frameSelector);
+    const scene = child.locator('gmp-map-3d');
+    await scene.waitFor({ state: 'attached' });
+    // The SDK is healthy. Streaming 3D tiles can take longer than its startup timeout.
+    await page.clock.runFor(20000);
+    assert.equal(await scene.count(), 1);
+    await scene.evaluate(map => map.dispatchEvent(Object.assign(new Event('gmp-steadychange'), { isSteady: true })));
+    await page.waitForSelector('.map-native[data-map-provider="google"]');
     await child.locator('.map-native[data-map-suspended="0"]').waitFor();
     const marker = child.locator('.contact-map-google-pin');
     await marker.evaluate(element => { element.style.display = 'none'; });
@@ -347,13 +362,11 @@ try {
     assert.equal(await page.locator('.contact-map-3d-link').count(), 0);
     await marker.evaluate(element => { element.style.removeProperty('display'); });
     await child.locator('gmp-map-3d').evaluate(map => map.dispatchEvent(new Event('gmp-error')));
-    await page.waitForSelector('.map-native[data-map-provider="openstreetmap"]');
-    await child.locator('img.leaflet-marker-icon[alt="HUNDESALON NIKA"]').waitFor({ state: 'visible' });
-    await child.getByRole('button', { name: 'Приблизить' }).click();
-    assert.equal(await child.locator('.leaflet-control-attribution a').getAttribute('href'), 'https://www.openstreetmap.org/copyright');
-    assert.equal(await page.locator('.contact-map-3d-link').getAttribute('href'), 'https://hundesalon-nika.com/ru/kontakty');
+    await page.waitForSelector('.map-native[data-map-provider="google-embed"]');
+    await child.frameLocator('.map-embed-google').getByText('Google Maps fallback').waitFor();
+    assert.equal(await child.locator('.leaflet-container, gmp-map-3d').count(), 0);
     assert.equal(await page.locator('.contact-map-controls, .map-mode-button').count(), 0);
-    console.log(`[contact-map] ${engine} late preview SDK failure switches to the interactive street map`);
+    console.log(`[contact-map] ${engine} late SDK failure switches to the Google share embed`);
     const sdkScriptUrl = 'https://maps.googleapis.com/maps/api/js*';
     await preview.route(sdkScriptUrl, route =>
       route.fulfill({ contentType: 'application/javascript', body: '/* SDK callback never arrives */' })
@@ -367,9 +380,26 @@ try {
     ]);
     // Advance the map's pending timeout after the mocked SDK response.
     await unresponsivePage.clock.runFor(16000);
-    await unresponsivePage.waitForSelector('.map-native[data-map-provider="openstreetmap"]', { timeout: 30000 });
-    assert.equal(await unresponsivePage.locator('.contact-map-3d-link').count(), 1);
-    console.log(`[contact-map] ${engine} unresponsive preview SDK keeps a working map and 3D link`);
+    await unresponsivePage.waitForSelector('.map-native[data-map-provider="google-embed"]', { timeout: 30000 });
+    await unresponsivePage.frameLocator(frameSelector).frameLocator('.map-embed-google').getByText('Google Maps fallback').waitFor();
+    console.log(`[contact-map] ${engine} unresponsive SDK switches to the Google share embed`);
+    await unresponsivePage.close();
+    for (const [status, provider, attempts] of [[503, 'google-embed', 2], [403, 'unavailable', 1]]) {
+      const outage = await preview.newPage();
+      let requests = 0;
+      await outage.route('**/api/maps-config', route => {
+        requests += 1;
+        return route.fulfill({ status, body: '' });
+      });
+      await outage.goto(`${previewOrigin}/ru/kontakty.html`, { waitUntil: 'domcontentloaded' });
+      await outage.waitForSelector(`.map-native[data-map-provider="${provider}"]`);
+      const renderer = outage.frameLocator(frameSelector);
+      if (status === 503) await renderer.frameLocator('.map-embed-google').getByText('Google Maps fallback').waitFor();
+      else assert.equal(await renderer.locator('.map-embed-google').count(), 0);
+      assert.equal(requests, attempts, `config attempts on HTTP ${status}`);
+      await outage.close();
+      console.log(`[contact-map] ${engine} config HTTP ${status}: ${provider}`);
+    }
   } finally {
     try {
       // close() disposes context.request response bodies before closing pages.
@@ -526,6 +556,38 @@ try {
         formPosition.top < formPosition.viewportHeight && formPosition.bottom > 0,
         `${locale}/${layout}: form scrolled into view`
       );
+      const helper = page.locator('#contact-form .message-draft-btn');
+      const field = page.locator('#contact-form textarea');
+      const trigger = page.locator('#contact-form .site-select__trigger');
+      assert.equal(await trigger.getAttribute('aria-labelledby'), `contact-inquiry-label-${locale}`);
+      assert.ok(await field.evaluate(node => Boolean(node.compareDocumentPosition(
+        node.form.querySelector('.message-draft-btn')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+      if (locale === 'ru' && layout === 'mobile') {
+        // Hold the response until the visitor edits or submits the form.
+        const value = trigger.locator('.site-select__value');
+        const placeholder = await value.textContent();
+        await page.locator('#contact-form select').selectOption('grooming', { force: true });
+        assert.notEqual(await value.textContent(), placeholder);
+        await page.locator('#contact-form input[name=name]').fill('QA');
+        await page.locator('#contact-form input[name=email]').fill('qa@example.invalid');
+        await page.route('**/sendmail', route => route.fulfill({ json: { success: true } }));
+        for (const action of ['edit', 'send']) {
+          const pending = Promise.withResolvers();
+          await page.route('**/message-draft', route => pending.resolve(route), { times: 1 });
+          await field.fill('Original');
+          await helper.click();
+          const route = await bounded(pending.promise, 5000, 'draft request');
+          if (action === 'edit') await field.fill('Latest');
+          else {
+            await page.locator('#contact-form button[type=submit]').click();
+            await page.locator('#contact-form .form-status--success').waitFor();
+            assert.equal(await value.textContent(), placeholder);
+          }
+          await route.fulfill({ json: { choices: [{ message: { content: 'Late draft' } }] } });
+          await page.waitForSelector('#contact-form .message-draft-btn:enabled');
+          assert.equal(await field.inputValue(), action === 'edit' ? 'Latest' : '');
+        }
+      }
       assert.deepEqual(errors, [], `${locale}/${layout}: no page errors`);
       console.log(`[contact-map] ${locale} ${layout}: ok (${Math.round(state.viewportWidth)}x${Math.round(state.viewportHeight)})`);
       await context.close();

@@ -25,6 +25,57 @@ const views = [
   },
 ];
 
+// Roof edges measured on these specific Commons JPEGs at 960px wide.
+// Keep the photograph intact below the roofline. Never reuse a mask by city name.
+const photoFrames = new Map([
+  ['Stadtbild Köln (50MP).jpg', {
+    height: 698, ridge: 186,
+    pools: [[248, 201, 20, 54], [286, 201, 20, 54], [275, 258, 69, 46], [592, 319, 50, 25]],
+    lamps: [[89, 381], [182, 378], [258, 374], [322, 354], [339, 363], [365, 388], [395, 413],
+      [440, 310], [498, 302], [586, 340], [691, 362], [770, 360], [837, 359], [902, 360]],
+    rows: [[116, 274, 10, 3, 5.8, 6, 2, 3], [344, 264, 12, 2, 6.7, 7, 3, 3],
+      [697, 276, 9, 3, 5, 5, 2, 2], [732, 326, 22, 2, 7.6, 7, 3, 4], [574, 330, 7, 1, 6, 0, 3, 5]],
+    outline: '0,181 157,181 230,176 234,163 247,100 259,162 261,175 268,175 272,162 285,100 298,162 302,175 383,182 452,183 461,151 458,148 466,144 467,112 469,144 478,147 472,153 472,183 624,183 631,151 641,149 646,183 960,186',
+  }],
+  ['Hamburg view St. Nikolai.jpg', {
+    height: 635, ridge: 145,
+    pools: [[637, 114, 14, 14], [635, 85, 14, 30], [639, 212, 48, 52], [664, 240, 32, 24]],
+    lamps: [[138, 225], [204, 256], [301, 278], [394, 266], [566, 258], [670, 286],
+      [739, 317], [759, 295], [781, 269], [813, 249], [848, 248]],
+    rows: [[404, 142, 3, 6, 4, 4, 2, 2], [678, 123, 5, 9, 4, 5, 1.6, 2],
+      [354, 270, 7, 2, 6, 6, 2, 3], [520, 213, 7, 3, 6, 6, 3, 3],
+      [741, 211, 7, 5, 6, 6, 2, 3], [881, 253, 7, 4, 5, 6, 2, 3]],
+    outline: '0,142 215,144 216,136 296,140 298,126 324,126 324,141 334,141 334,123 354,123 354,147 399,143 400,126 433,126 434,114 442,114 442,125 464,125 464,140 578,142 579,145 617,145 617,129 622,129 622,76 626,56 632,51 635,17 638,51 644,56 648,76 648,99 651,109 650,129 654,129 654,138 667,140 667,106 699,107 700,116 721,117 721,143 879,144 880,136 960,135',
+  }],
+  ['Blick vom Kaiserdom über Frankfurt zur Skyline.jpg', {
+    height: 423, ridge: 185,
+    pools: [[525, 263, 21, 65], [562, 290, 40, 35], [411, 320, 68, 34]],
+    lamps: [[53, 223], [97, 223], [128, 222], [186, 239], [308, 241], [379, 331],
+      [404, 330], [446, 341], [592, 246], [698, 250], [805, 247], [891, 267]],
+    rows: [[249, 160, 7, 10, 4, 5, 1.7, 1.8], [353, 143, 4, 13, 4, 5, 1.8, 2],
+      [376, 146, 3, 10, 5, 5, 2, 2], [450, 138, 5, 9, 5, 6, 2.2, 2],
+      [499, 113, 3, 16, 5, 5, 2, 2], [519, 122, 3, 15, 5, 5, 2, 2],
+      [549, 90, 6, 21, 4, 5, 2, 1.8], [587, 156, 5, 8, 5, 6, 2, 2],
+      [720, 148, 4, 9, 4, 5, 2, 2], [616, 324, 6, 2, 7, 10, 3, 4, 1.2]],
+    outline: '0,187 124,184 125,172 136,172 137,184 242,184 245,150 258,149 281,150 281,184 350,184 353,130 371,130 371,117 373,130 393,133 394,136 416,136 416,183 428,182 429,144 447,143 447,127 458,121 474,126 474,144 481,144 482,56 486,55 488,32 489,54 495,55 495,84 501,84 502,106 510,106 510,95 521,95 522,109 533,112 534,96 542,94 542,88 562,79 581,81 582,121 595,121 595,142 612,143 613,100 615,143 626,147 627,174 650,176 717,172 718,139 741,139 741,174 770,178 770,168 784,168 785,180 960,182',
+  }],
+  ['Markkleeberg Rathaus.jpg', {
+    height: 723, ridge: 261,
+    pools: [[492, 218, 16, 21], [551, 218, 13, 20], [115, 258, 95, 29], [635, 472, 69, 66]],
+    lamps: [[933, 258]],
+    rows: [[80, 309, 2, 2, 10, 13, 9, 11], [216, 315, 2, 1, 16, 0, 8, 19, -2],
+      [375, 303, 2, 1, 14, 0, 11, 28, 3], [475, 321, 2, 1, 29, 0, 9, 31, 7],
+      [80, 395, 2, 2, 12, 19, 9, 15], [203, 406, 2, 2, 10, 19, 8, 14, -2],
+      [381, 398, 2, 2, 13, 19, 10, 14, 1]],
+    outline: '0,295 15,267 48,218 85,191 111,181 116,135 120,181 137,188 138,171 159,164 183,171 185,212 211,278 342,211 424,239 433,216 443,236 456,231 455,207 475,187 475,160 511,149 511,104 471,95 511,71 513,147 529,144 551,153 550,185 570,205 569,242 584,256 585,298 631,313 688,320 760,383 789,346 810,354 828,346 845,376 865,397 893,425 930,434 930,267 917,265 908,241 940,238 959,241 951,263 936,267 938,437 960,452',
+  }],
+]);
+
+export function photoFrame(title, width, height) {
+  const frame = photoFrames.get(title);
+  return frame && Math.abs(960 * height / width - frame.height) <= 1 ? frame : null;
+}
+
 export function localView(location) {
   const name = String(location.name || '').toLowerCase().split(/\s+[-–—]\s+|,/)[0].trim();
   // GeoNames may return a district as the locality in a city-state.
@@ -169,19 +220,19 @@ function detectWindows(image) {
 // Draw once per view. Batch equal panes into paths instead of creating a DOM
 // node per window. A fixed sequence keeps the same flats lit across reopens.
 function cityLights(image, layout) {
-  const height = image ? image.naturalHeight * 1280 / image.naturalWidth : 190;
-  const view = image?.dataset.view || 'terrain';
+  const width = layout.outline ? 960 : 1280;
+  const height = image.naturalHeight * width / image.naturalWidth;
+  const view = image.dataset.view;
   function svgNode(tag, attrs, parent) {
     const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
     for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
     if (parent) parent.appendChild(node);
     return node;
   }
-  const svg = svgNode('svg', { class: 'city-lights', viewBox: '0 0 1280 ' + height,
+  const svg = svgNode('svg', { class: 'city-lights', viewBox: '0 0 ' + width + ' ' + height,
     'data-view': view, focusable: 'false' });
-  if (image) svg.style.clipPath = image.style.clipPath;
-  svg.style.setProperty('--image-ridge', image?.style.getPropertyValue('--image-ridge') || '28%');
-  if (!image) svgNode('path', { d: layout.roofs, fill: '#172e37', opacity: .8 }, svg);
+  svg.style.clipPath = image.style.clipPath;
+  svg.style.setProperty('--image-ridge', image.style.getPropertyValue('--image-ridge'));
   const streets = svgNode('g', { class: 'city-streets' }, svg);
   const glowId = 'city-lamp-' + view;
   const glow = svgNode('radialGradient', { id: glowId }, svgNode('defs', {}, svg));
@@ -198,9 +249,9 @@ function cityLights(image, layout) {
   const pane = (x, y, w, h) => 'M' + x.toFixed(1) + ' ' + y.toFixed(1) + 'h' + w + 'v' + h + 'h-' + w + 'z';
   let cores = '';
   for (const [cx, cy] of layout.lamps) {
-    const r = 9 + next() * 10;
+    const r = 6 + next() * 8;
     svgNode('ellipse', { cx, cy, rx: r, ry: r * .8 }, pools);
-    cores += pane(cx - 2, cy - 1, 4, 2.8);
+    cores += pane(cx - 1.5, cy - 1, 3, 2);
   }
   svgNode('path', { d: cores, fill: '#fff3bb' }, streets);
   const colors = ['#ffc164', '#fff1be', '#ffa252', '#d2e8ff'];
@@ -215,7 +266,10 @@ function cityLights(image, layout) {
           color = next() < .13 ? 3 : Math.floor(next() * 3);
         }
         if (circuit >= circuits.length) continue;
-        circuits[circuit][color] += pane(x + col * dx, y + row * dy + col * slope, w, h);
+        // Leave part of each opening unlit so the photographed mullions
+        // and facade texture remain visible at night.
+        circuits[circuit][color] += pane(x + col * dx + w * .08, y + row * dy + col * slope + h * .1,
+          (w * .84).toFixed(1), (h * .8).toFixed(1));
       }
     }
   }
@@ -224,7 +278,7 @@ function cityLights(image, layout) {
     const rooms = svgNode('g', { class: 'city-windows' }, interiors);
     if (index) rooms.style.opacity = 'clamp(0, (var(--weather-city-activity, 0) - ' + (index - 1) * .32 + ') * 3, 1)';
     paths.forEach((d, i) => {
-      if (d) svgNode('path', { d, fill: colors[i], opacity: [.94, 1, .77, .72][i] }, rooms);
+      if (d) svgNode('path', { d, fill: colors[i], opacity: [.76, .86, .62, .55][i] }, rooms);
     });
   }
   return svg;
@@ -236,8 +290,8 @@ export function panoramaFrame(width, view) {
   const scale = width / 1280;
   const ridge = view?.silhouette
     ? Math.ceil(view.silhouette * scale) + 10
-    : Math.round(Math.max(54, Math.min(84, width * .18)));
-  const foreground = view?.key === 'dresden' ? 44 : 128;
+    : Math.ceil(width * .2) + 10;
+  const foreground = view?.key === 'dresden' ? 44 : view ? 176 : 272;
   return { ridge, height: ridge + Math.ceil(foreground * scale) };
 }
 
@@ -245,35 +299,30 @@ const styles = `
 .weather-header-dropdown:has(> .weather-horizon) {
   --view-gap: clamp(67px, 10dvh, 94px);
   --weather-ridge: calc(var(--weather-hero-edge, 138px) + var(--weather-landmark-height, var(--view-gap)));
-}
-/* Reserve the silhouette and foreground independently of the collapsible hours. */
-.weather-header-dropdown:has(> .weather-horizon:is([data-state="local"], [data-state="photo"])) {
+  /* Keep the scroll position while the photograph is decoded. */
   --weather-view-space: var(--weather-panorama-height);
 }
-/* Keep the disc, light and foreground together as the panel scrolls. */
+/* Cover the scrollable content with the two inexpensive gradients. The
+   animated canvas stays viewport-sized and slides with the same horizon. */
 .weather-header-dropdown:has(> .weather-horizon) > .weather-sky-backdrop {
-  translate: none;
+  min-height: var(--weather-content-depth, 0px);
 }
 .weather-header-dropdown:has(> .weather-horizon) > .weather-header-dropdown__hero {
   margin-bottom: var(--weather-view-space, var(--view-gap)) !important;
 }
 /* Buildings occlude the Sun first. Stop the remaining rays at the horizon
-   even for untraced photographic views and the fallback terrain. */
+   even for untraced photographs and a clear horizon. */
 .weather-header-dropdown:has(> .weather-horizon) .weather-orb-stack--dropdown {
   clip-path: inset(-100% -100% calc(-1 * var(--weather-landmark-height)) -100%);
 }
 /* With little vertical space, scroll the whole scene instead of leaving
    a narrow, independently scrolling strip below the skyline. */
 @media (max-height: 720px) {
-  .weather-header-dropdown:has(> .weather-horizon[data-state="photo"]) > .weather-header-dropdown__body {
+  .weather-header-dropdown:has(> .weather-horizon) > .weather-header-dropdown__body {
     flex: none !important;
     max-height: none !important;
     overflow: visible !important;
   }
-}
-/* Without a photo the hourly strip stays next to the readings. */
-.weather-header-dropdown:has(> .weather-header-dropdown__body > :is(.weather-hour-ruler, .weather-hour-unavailable)) > .weather-header-dropdown__hero {
-  margin-bottom: var(--weather-view-space, 0px) !important;
 }
 .weather-header-dropdown > .weather-header-dropdown__hero ~ .weather-header-dropdown__body:has(> :is(.weather-hour-ruler, .weather-hour-unavailable)) {
   padding-block-start: 8px !important;
@@ -291,6 +340,7 @@ const styles = `
 }
 .weather-horizon {
   --ridge-y: var(--weather-ridge);
+  min-height: max(var(--weather-content-depth, 0px), calc(var(--weather-hero-edge) + var(--weather-panorama-height) + 48px));
   --light: var(--weather-sky-daylight, 0);
   position: absolute;
   inset: 0;
@@ -308,26 +358,11 @@ const styles = `
       rgb(200 218 224 / calc(.08 + .42 * var(--light))) var(--ridge-y),
       rgb(16 37 47 / .58) calc(var(--ridge-y) + 105px), rgb(5 24 31 / .85));
 }
-.weather-horizon::before, .weather-horizon::after {
+.weather-horizon::after {
   content: '';
   position: absolute;
   inset: calc(var(--ridge-y) - 31px) 0 0;
   pointer-events: none;
-}
-.weather-horizon::before {
-  background: linear-gradient(175deg, #446473, #172f39 34%, #06141c);
-  opacity: calc(.62 + .18 * var(--light));
-  clip-path: polygon(0 3px, 8% 7px, 18% 18px, 24% 14px, 34% 24px, 42% 25px,
-    60% 19px, 66% 13px, 71% 15px, 81% 8px, 89% 12px, 100% 1px, 100% 100%, 0 100%);
-}
-.weather-horizon[data-state="photo"] {
-  /* Scroll the skyline with its slot, including in short landscape windows. */
-  min-height: calc(var(--weather-hero-edge) + var(--weather-panorama-height) + 48px);
-}
-/* Only the solar backdrop paints sunset. Warm light stays on the mapped
-   windows and street lamps, with cool air visible above the roofline. */
-.weather-horizon[data-state="photo"]::before {
-  content: none;
 }
 .weather-horizon img, .weather-horizon .city-lights {
   display: block !important;
@@ -343,15 +378,19 @@ const styles = `
   mask-image: var(--city-fade);
 }
 .weather-horizon img {
-  filter: saturate(calc(.52 + var(--light) * .46)) brightness(calc(.42 + var(--light) * .58 - .1 * var(--weather-city-light, 0)));
+  filter: saturate(calc(.65 + var(--light) * .35)) brightness(calc(.46 + var(--light) * .54 - .09 * var(--weather-city-light, 0)));
+  transition: filter .55s ease;
 }
 .weather-horizon .city-streets { opacity: var(--weather-city-light, 0); }
 .weather-horizon .city-interiors { opacity: var(--weather-city-windows, 0); }
 .weather-horizon :is(.city-streets, .city-interiors) { transition: opacity .65s ease; }
 .weather-horizon .city-windows { transition: opacity .8s ease; }
 .weather-horizon [data-view="commons"] {
-  -webkit-mask-image: linear-gradient(transparent 20%, black 45%, black 58%, transparent 99%);
-  mask-image: linear-gradient(transparent 20%, black 45%, black 58%, transparent 99%);
+  /* Fade the photographic sky into the live one without washing out
+     the architecture or stretching the source to a fixed aspect ratio. */
+  --view-mask: linear-gradient(transparent 7%, black 31%, black 60%, transparent 94%);
+  -webkit-mask-image: var(--view-mask);
+  mask-image: var(--view-mask);
 }
 .weather-horizon [data-view="dresden"] {
   -webkit-mask-image: linear-gradient(black 72%, transparent 100%);
@@ -362,16 +401,6 @@ const styles = `
     rgb(9 26 35 / .18));
 }
 `;
-
-// A small illustrated settlement for unavailable photography. Its openings
-// belong to these roofs, never to an unrelated place or to a real photo.
-const settlement = {
-  roofs: 'M0 94H124V76L147 61L170 76V94H190V65H252V94H309V77L332 60L355 77V94H398V69H467V94H752V77L777 61L802 77V94H840V65H916V94H943V79L966 65L989 79V94H1074V72H1150V94H1280V190H0Z',
-  rows: [[132, 79, 3, 1, 11, 0, 5, 6], [198, 71, 5, 2, 10, 11, 5, 6], [316, 79, 3, 1, 12, 0, 6, 6],
-    [405, 74, 6, 2, 10, 10, 5, 5], [760, 79, 4, 1, 10, 0, 5, 6], [848, 70, 6, 2, 11, 11, 6, 6],
-    [952, 81, 3, 1, 12, 0, 5, 5], [1081, 77, 6, 1, 11, 0, 5, 7]],
-  pools: [], lamps: [[89, 97], [177, 95], [284, 100], [385, 95], [490, 97], [721, 99], [828, 96], [932, 95], [1030, 98], [1171, 96]],
-};
 
 const active = new WeakMap();
 const language = {
@@ -407,18 +436,24 @@ async function loadView(layer, location, signal) {
     }
     await image.decode();
     if (signal.aborted || !layer.isConnected) return;
-    if (view.outline) {
-      const polygon = view.outline.split(' ').map(pair => {
+    const frame = !view.key && photoFrame(view.title, image.naturalWidth, image.naturalHeight);
+    const outline = view.outline || frame?.outline;
+    if (outline) {
+      const width = frame ? 960 : image.naturalWidth;
+      const height = frame ? frame.height : image.naturalHeight;
+      const polygon = outline.split(' ').map(pair => {
         const [x, y] = pair.split(',').map(Number);
-        return (100 * x / image.naturalWidth) + '% ' + (100 * y / image.naturalHeight) + '%';
+        return (100 * x / width) + '% ' + (100 * y / height) + '%';
       });
       image.style.clipPath = 'polygon(' + polygon.join(',') + ',100% 100%,0 100%)';
     }
-    image.dataset.view = view.key || 'commons';
-    image.style.setProperty('--image-ridge', (view.ridge ?? 47) + '%');
-    layer.append(image);
-    const layout = view.outline ? facades[view.key] : detectWindows(image);
-    if (layout) layer.append(cityLights(image, layout));
+    image.dataset.view = view.key || (frame ? 'panorama' : 'commons');
+    const ridge = frame ? 100 * frame.ridge / frame.height : view.ridge ?? 36;
+    image.style.setProperty('--image-ridge', ridge + '%');
+    const layout = view.outline ? facades[view.key] : frame || detectWindows(image);
+    const lights = layout && cityLights(image, layout);
+    if (lights) layer.append(image, lights);
+    else layer.append(image);
     return view;
   } finally {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -430,6 +465,7 @@ export function resetLandscape(host) {
   if (!current) return;
   current.controller.abort();
   current.observer.disconnect();
+  current.panel.style.removeProperty('--weather-content-depth');
   current.panel.style.removeProperty('--weather-hero-edge');
   current.panel.style.removeProperty('--weather-landmark-height');
   current.panel.style.removeProperty('--weather-panorama-height');
@@ -455,15 +491,24 @@ export function syncLandscape(host, panel, location, lang, refresh) {
     layer.append(sheet);
     panel.append(layer);
     const local = localView(location);
-    if (local) layer.dataset.state = 'local';
+    layer.dataset.state = 'loading';
+    const body = panel.querySelector('.weather-header-dropdown__body');
     const position = () => {
       const { ridge, height } = panoramaFrame(panel.clientWidth, local);
       const edge = hero.offsetTop + hero.offsetHeight;
-      for (const [name, value] of [['--weather-landmark-height', ridge], ['--weather-panorama-height', height], ['--weather-hero-edge', edge]]) {
+      // Read the in-flow content, never scrollHeight (which includes our
+      // absolute layers). Closing a forecast must be able to shrink it again.
+      const bottom = body ? body.offsetTop + body.offsetHeight : edge;
+      const depth = bottom > panel.clientHeight ? bottom : 0;
+      for (const [name, value] of [
+        ['--weather-landmark-height', ridge], ['--weather-panorama-height', height],
+        ['--weather-hero-edge', edge], ['--weather-content-depth', depth],
+      ]) {
         if (panel.style.getPropertyValue(name) !== value + 'px') panel.style.setProperty(name, value + 'px');
       }
     };
     const observer = new ResizeObserver(position);
+    if (body) observer.observe(body);
     observer.observe(hero);
     observer.observe(panel);
     position();
@@ -472,8 +517,7 @@ export function syncLandscape(host, panel, location, lang, refresh) {
     active.set(host, current);
     loadView(layer, location, controller.signal).catch(() => null).then(view => {
       if (controller.signal.aborted || !layer.isConnected) return;
-      layer.dataset.state = view ? 'photo' : 'terrain';
-      if (!view) layer.append(cityLights(null, settlement));
+      layer.dataset.state = view ? 'photo' : 'sky';
       current.view = view;
       if (view) refresh();
     });

@@ -1932,10 +1932,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   content: none !important;
 }
 
-.weather-header-dropdown > :is(.weather-sky-backdrop, .weather-header-dropdown__scene, .weather-header-dropdown__stars-back) {
-  translate: 0 var(--weather-dropdown-scene-scroll, 0px);
-}
-
 /* The frame clips the sky. A second fade on the scene would expose the dark panel. */
 :host([data-weather-variant='header']) .weather-header-dropdown > .weather-header-dropdown__scene .weather-scene-recovery,
 :host([data-weather-variant='header']) .weather-header-dropdown > .weather-header-dropdown__scene .weather-scene-recovery__clouds {
@@ -3390,6 +3386,13 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 }
 
 @media (max-width: 560px) {
+  /* Reserve two lines for a missing reading so choosing an hour does not
+     move the skyline or the controls underneath the pointer. */
+  .weather-header-dropdown__hero-chips > span {
+    min-height: calc(2.3em + 8px) !important;
+    padding-block: 3px !important;
+  }
+
   .weather-header-dropdown__hero-bottom {
     grid-template-columns: max-content minmax(0, 1fr) !important;
     grid-template-rows: auto auto auto !important;
@@ -3563,23 +3566,21 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   height: 0 !important;
 }
 
-.weather-header-dropdown.is-scrolling {
-  scrollbar-width: thin !important;
-}
+/* The scrollbar must never resize a running sky canvas mid-gesture. */
+@media (hover: hover) and (pointer: fine) {
+  .weather-header-dropdown {
+    scrollbar-width: thin !important;
+    scrollbar-color: rgb(255 232 176 / 44%) transparent;
+  }
 
-.weather-header-dropdown.is-scrolling::-webkit-scrollbar {
-  width: 6px !important;
-  height: 6px !important;
-}
+  .weather-header-dropdown::-webkit-scrollbar {
+    width: 6px !important;
+  }
 
-.weather-header-dropdown.is-scrolling::-webkit-scrollbar-track {
-  background: rgb(255 255 255 / 12%) !important;
-  border-radius: 999px !important;
-}
-
-.weather-header-dropdown.is-scrolling::-webkit-scrollbar-thumb {
-  background: rgb(255 232 176 / 44%) !important;
-  border-radius: 999px !important;
+  .weather-header-dropdown::-webkit-scrollbar-thumb {
+    background: rgb(255 232 176 / 44%);
+    border-radius: 999px;
+  }
 }
 
 .weather-header-dropdown__toolbar {
@@ -11170,7 +11171,14 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       const lunarDaylight = moonPart?.daylight ?? Number(sceneContext.presentation?.phase === 'day' ||
         Number.isFinite(sceneContext.geoState.appearanceTimeMs));
       const sunPart = sky?.sun || { active: false, opacity: 0 };
-      const sceneSunAssetConfig = sunAssetConfig ? { ...sunAssetConfig, geoState: sceneContext.geoState } : null;
+      const sceneSunAssetConfig = sunAssetConfig ? {
+        ...sunAssetConfig,
+        geoState: {
+          ...sceneContext.geoState,
+          sunTransmission: atmosphere?.mode === 'fog' || atmosphere?.mode === 'overcast'
+            ? 0 : atmosphere?.sunTransmission,
+        },
+      } : null;
       if (stack.moon) {
         applyHeaderWeatherOrbCrossfade(stack.moon, moonPart);
         if (variantActive && moonPart?.active) {
@@ -11190,7 +11198,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
           setHeaderWeatherOrbSource(stack.sun, 'sun', sceneSunAssetConfig);
           solarClock?.applyHeaderWeatherOrbAtmosphere(stack.sun, atmosphere);
           if (sceneSunAssetConfig?.type === 'header-sun') {
-            updateHeaderWeatherSunSceneGeo(stack.sun, sceneContext.geoState);
+            updateHeaderWeatherSunSceneGeo(stack.sun, sceneSunAssetConfig.geoState);
           }
         } else {
           stopHeaderWeatherSunScene(stack.sun);
@@ -11488,45 +11496,17 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     document.addEventListener('pointerdown', handler, true);
   }
 
-  function bindHeaderWeatherDropdownScrollState(host) {
-    if (!host?.shadowRoot || host.__weatherDropdownScrollHandler) {
-      return;
-    }
-
-    const onScroll = event => {
-      const dropdown = event.target?.closest?.('.weather-header-dropdown');
-      if (!(dropdown instanceof HTMLElement)) {
-        return;
-      }
-
-      if (event.target === dropdown) {
-        const top = Math.max(0, Math.min(dropdown.scrollTop, dropdown.scrollHeight - dropdown.clientHeight));
-        dropdown.style.setProperty('--weather-dropdown-scene-scroll', `${top}px`);
-      }
-      dropdown.classList.add('is-scrolling');
-      if (host.__weatherDropdownScrollTimer) {
-        window.clearTimeout(host.__weatherDropdownScrollTimer);
-      }
-      host.__weatherDropdownScrollTimer = window.setTimeout(() => {
-        dropdown.classList.remove('is-scrolling');
-      }, 900);
-    };
-
-    host.__weatherDropdownScrollHandler = onScroll;
-    host.shadowRoot.addEventListener('scroll', onScroll, true);
-  }
 
   function getHeaderWeatherScrollableDropdownContainer(startNode) {
     if (!(startNode instanceof Element)) {
       return null;
     }
-
-    const candidates = [
-      startNode.closest('.weather-header-dropdown__body'),
-      startNode.closest('.weather-header-dropdown'),
-    ].filter(node => node instanceof HTMLElement);
-
-    return candidates.find(node => node.scrollHeight - node.clientHeight > 1) || candidates[0] || null;
+    const panel = startNode.closest('.weather-header-dropdown');
+    if (!panel) return null;
+    // Short screens scroll the entire scene. On taller screens the forecast
+    // scrolls underneath it, even when the gesture starts over the skyline.
+    if (panel.scrollHeight - panel.clientHeight > 1) return panel;
+    return panel.querySelector('.weather-header-dropdown__body') || panel;
   }
 
   function bindHeaderWeatherScrollContainment(host) {
@@ -11778,6 +11758,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
           };
           const layer = selector => {
             const canvas = region?.querySelector(selector);
+            if (canvas?.closest('[data-cloud-handoff]')) return '…';
             // Native motion continues between uploads. Never report texture
             // uploads as the display rate of the browser compositor.
             if (canvas?.dataset?.weatherCloudPlayback === 'native') return 'WAAPI';
@@ -11844,7 +11825,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
         syncHeaderWeatherToggleArrow(host);
         syncHeaderWeatherAttribution(host);
         applyHeaderWeatherLocationSearchCopy(host);
-        bindHeaderWeatherDropdownScrollState(host);
       }
       if (sceneReady) {
         const frame = host.shadowRoot.querySelector('.weather-header-dropdown[data-weather-panel-scene]')?.parentElement;
@@ -11909,7 +11889,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     applyHeaderWeatherLocationSearchCopy(host);
     bindHeaderWeatherOutsideDismiss(host);
-    bindHeaderWeatherDropdownScrollState(host);
     bindHeaderWeatherScrollContainment(host);
     syncHeaderWeatherAttribution(host);
     syncHeaderWeatherPublicLocationLabel(host);
@@ -12462,14 +12441,6 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     if (host.__weatherOutsideDismissHandler) {
       document.removeEventListener('pointerdown', host.__weatherOutsideDismissHandler, true);
       host.__weatherOutsideDismissHandler = null;
-    }
-    if (host.__weatherDropdownScrollHandler && host.shadowRoot) {
-      host.shadowRoot.removeEventListener('scroll', host.__weatherDropdownScrollHandler, true);
-      host.__weatherDropdownScrollHandler = null;
-    }
-    if (host.__weatherDropdownScrollTimer) {
-      window.clearTimeout(host.__weatherDropdownScrollTimer);
-      host.__weatherDropdownScrollTimer = null;
     }
     host.__weatherTimeZone = null;
     host.__weatherReadingsObserver?.disconnect?.();

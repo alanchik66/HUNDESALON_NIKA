@@ -524,6 +524,33 @@ test('logs failed admin email delivery without exposing recipient data and recor
   }
 });
 
+test('German care inquiries keep the same integration code for current and cached forms', async t => {
+  const payloads = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    if (options?.body) payloads.push(JSON.parse(options.body));
+    return Response.json({ success: true, result: true });
+  });
+
+  for (const inquiryType of ['pflege', 'grooming']) {
+    payloads.length = 0;
+    const response = await onRequest({
+      request: reviewRequest({
+        form_type: 'contact',
+        lang: 'de',
+        inquiry_type: inquiryType,
+        message: 'Wie lange dauert die Fellpflege?',
+        source: '/de/kontakty',
+        privacy_consent: 'yes',
+        review_rating: undefined,
+        review_channel: undefined,
+      }),
+      env: { SENDPULSE_API_KEY: 'unit-test-key', SENDPULSE_CONTACT_EVENT_NAME: 'contact-test' },
+    });
+    assert.equal(response.status, 200);
+    assert.ok(payloads.some(payload => payload.inquiry_type === 'grooming'));
+  }
+});
+
 test('accepts review feedback with rating metadata', async () => {
   const originalFetch = globalThis.fetch;
   const payloads = [];

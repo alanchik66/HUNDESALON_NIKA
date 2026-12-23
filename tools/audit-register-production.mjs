@@ -26,8 +26,7 @@ try {
     JSON.stringify({
       calendarValueReturned: typeof calendarValue === 'string' && calendarValue.length > 0,
       calendarIsPrimary: calendarValue === 'primary',
-      calendarMatchesAnna: calendarValue === 'ryndenko1982@gmail.com',
-      calendarMatchesAlan: calendarValue === 'snaiper1984@gmail.com',
+      calendarMatchesLocal: calendarValue && env.GOOGLE_CALENDAR_ID ? calendarValue === env.GOOGLE_CALENDAR_ID : null,
     })
   );
   console.log(
@@ -88,7 +87,6 @@ const data = await response.json();
 console.log(
   JSON.stringify({
     calendarStatus: response.status,
-    calendar: data.summary,
     accessRole: data.accessRole,
     timeZone: data.timeZone,
     notificationsEnabledLocally: env.SITE_NOTIFICATIONS_ENABLED === 'true',

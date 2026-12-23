@@ -530,7 +530,7 @@ test('forecast class changes immediately update solar atmosphere through the exi
   }
   let retained = true;
   const host = { shadowRoot: {}, dataset: {}, hasAttribute: name => retained && name === 'data-weather-panel-retained' };
-  const names = ['applyHeaderWeatherPressureCopy', 'syncHeaderWeatherExpandedState', 'syncHeaderWeatherToggleArrow', 'scheduleHeaderWeatherOrbSync', 'scheduleHeaderWeatherReadingsSync', 'syncHeaderWeatherAttribution', 'applyHeaderWeatherLocationSearchCopy', 'bindHeaderWeatherDropdownScrollState', 'scheduleHeaderWeatherAreaLocationLabelRestore', 'syncHeaderWeatherCachedOrbPhase'];
+  const names = ['applyHeaderWeatherPressureCopy', 'syncHeaderWeatherExpandedState', 'syncHeaderWeatherToggleArrow', 'scheduleHeaderWeatherOrbSync', 'scheduleHeaderWeatherReadingsSync', 'syncHeaderWeatherAttribution', 'applyHeaderWeatherLocationSearchCopy', 'scheduleHeaderWeatherAreaLocationLabelRestore', 'syncHeaderWeatherCachedOrbPhase'];
   const functions = Object.fromEntries(names.map(name => [name, () => calls.push(name)]));
   new Function('environment', `const { host, MutationObserver, ${names.join(', ')} } = environment; ${source.slice(start, end)}`)({ host, MutationObserver: Observer, ...functions });
   assert.ok(observations.get(host.shadowRoot).attributeFilter.includes('class'));
@@ -568,7 +568,7 @@ async function removedOrbHarness() {
   const live = new Set(), online = new Set(), visibility = new Set(), cancelled = [];
   let callback, connected = [];
   const host = { dataset: {}, removeAttribute() {}, classList: { remove() {} }, shadowRoot: { querySelectorAll: () => connected } };
-  const noops = ['applyHeaderWeatherPressureCopy', 'syncHeaderWeatherExpandedState', 'syncHeaderWeatherToggleArrow', 'scheduleHeaderWeatherOrbSync', 'scheduleHeaderWeatherReadingsSync', 'syncHeaderWeatherAttribution', 'applyHeaderWeatherLocationSearchCopy', 'bindHeaderWeatherDropdownScrollState', 'scheduleHeaderWeatherAreaLocationLabelRestore', 'syncHeaderWeatherDropdownAtmosphere', 'invalidateHeaderWeatherLocationRequest', 'stopHeaderWeatherToggleArrowAnimation', 'resetHeaderWeatherPreviewLayoutState', 'emitHeaderWeatherEvent'];
+  const noops = ['applyHeaderWeatherPressureCopy', 'syncHeaderWeatherExpandedState', 'syncHeaderWeatherToggleArrow', 'scheduleHeaderWeatherOrbSync', 'scheduleHeaderWeatherReadingsSync', 'syncHeaderWeatherAttribution', 'applyHeaderWeatherLocationSearchCopy', 'scheduleHeaderWeatherAreaLocationLabelRestore', 'syncHeaderWeatherDropdownAtmosphere', 'invalidateHeaderWeatherLocationRequest', 'stopHeaderWeatherToggleArrowAnimation', 'resetHeaderWeatherPreviewLayoutState', 'emitHeaderWeatherEvent'];
   const environment = {
     host, getHeaderWeatherHost: () => host,
     headerWeatherRainIntegration: undefined, pendingHeaderWeatherRain: new Map(),

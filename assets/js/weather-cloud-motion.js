@@ -517,6 +517,27 @@ function cloudBankLift(frame, rect, compact) {
   return clamp(.05 + reserved * .35, .065, .15);
 }
 
+// A React ref can be replaced while its container stays mounted. Keep just
+// the last painted surface until its successor has pixels, never its painter.
+const heldClouds = new WeakMap();
+const opaqueOwners = new WeakMap();
+function clearCloudState(container, surface, host) {
+  if (host && opaqueOwners.get(host) === surface) {
+    opaqueOwners.delete(host);
+    host.removeAttribute('data-weather-opaque-sky');
+  }
+  if (!heldClouds.has(container)) container.removeAttribute('data-weather-cloud-procedural-ready');
+}
+function releaseClouds(container) {
+  const held = heldClouds.get(container);
+  if (!held) return;
+  heldClouds.delete(container);
+  clearTimeout(held.timeout);
+  held.surface.remove();
+  clearCloudState(container, held.surface, held.host);
+  container.removeAttribute('data-cloud-handoff');
+}
+
 /** Keep the same wind integration for the live compact widget and forecast hero. */
 export function createProceduralCloudMotion(container, weather, renderer, astronomy, now = Date.now) {
   const document = container.ownerDocument, view = document.defaultView;
@@ -550,7 +571,20 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
   canvas.setAttribute('data-weather-procedural-cloud', variant);
   canvas.setAttribute('aria-hidden', 'true');
   canvas.style.cssText = 'position:absolute!important;pointer-events:none;display:block';
-  const compositor = (compact || panel) && renderer.createCloudCompositor?.(canvas, context, appearance.stratus === 1);
+  function surfaceChanged(available) {
+    if (disposed || failed) return;
+    if (!available) clearReady();
+    else if (!painted) sync();
+  }
+  const compositor = (compact || panel) &&
+    renderer.createCloudCompositor?.(canvas, context, appearance.stratus === 1, null, surfaceChanged);
+  // A non-composited canvas has no second surface to take over.
+  const lost = () => surfaceChanged(false);
+  const restored = () => surfaceChanged(true);
+  if (!compositor) {
+    canvas.addEventListener?.('contextlost', lost);
+    canvas.addEventListener?.('contextrestored', restored);
+  }
   const surface = compositor?.viewport || canvas;
   if (ceiling) surface.setAttribute('data-weather-cloud-ceiling', '');
   else {
@@ -569,11 +603,11 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
   }
   function clearReady() {
     painted = false;
-    if (opaqueSky) host.removeAttribute('data-weather-opaque-sky');
-    container.removeAttribute('data-weather-cloud-procedural-ready');
+    clearCloudState(container, surface, host);
   }
   function useFallback() {
     failed = true;
+    releaseClouds(container);
     clearReady();
     if (raf) view.cancelAnimationFrame(raf);
     raf = 0;
@@ -583,14 +617,18 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
     try { bitmapFallback = createFallbackCloudMotion(container, weather); } catch { /* The static field is visible. */ }
   }
   function revealClouds() {
-    if (!canPaint()) return;
+    if (!canPaint() || compositor?.suspended || (!compositor && context.isContextLost?.())) return;
+    releaseClouds(container);
     painted = true;
-    if (opaqueSky) host.setAttribute('data-weather-opaque-sky', '');
+    if (opaqueSky) {
+      opaqueOwners.set(host, surface);
+      host.setAttribute('data-weather-opaque-sky', '');
+    }
     container.removeAttribute('data-weather-cloud-raster-fallback');
     container.setAttribute('data-weather-cloud-procedural-ready', '');
   }
   function paint(timestamp) {
-    if (!canPaint() || !canvas.width || !canvas.height) return;
+    if (!canPaint() || !canvas.width || !canvas.height || compositor?.suspended) return;
     last = timestamp;
     if (!paused && !reduced.matches) advanceCloudLayerFlow(flow, cloudMotionNow(view), wind, motionOptions);
     const time = Number.isFinite(forecastTime) ? forecastTime : now();
@@ -644,7 +682,7 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
     const interval = Math.max(1000 / fps, Math.min(560, paintCost * 4),
       budget === 'fast' ? 650 : budget === 'balanced' ? 400 : 0);
     if (last === null || timestamp - last >= interval - 1) {
-      painter.schedule(canvas, paint, { firstFrame: !painted });
+      painter.schedule(canvas, paint, { firstFrame: !painted, workerPreview: true });
     }
     raf = view.requestAnimationFrame(tick);
   }
@@ -722,7 +760,7 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
         compositor?.resume?.();
       }
       if (!raf) raf = view.requestAnimationFrame(tick);
-      if (redraw) painter.schedule(canvas, paint, { firstFrame: !painted });
+      if (redraw) painter.schedule(canvas, paint, { firstFrame: !painted, workerPreview: true });
     } else {
       if (raf) view.cancelAnimationFrame(raf);
       // A native plane keeps travelling between two density samples. Save
@@ -733,7 +771,7 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
       paused = true;
       raf = 0;
       compositor?.pause();
-      if (show && redraw) painter.schedule(canvas, paint, { firstFrame: !painted });
+      if (show && redraw) painter.schedule(canvas, paint, { firstFrame: !painted, workerPreview: true });
       else painter.cancel(canvas);
     }
   }
@@ -754,7 +792,7 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
   view.addEventListener('resize', sync, { passive: true });
   sync();
   return {
-    dispose() {
+    dispose({ preserveFrame = false } = {}) {
       disposed = true;
       painter.cancel(canvas);
       if (raf) view.cancelAnimationFrame(raf);
@@ -763,10 +801,24 @@ export function createProceduralCloudMotion(container, weather, renderer, astron
       curtain?.disconnect();
       if (reduced.removeEventListener) reduced.removeEventListener('change', sync); else reduced.removeListener?.(sync);
       view.removeEventListener('resize', sync);
-      clearReady();
+      canvas.removeEventListener?.('contextlost', lost);
+      canvas.removeEventListener?.('contextrestored', restored);
       bitmapFallback?.dispose();
-      compositor?.reset();
-      surface.remove();
+      if (preserveFrame && painted && container.isConnected) {
+        releaseClouds(container);
+        compositor?.pause();
+        container.setAttribute('data-cloud-handoff', '');
+        // The retained pixels still own the edge mask and sky until replaced.
+        heldClouds.set(container, { surface, host, timeout: setTimeout(() => releaseClouds(container), 2500) });
+        // Unmounting a panel also detaches its ref. Drop those buffers now.
+        globalThis.queueMicrotask(() => {
+          if (!container.isConnected && heldClouds.get(container)?.surface === surface) releaseClouds(container);
+        });
+      } else {
+        compositor?.reset();
+        surface.remove();
+        clearReady();
+      }
     },
   };
 }

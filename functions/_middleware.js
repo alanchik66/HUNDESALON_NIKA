@@ -53,6 +53,11 @@ function withSecurityHeaders(response, url) {
   for (const [name, value] of Object.entries(FUNCTION_SECURITY_HEADERS)) {
     if (!headers.has(name)) headers.set(name, value);
   }
+  // Only the isolated map document can host Google's keyless share embed.
+  if (/^\/assets\/frames\/contact-map(?:\.html)?$/.test(url.pathname)) {
+    const policy = headers.get('Content-Security-Policy');
+    headers.set('Content-Security-Policy', policy.replace(/(^|;\s*)frame-src [^;]*/, "$1frame-src 'self' https://www.google.com/maps/embed"));
+  }
   // WebKit upgrades loopback asset URLs to HTTPS even when the local server only speaks HTTP.
   if (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
     const policy = headers.get('Content-Security-Policy');

@@ -52,23 +52,31 @@ function place([name, latitude, longitude, countryCode, region, timezone, , , , 
   return { name, latitude, longitude, countryCode, country, region, timezone, postcode: postcode ?? undefined };
 }
 
-export async function findPlaces(context, query, lang, exactPoint = null) {
+export async function findPlaces(context, query, lang, exactPoint = null, radiusKm = 0) {
   const key = normalized(query);
   const [first, second] = [...key];
   if (!second || key.length > 100) return [];
   const id = (first.codePointAt(0) * 31 + second.codePointAt(0)) % 257;
   const rows = await bucket(context, 's' + id);
-  const exact = [], partial = [];
+  const exact = [], partial = [], nearby = [];
+  const radius = exactPoint && radiusKm > 0 ? Math.min(radiusKm, 5) : 0;
+  const scale = radius && Math.cos(exactPoint.latitude * Math.PI / 180);
   for (const row of rows) {
     // A name and its weather grid cell identify a catalog entry even when a district is closer.
-    if (exactPoint && (Math.abs(row[1] - exactPoint.latitude) > .00501 ||
-        Math.abs(row[2] - exactPoint.longitude) > .00501)) continue;
+    const inCell = !exactPoint || (Math.abs(row[1] - exactPoint.latitude) <= .00501 &&
+      Math.abs(row[2] - exactPoint.longitude) <= .00501);
+    if (!inCell) {
+      // Only a named photo lookup may match outside the weather cell.
+      if (!radius || Math.abs(row[1] - exactPoint.latitude) * 111.2 > radius) continue;
+      const dx = Math.abs(row[2] - exactPoint.longitude);
+      if (111.2 * Math.hypot(row[1] - exactPoint.latitude, Math.min(dx, 360 - dx) * scale) > radius) continue;
+    }
     const names = row[9] ? [row[9]] : [row[0], row[7], row[8], ...(row[10] || [])];
     for (const name of names) {
       if (!name) continue;
       const candidate = normalized(name);
       if (!candidate.startsWith(key)) continue;
-      if (key === candidate) exact.push(row);
+      if (key === candidate) (inCell ? exact : nearby).push(row);
       else if (!exactPoint && partial.length < 12) partial.push(row);
       else if (exactPoint) continue;
       break;
@@ -76,7 +84,10 @@ export async function findPlaces(context, query, lang, exactPoint = null) {
     if (exact.length === 12) break;
   }
   // Return the catalog spelling only. Never pass the search term to another service.
-  if (exactPoint) return exact.length === 1 ? [place(exact[0], 'en')] : [];
+  if (exactPoint) {
+    const matches = exact.length ? exact : nearby;
+    return matches.length === 1 ? [place(matches[0], 'en')] : [];
+  }
   return [...exact, ...partial].slice(0, 12).map(row => {
     const result = place(row, lang);
     // Keep an exact local spelling when it is also a registered alternate name.

@@ -105,7 +105,11 @@ function photograph(file) {
       !url.pathname.startsWith('/wikipedia/commons/') || url.username || url.password) return;
   url.search = '';
   const title = file.title.slice(5);
-  return { url, credit: { title, credit, license, link } };
+  // Many cities use a poster or a montage for P18. It cannot form one skyline.
+  if (/(?:^|[ _.-])(?:collage|montage|mosaic|map|karte|coat of arms|flag|rendering|illustration)(?:[ _.-]|$)/iu.test(title)) return;
+  const panorama = /panoram|skyline|stadtbild|cityscape|city view|vue d.ensemble/iu.test(title);
+  const score = (panorama ? 3 : 0) + Math.min(2.5, info.width / info.height);
+  return { url, score, credit: { title, credit, license, link } };
 }
 
 export async function fetchPlaceView(place, signal) {
@@ -123,7 +127,7 @@ export async function fetchPlaceView(place, signal) {
     iiprop: 'url|size|mime|extmetadata', iiextmetadatafilter: 'LicenseShortName|LicenseUrl|Artist|Attribution',
     iiurlwidth: 960,
   }, signal);
-  const view = files.query?.pages?.map(photograph).find(Boolean);
+  const view = files.query?.pages?.map(photograph).filter(Boolean).sort((a, b) => b.score - a.score)[0];
   if (!view) return null;
   const form = new FormData();
   form.set('credit', JSON.stringify(view.credit));
@@ -140,12 +144,12 @@ export async function servePlaceView(context, point) {
   const timer = setTimeout(() => controller.abort(), 9000);
   try {
     const name = new URL(context.request.url).searchParams.get('name');
-    const place = name ? (await findPlaces(context, name, 'en', point))[0] : await nearestPlace(context, point, 'en');
+    const place = name ? (await findPlaces(context, name, 'en', point, 5))[0] : await nearestPlace(context, point, 'en');
     if (!place?.name || distanceKm(point, place.latitude, place.longitude) > 5) return noView();
     // Cache by public catalog entry. Do not retain the visitor's request URL.
     const cache = globalThis.caches?.default;
     const id = [place.countryCode, place.name, place.latitude, place.longitude].map(encodeURIComponent).join('/');
-    const key = new Request(new URL('/__place-view/v3/' + id, context.request.url));
+    const key = new Request(new URL('/__place-view/v4/' + id, context.request.url));
     let result = await cache?.match(key).catch(() => undefined);
     if (!result) {
       result = await fetchPlaceView(place, controller.signal) || noView();

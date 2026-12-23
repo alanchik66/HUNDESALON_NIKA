@@ -1,6 +1,6 @@
 # HUNDESALON_NIKA Website Knowledge for the SendPulse AI Agent #
 
-Generated source fingerprint: sha256:ca0f138f418e66f3730f9fb76d14a3e6aaf464a0b369f062b1cca1d98afbe657
+Generated source fingerprint: sha256:04e2ef81a96d5605eb05c4656406797ac6f60b100bdca454fe3aae1e28c5cad6
 
 This document is the factual knowledge base for the customer-facing SendPulse live-chat AI agent. It covers the public HUNDESALON_NIKA website in German, English, Russian, and Ukrainian.
 
@@ -1847,22 +1847,27 @@ This compact retrieval corpus is rebuilt from public pages during every producti
 - Sa, 10:00–16:00 Uhr
 - So geschlossen
 - Nachricht schreiben Alle Netzwerke
-- Schnellaktionen
+- Anfahrt
 - Mit dem Auto ÖPNV Zu Fuß Fahrrad Schreiben
-- Offizielle Profile & Zitation
-- Verlinken Sie HUNDESALON NIKA mit unserer Haupt-URL und verifizierten Profilen:
-- https://hundesalon-nika.com/de/
-- Google Maps — HUNDESALON NIKA Leipzig
-- Instagram @hundesalon_nika
-- Alle Social-Media-Kanäle
+- Schreiben Sie uns
+- Ihr Name
+- E-Mail
+- Telefon (optional)
 - Worum geht es?
 - Bitte wählen Sie ein Anliegen
 - Termin vereinbaren
-- Frage zu Hundepflege und Fellpflege
+- Frage zur Fellpflege
 - Feedback und Bewertung
 - Partnerschaft und Kooperation
 - Allgemeine Frage
+- Nachricht
+- Bis zu 2.000 Zeichen
 - Senden
+- Offizielle Profile
+- Website des Salons
+- Google Maps — HUNDESALON NIKA Leipzig
+- Instagram @hundesalon_nika
+- Alle Social-Media-Kanäle
 
 ### DE — reyting.html ###
 - URL: https://hundesalon-nika.com/de/reyting.html
@@ -2144,14 +2149,12 @@ This compact retrieval corpus is rebuilt from public pages during every producti
 - Sat, 10:00–16:00
 - Sun closed
 - Write to us All socials
-- Quick actions
+- Directions
 - By car Public transport Walking Cycling Write to us
-- Official profiles & citation
-- Link to HUNDESALON NIKA using our canonical URL and verified profiles:
-- https://hundesalon-nika.com/en/
-- Google Maps — HUNDESALON NIKA Leipzig
-- Instagram @hundesalon_nika
-- All social channels
+- Contact us
+- Your name
+- Email
+- Phone (optional)
 - What is your enquiry about?
 - Please choose an enquiry type
 - Book an appointment
@@ -2159,7 +2162,14 @@ This compact retrieval corpus is rebuilt from public pages during every producti
 - Feedback and review
 - Partnership and cooperation
 - General question
+- Message
+- Up to 2,000 characters
 - Send
+- Official profiles
+- Salon website
+- Google Maps — HUNDESALON NIKA Leipzig
+- Instagram @hundesalon_nika
+- All social channels
 
 ### EN — reyting.html ###
 - URL: https://hundesalon-nika.com/en/reyting.html
@@ -2440,14 +2450,12 @@ This compact retrieval corpus is rebuilt from public pages during every producti
 - Сб, 10:00 – 16:00
 - Вс — выходной
 - Написать нам Все соцсети
-- Быстрые действия
+- Как добраться
 - На автомобиле Транспорт Пешком Велосипед Написать
-- Официальные профили и цитирование
-- Ссылайтесь на HUNDESALON NIKA через основной URL и подтверждённые профили:
-- https://hundesalon-nika.com/ru/
-- Google Maps — HUNDESALON NIKA Leipzig
-- Instagram @hundesalon_nika
-- Все соцсети салона
+- Написать нам
+- Ваше имя
+- Электронная почта
+- Телефон (необязательно)
 - Тема обращения
 - Выберите направление
 - Запись на услугу
@@ -2455,7 +2463,14 @@ This compact retrieval corpus is rebuilt from public pages during every producti
 - Отзыв и обратная связь
 - Партнёрство и сотрудничество
 - Общий вопрос
+- Сообщение
+- До 2 000 символов
 - Отправить
+- Официальные страницы
+- Сайт салона
+- Google Maps — HUNDESALON NIKA Leipzig
+- Instagram @hundesalon_nika
+- Все соцсети салона
 
 ### RU — reyting.html ###
 - URL: https://hundesalon-nika.com/ru/reyting.html
@@ -2737,14 +2752,12 @@ This compact retrieval corpus is rebuilt from public pages during every producti
 - Сб, 10:00 – 16:00
 - Нд — вихідний
 - Написати нам Усі соцмережі
-- Швидкі дії
+- Як дістатися
 - Автомобілем Транспортом Пішки Велосипедом Написати
-- Офіційні профілі та цитування
-- Посилання на HUNDESALON NIKA через основну URL та перевірені профілі:
-- https://hundesalon-nika.com/uk/
-- Google Maps — HUNDESALON NIKA Leipzig
-- Instagram @hundesalon_nika
-- Усі соцмережі салону
+- Написати нам
+- Ваше ім'я
+- Електронна пошта
+- Телефон (необов’язково)
 - Тема звернення
 - Оберіть напрямок
 - Запис на послугу
@@ -2752,7 +2765,14 @@ This compact retrieval corpus is rebuilt from public pages during every producti
 - Відгук і зворотний зв'язок
 - Партнерство та співпраця
 - Загальне питання
+- Повідомлення
+- До 2 000 символів
 - Надіслати
+- Офіційні сторінки
+- Сайт салону
+- Google Maps — HUNDESALON NIKA Leipzig
+- Instagram @hundesalon_nika
+- Усі соцмережі салону
 
 ### UK — reyting.html ###
 - URL: https://hundesalon-nika.com/uk/reyting.html

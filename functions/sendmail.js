@@ -826,7 +826,8 @@ export async function handleSubmission(ctx, options = {}) {
     return jsonResponse({ success: false, message: 'Invalid OneDrive file reference.' }, 400, origin);
   }
   const source = sanitizeLimit(fields.source || fields.page || request.headers.get('Referer') || 'website', 500);
-  const inquiryType = sanitizeLimit(fields.inquiry_type, 40);
+  const rawInquiryType = sanitizeLimit(fields.inquiry_type, 40);
+  const inquiryType = rawInquiryType === 'pflege' ? 'grooming' : rawInquiryType;
   const paymentChoice = sanitizeLimit(fields.payment_choice || fields.payment_method || '', 40);
   const stripeSessionId = sanitizeLimit(fields.stripe_session_id, 200);
   const promotionKey = '';
@@ -1108,7 +1109,7 @@ export async function handleSubmission(ctx, options = {}) {
   const inquiryLabelsByLang = {
     de: {
       booking: 'Termin vereinbaren',
-      grooming: 'Frage zu Grooming',
+      grooming: 'Frage zur Fellpflege',
       feedback: 'Feedback',
       public_review: 'Öffentliche Bewertung',
       partnership: 'Partnerschaft',

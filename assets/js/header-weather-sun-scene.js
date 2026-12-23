@@ -50,6 +50,16 @@ const SOLAR_GHOSTS = [
   { kind: 'diamond', offset: -.52, radius: .018, strength: .20, color: [.85, .56, .88] },
   { kind: 'soft', offset: -.70, radius: .018, strength: .14, color: [.94, .56, .30] },
 ];
+
+// Camera reflections only. These display thresholds do not attenuate the
+// photosphere, halo or rays. Use the same envelope on either side of noon.
+function solarGhostStrength(elevationDeg, transmission) {
+  if (!Number.isFinite(elevationDeg) || !Number.isFinite(transmission)) return 0;
+  const height = Math.max(0, Math.min(1, (elevationDeg - 8) / 16));
+  const light = Math.max(0, Math.min(1, (transmission - .12) / .88));
+  return .075 * height * height * (3 - 2 * height) * light * light * (3 - 2 * light);
+}
+
 // Sparse, illustrative source-light streaks, separate from the short corona
 // and camera ghosts. Seven one-sided beams cannot create fourteen mirror arms.
 const SOLAR_LONG_RAYS = [
@@ -185,7 +195,7 @@ function resolveSolarPixelRatio(width, height, dpr = 1, zoom = 1, maxSide = 1024
   return Math.min(nativeDpr * viewportZoom, limit / side);
 }
 
-function createSolarLensFlareMaterial(solarColorUniform, prominenceUniform, rayLengthScaleUniform, opticalCenterUniform) {
+function createSolarLensFlareMaterial(solarColorUniform, prominenceUniform, rayLengthScaleUniform, opticalCenterUniform, ghostStrengthUniform) {
   // One transparent light layer: illustrative limb details plus optical ghosts
   // adapted from the maintained scene's LensFlare aperture/axis model. The
   // camera reflections remain separate from the modelled solar plasma below.
@@ -212,7 +222,7 @@ function createSolarLensFlareMaterial(solarColorUniform, prominenceUniform, rayL
   return new THREE.ShaderMaterial({
     uniforms: {
       uOpticalCenter: opticalCenterUniform,
-      uOpticsEnabled: { value: 1 },
+      uOpticsEnabled: ghostStrengthUniform,
       uTime: { value: 0 },
       uRayLengthScale: rayLengthScaleUniform,
       uSolarColor: solarColorUniform,
@@ -522,6 +532,7 @@ export class HeaderWeatherSunScene {
     this.prominenceUniform = { value: new Float32Array(12) };
     this.rayLengthScaleUniform = { value: 1 };
     this.opticalCenterUniform = { value: new THREE.Vector2(.22, .32) };
+    this.ghostStrengthUniform = { value: 0 };
     this.opticalStates = SOLAR_GHOSTS.map(ghost => ({ kind: ghost.kind }));
     this.solarSpotStrengthUniform = { value: 0 };
     this.appearanceKey = null;
@@ -637,6 +648,7 @@ export class HeaderWeatherSunScene {
       if (Number.isFinite(value) && Math.abs(value) <= limit) this.geoState[name] = value;
     }
     if (Number.isFinite(next.timeMs)) this.geoState.timeMs = next.timeMs;
+    this.geoState.sunTransmission = next.sunTransmission;
     this.geoState.appearanceTimeMs = Number.isFinite(next.appearanceTimeMs) ? next.appearanceTimeMs : null;
     this.updateSolarAppearance(this.getTimeMs());
   }
@@ -656,6 +668,7 @@ export class HeaderWeatherSunScene {
     // animation clock used by rotation, surface features and optical effects.
     const appearanceTimeMs = Number.isFinite(this.geoState.appearanceTimeMs) ? this.geoState.appearanceTimeMs : timeMs;
     const { elevationDeg, hourAngleDeg } = solarPosition(appearanceTimeMs, this.geoState.latitude, this.geoState.longitude);
+    this.ghostStrengthUniform.value = solarGhostStrength(elevationDeg, this.geoState.sunTransmission);
     const target = solarSurfaceColorForElevation(elevationDeg, this.solarAppearanceTarget);
     const color = this.solarSurfaceColorUniform.value;
     const now = performance.now();
@@ -845,7 +858,8 @@ ${mapChunk}
     sunGroup.add(sunMesh);
     scene.add(sunGroup);
 
-    const flareMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), createSolarLensFlareMaterial(this.solarColorUniform, this.prominenceUniform, this.rayLengthScaleUniform, this.opticalCenterUniform));
+    const flareMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), createSolarLensFlareMaterial(
+      this.solarColorUniform, this.prominenceUniform, this.rayLengthScaleUniform, this.opticalCenterUniform, this.ghostStrengthUniform));
     flareMesh.renderOrder = 2;
     flareMesh.frustumCulled = false;
     scene.add(flareMesh);
@@ -932,7 +946,7 @@ ${mapChunk}
       return t * t * (3 - 2 * t);
     };
     const spread = .88 + .26 * smooth(.05, 1.4);
-    const opacity = smooth(.02, .18) * (.99 + .01 * Math.sin(timeMs / 1000 * TAU / 24));
+    const opacity = this.ghostStrengthUniform.value * smooth(.02, .18) * (.99 + .01 * Math.sin(timeMs / 1000 * TAU / 24));
     const color = this.solarColorUniform.value;
     const srgb = value => (value <= .0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - .055) * 255;
     for (let index = 0; index < SOLAR_GHOSTS.length; index++) {

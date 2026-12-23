@@ -206,3 +206,7 @@ RESET_LOG.md
 scripts/revoke-gitlab-*.ps1
 scripts/*-reset.ps1
 scripts/setup-gh-secrets.ps1
+
+# Local Obsidian session state
+/knowledge/.obsidian/workspace.json
+/knowledge/.obsidian/workspace-mobile.json

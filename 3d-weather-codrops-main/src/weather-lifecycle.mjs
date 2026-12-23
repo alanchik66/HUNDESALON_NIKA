@@ -382,6 +382,19 @@ const WEATHER_HOUR_RULER_STYLES = `
   overscroll-behavior-inline: contain;
   scrollbar-width: none;
   scroll-snap-type: x mandatory;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.weather-hour-ruler__viewport[data-dragging] {
+  scroll-snap-type: none;
+}
+.weather-hour-ruler__viewport[data-dragging] button {
+  cursor: grabbing;
+}
+.weather-hour-ruler__track img {
+  pointer-events: none;
+  -webkit-user-drag: none;
 }
 
 .weather-hour-ruler__viewport::-webkit-scrollbar {
@@ -420,12 +433,14 @@ const WEATHER_HOUR_RULER_STYLES = `
   cursor: pointer;
 }
 
-.weather-hour-ruler__hour[data-hour-boundary]::before {
-  content: '';
-  position: absolute;
-  inset: 12% auto 12% 0;
-  width: 1px;
-  background: linear-gradient(transparent, #daba7f, transparent);
+.weather-hour-ruler__hour:is(:focus-visible, [aria-pressed='true']) .weather-hour-ruler__time {
+  color: #ffe2a0;
+  text-shadow: 0 0 8px rgb(246 195 104 / 45%), 0 1px 2px #091212;
+}
+@media (hover: hover) {
+  .weather-hour-ruler__hour:hover {
+    color: #ffe2a0;
+  }
 }
 
 .weather-hour-ruler button {
@@ -447,6 +462,7 @@ const WEATHER_HOUR_RULER_STYLES = `
 
 .weather-hour-ruler__time {
   grid-row: 3;
+  align-self: start;
   font-weight: 650;
 }
 
@@ -484,7 +500,19 @@ const WEATHER_HOUR_RULER_STYLES = `
   .weather-hour-ruler__illustration { transform: scale(.625); }
 }
 @media (max-width: 389px) {
-  .weather-hour-ruler__day:not([data-hour-offset], [data-today]) { display: none; }
+  /* If reset and date cannot share one line, keep both inside the same
+     34px header. The chevron stays centred on the whole touch target. */
+  .weather-hour-ruler__toggle {
+    flex-wrap: wrap;
+    row-gap: 0;
+    align-content: center;
+    padding-inline: 26px 2px;
+  }
+  .weather-hour-ruler__toggle > img {
+    position: absolute;
+    inset-inline-start: 4px;
+    top: calc(50% - 8px);
+  }
 }
 
 .weather-hour-ruler__temperature {
@@ -1434,9 +1462,10 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
     // Keep every snap target and accessible label. Only build artwork and
     // observer targets for the viewport and a buffer on either side.
     const [windowPosition, moveWindow] = React.useState(() => null);
-    const windowCenter = windowPosition?.anchor === anchorIndex ? windowPosition.index : anchorIndex;
-    const settledIndex = React.useRef(anchorIndex);
-    const scrollTimer = React.useRef(undefined);
+    const position = windowPosition?.anchor === anchorIndex ? windowPosition : null;
+    const windowCenter = Math.min(hours.length - 1, position?.index ?? anchorIndex);
+    const drag = React.useRef(null);
+    const retainedCenter = React.useRef(anchorIndex);
     const headingId = React.useId();
     const [reducedMotion, setReducedMotion] = React.useState(() => Boolean(globalThis.matchMedia?.(hourlyReduceMotion)?.matches));
     const hasHours = hours.length > 0;
@@ -1507,90 +1536,117 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
       }
     }
 
+    // Browsing is independent of the selected forecast. A flick, wheel
+    // gesture or resize must never change the hero or restart the weather.
+    function handleScroll() {
+      const strip = viewport.current;
+      const width = parseFloat(strip?.style.getPropertyValue('--hour-slot-width'));
+      if (!visible || !strip?.clientWidth || !width) return;
+      const index = visibleHour(strip, width);
+      retainedCenter.current = index;
+      const first = strip.scrollLeft <= 1;
+      const last = strip.scrollLeft >= strip.scrollWidth - strip.clientWidth - 1;
+      moveWindow(prev => prev?.anchor === anchorIndex && prev.index === index &&
+        prev.first === first && prev.last === last ? prev : { anchor: anchorIndex, index, first, last });
+    }
+
     React.useLayoutEffect(() => {
-      clearTimeout(scrollTimer.current);
       if (!visible) return;
-      settledIndex.current = anchorIndex;
       fitVisibleHours();
       centerHour(anchorIndex);
-    }, [anchorIndex, hours.length, visible]);
+      handleScroll();
+    }, [anchorIndex, selectedTimeMs, hours.length, visible, location?.lat, location?.lon]);
 
     React.useEffect(() => {
       if (!visible) return undefined;
       const scroller = viewport.current;
       const ResizeObserver = scroller?.ownerDocument.defaultView?.ResizeObserver;
+      let width = scroller.clientWidth;
       const observer = ResizeObserver && new ResizeObserver(() => {
+        if (width === scroller.clientWidth) return;
+        width = scroller.clientWidth;
         fitVisibleHours();
-        centerHour(settledIndex.current);
+        centerHour(retainedCenter.current);
+        handleScroll();
       });
-      if (observer) observer.observe(scroller);
-      return () => {
-        observer?.disconnect();
-        clearTimeout(scrollTimer.current);
-      };
-    }, [hours.length, visible]);
+      observer?.observe(scroller);
+      return () => observer?.disconnect();
+    }, [anchorIndex, hours.length, visible]);
 
     React.useEffect(() => {
       const scroller = viewport.current;
       if (!visible || !scroller) return;
-      let wheelDistance = 0;
+      let distance = 0, lastWheel = 0;
       function handleWheel(event) {
-        event.stopPropagation();
         if (event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+        const direction = Math.sign(event.deltaY);
+        if (direction < 0 ? scroller.scrollLeft <= 1 : scroller.scrollLeft >= scroller.scrollWidth - scroller.clientWidth - 1) return;
         event.preventDefault();
-        const unit = event.deltaMode === 1 ? 36 : event.deltaMode === 2 ? scroller.clientHeight : 1;
-        if (Math.sign(event.deltaY) !== Math.sign(wheelDistance)) wheelDistance = 0;
-        wheelDistance += event.deltaY * unit;
-        if (Math.abs(wheelDistance) >= 32) {
-          selectHour(settledIndex.current + Math.sign(wheelDistance));
-          wheelDistance = 0;
+        event.stopPropagation();
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientWidth : 1;
+        if (event.timeStamp - lastWheel > 180 || direction !== Math.sign(distance)) distance = 0;
+        lastWheel = event.timeStamp;
+        distance += event.deltaY * unit;
+        const steps = Math.trunc(distance / 48);
+        if (steps) {
+          scrollHours(Math.max(-3, Math.min(3, steps)), false);
+          distance %= 48;
         }
       }
       scroller.addEventListener('wheel', handleWheel, { passive: false });
-      return () => scroller.removeEventListener('wheel', handleWheel);
-    });
+      return () => {
+        scroller.removeEventListener('wheel', handleWheel);
+        scroller.removeAttribute('data-dragging');
+        drag.current = null;
+      };
+    }, [visible]);
 
     if (!hasHours) return null;
     const anchor = hours[anchorIndex];
-    const repeatedOffset = anchor.dateChip && anchor.dateChip === anchor.offsetLabel;
+    const browsed = hours[windowCenter];
+    const repeatedOffset = browsed.dateChip && browsed.dateChip === browsed.offsetLabel;
+    const today = !onReset && browsed.entry.date === anchor.entry.date;
 
+    function scrollHours(steps, smooth = true) {
+      const strip = viewport.current;
+      const width = parseFloat(strip.style.getPropertyValue('--hour-slot-width'));
+      if (width) strip.scrollBy({ left: steps * width, behavior: smooth && !reducedMotion ? 'smooth' : 'instant' });
+    }
+
+    function startDrag(event) {
+      drag.current = event.pointerType === 'mouse' && event.button === 0
+        ? { id: event.pointerId, x: event.clientX, left: event.currentTarget.scrollLeft } : null;
+    }
+    function moveDrag(event) {
+      const gesture = drag.current;
+      if (!gesture || event.pointerId !== gesture.id || !(event.buttons & 1)) return;
+      const strip = event.currentTarget;
+      const distance = event.clientX - gesture.x;
+      if (!gesture.moved) {
+        if (Math.abs(distance) < 5) return;
+        gesture.moved = true;
+        strip.setPointerCapture(event.pointerId);
+        strip.setAttribute('data-dragging', '');
+      }
+      strip.scrollLeft = gesture.left - distance;
+    }
+    function endDrag(event) {
+      if (drag.current?.id !== event.pointerId) return;
+      event.currentTarget.removeAttribute('data-dragging');
+      // Keep the flag through the synthetic click following pointerup.
+      if (event.type === 'pointercancel') drag.current = null;
+    }
     function selectHour(index, focus = false) {
       const bounded = Math.min(hours.length - 1, Math.max(0, index));
-      clearTimeout(scrollTimer.current);
-      settledIndex.current = bounded;
       centerHour(bounded);
       if (focus) viewport.current?.firstElementChild?.children[bounded]?.focus({ preventScroll: true });
       onSelect(hours[bounded].entry);
     }
 
-    function handleScroll() {
-      if (!visible) return;
-      const strip = viewport.current;
-      const width = parseFloat(strip?.style.getPropertyValue('--hour-slot-width'));
-      if (width > 0) {
-        const index = visibleHour(strip, width);
-        if (Math.abs(index - windowCenter) > 4) moveWindow({ anchor: anchorIndex, index });
-      }
-      clearTimeout(scrollTimer.current);
-      scrollTimer.current = setTimeout(() => {
-        const scroller = viewport.current;
-        const tickWidth = scroller?.firstElementChild?.firstElementChild?.getBoundingClientRect().width;
-        if (!tickWidth) return;
-        moveWindow(null);
-        // Several leading or trailing hours share one scroll offset. A resize
-        // or a programmatic scroll must not replace an explicit selection.
-        const left = scroller.scrollLeft;
-        if (Math.abs(left - hourOffset(scroller, tickWidth, settledIndex.current)) <= 1) return;
-        const last = scroller.scrollWidth - scroller.clientWidth;
-        const index = left <= 1 ? 0 : left >= last - 1 ? hours.length - 1 : visibleHour(scroller, tickWidth);
-        if (index !== settledIndex.current) selectHour(index);
-      }, 140);
-    }
-
-    function handleHourKey(event) {
+    function handleHourKey(event, index) {
       const destination = {
-        ArrowLeft: anchorIndex - 1,
-        ArrowRight: anchorIndex + 1,
+        ArrowLeft: index - 1,
+        ArrowRight: index + 1,
         Home: 0,
         End: hours.length - 1,
       }[event.key];
@@ -1618,9 +1674,9 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
                   copy.title,
                   jsx('span', {
                     className: 'weather-hour-ruler__day',
-                    'data-today': onReset ? undefined : '',
+                    'data-today': today ? '' : undefined,
                     'data-hour-offset': repeatedOffset ? '' : undefined,
-                    children: repeatedOffset ? anchor.offsetLabel : onReset ? anchor.dateLabel : copy.today,
+                    children: repeatedOffset ? browsed.offsetLabel : today ? copy.today : browsed.dateLabel,
                   }),
                 ],
               }),
@@ -1639,6 +1695,8 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
           children: [
             jsx('div', {
               className: 'weather-hour-ruler__viewport', ref: viewport, onScroll: handleScroll,
+              onPointerDown: startDrag, onPointerMove: moveDrag, onPointerUp: endDrag,
+              onPointerCancel: endDrag, onLostPointerCapture: endDrag,
               children: jsx('div', {
                 className: 'weather-hour-ruler__track',
                 children: hours.map(({ entry, dateChip, temperature, timeLabel, timeSummary }, index) => jsxs('button', {
@@ -1650,11 +1708,11 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
                   'aria-label': [timeSummary, conditionLabel?.(entry)].filter(Boolean).join(', '),
                   'aria-pressed': entry.timeMs === selectedTimeMs,
                   tabIndex: index === anchorIndex ? 0 : -1,
-                  onClick: () => selectHour(index),
-                  onKeyDown: handleHourKey,
+                  onClick: event => { if (!event.detail || !drag.current?.moved) selectHour(index); },
+                  onKeyDown: event => handleHourKey(event, index),
                   children: (!visible && (!retainHours || reducedMotion)) || Math.abs(index - windowCenter) > 10 ? null : [
                     jsx('span', { className: 'weather-hour-ruler__temperature', children: temperature }),
-                    hourlyWeatherImage(jsx, jsxs, entry, Math.abs(index - anchorIndex) <= 2, location),
+                    hourlyWeatherImage(jsx, jsxs, entry, Math.abs(index - windowCenter) <= 2, location),
                     jsx('span', { className: 'weather-hour-ruler__time', children: timeLabel }),
                   ],
                 }, entry.timeMs)),
@@ -1665,7 +1723,7 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
               children: [
                 jsx('button', {
                   type: 'button', className: 'weather-hour-ruler__button', 'data-hour-adjust': 'previous',
-                  'aria-label': copy.previous, disabled: anchorIndex === 0, onClick: () => selectHour(anchorIndex - 1),
+                  'aria-label': copy.previous, disabled: position?.first ?? anchorIndex === 0, onClick: () => scrollHours(-1),
                   children: jsx('span', { className: 'weather-hour-ruler__arrow', 'aria-hidden': true }),
                 }),
                 jsx('output', {
@@ -1674,7 +1732,7 @@ export function createWeatherHourRuler(React, { jsx, jsxs }) {
                 }),
                 jsx('button', {
                   type: 'button', className: 'weather-hour-ruler__button', 'data-hour-adjust': 'next',
-                  'aria-label': copy.next, disabled: anchorIndex === hours.length - 1, onClick: () => selectHour(anchorIndex + 1),
+                  'aria-label': copy.next, disabled: position?.last ?? anchorIndex === hours.length - 1, onClick: () => scrollHours(1),
                   children: jsx('span', { className: 'weather-hour-ruler__arrow', 'aria-hidden': true }),
                 }),
               ],
@@ -2902,7 +2960,7 @@ export const HEADER_WEATHER_RECOVERY_STYLES = `
   mask-image: linear-gradient(90deg, transparent, #000 24%, #000 76%, transparent);
 }
 .weather-scene-recovery__clouds { position: absolute; inset: -18% -8% 0; }
-.weather-scene-recovery__clouds:not([data-weather-cloud-raster-fallback]) > .weather-scene-recovery__cloud {
+.weather-scene-recovery__clouds:is([data-weather-cloud-procedural-ready], [data-cloud-handoff]) > .weather-scene-recovery__cloud {
   display: none;
 }
 .weather-scene-recovery__cloud {
@@ -3123,7 +3181,7 @@ function fallbackCloudRef(weather, now) {
   let node, controller, revision = 0;
   return element => {
     const current = ++revision;
-    controller?.dispose(); controller = null; node = element;
+    controller?.dispose({ preserveFrame: !element }); controller = null; node = element;
     if (!node) return;
     Promise.all([cloudMotionReady, loadProceduralCloudPainter(), weatherSceneSolarReady]).then(([motion, renderer]) => {
       if (current !== revision || node?.isConnected === false) return;

@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fetchPlaceView } from '../functions/_lib/weather-landscape.js';
 import { calculateSolarDay, solarLightingPosition, solarPosition, solarSkyBackdrop } from '../assets/js/weather-solar-time.js';
-import { facadeLamps, localView, panoramaFrame, windowRows } from '../assets/js/weather-landscape.js';
+import { facadeLamps, localView, panoramaFrame, photoFrame, windowRows } from '../assets/js/weather-landscape.js';
 import { onRequest } from '../functions/api/weather.js';
 
 const town = { name: 'Hamm', latitude: 51.6803, longitude: 7.8209, countryCode: 'DE' };
 
-function fixture(t, { artist = '<a href="/abc">Example</a>', lat = 51.681, license = 'CC BY-SA 4.0', host = 'thumb.wikimedia.org', rights = 'https://creativecommons.org/licenses/by-sa/4.0/' } = {}) {
+function fixture(t, { title = 'Rathaus.jpg', artist = '<a href="/abc">Example</a>', lat = 51.681, license = 'CC BY-SA 4.0', host = 'thumb.wikimedia.org', rights = 'https://creativecommons.org/licenses/by-sa/4.0/' } = {}) {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(input);
@@ -23,9 +23,9 @@ function fixture(t, { artist = '<a href="/abc">Example</a>', lat = 51.681, licen
           coordinates: [{ lat, lon: 7.8191 }] }] } });
       case 'www.wikidata.org':
         assert.equal(url.searchParams.get('entity'), 'Q2880');
-        return Response.json({ claims: { P18: [{ mainsnak: { datavalue: { value: 'Rathaus.jpg' } } }] } });
+        return Response.json({ claims: { P18: [{ mainsnak: { datavalue: { value: title } } }] } });
       case 'commons.wikimedia.org':
-        return Response.json({ query: { pages: [{ title: 'File:Rathaus.jpg', imageinfo: [{
+        return Response.json({ query: { pages: [{ title: 'File:' + title, imageinfo: [{
           thumburl: 'https://' + host + '/wikipedia/commons/thumb/f/f0/Rathaus.jpg/960px-Rathaus.jpg?campaign=ignored',
           width: 2000, height: 1200, mime: 'image/jpeg',
           extmetadata: { LicenseShortName: { value: license }, Artist: { value: artist },
@@ -63,8 +63,12 @@ test('local skylines match the right places, including Stötteritz, and ship wit
 test('the panorama clips the celestial layer at the same ridge and scrolls with the sky', async () => {
   const source = await readFile(new URL('../assets/js/weather-landscape.js', import.meta.url), 'utf8');
   assert.match(source, /\.weather-orb-stack--dropdown\s*\{[^}]*clip-path: inset\([^;]*--weather-landmark-height/);
-  assert.match(source, /\.weather-horizon\) > \.weather-sky-backdrop\s*\{\s*translate: none/);
-  assert.doesNotMatch(source, /--weather-dropdown-scene-scroll/);
+  const shell = await readFile(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source + shell, /--weather-dropdown-scene-scroll|weather-header-dropdown\.is-scrolling/);
+  assert.match(source, /\.weather-sky-backdrop\s*\{\s*min-height: var\(--weather-content-depth/);
+  assert.match(source, /\.weather-horizon\s*\{[^}]*min-height: max\(var\(--weather-content-depth/);
+  assert.match(source, /observer\.observe\(body\)/);
+  assert.match(source, /removeProperty\('--weather-content-depth'\)/);
 });
 
 test('city light stays on the ground after the warm sky fades at civil dusk', async () => {
@@ -84,7 +88,9 @@ test('city light stays on the ground after the warm sky fades at civil dusk', as
     }
   }
   const source = await readFile(new URL('../assets/js/weather-landscape.js', import.meta.url), 'utf8');
-  assert.match(source, /\.weather-horizon\[data-state="photo"\]::before\s*\{\s*content: none;\s*\}/);
+  assert.doesNotMatch(source, /\.weather-horizon[^\n{]*::before|layout\.roofs|cityLights\(null/);
+  assert.match(source, /layer\.dataset\.state = view \? 'photo' : 'sky'/);
+  assert.doesNotMatch(source, /\[data-state="photo"\][^\n]*[\s\S]{0,80}--weather-view-space/);
 });
 
 test('the full skyline and foreground fit between readings and hours at phone and desktop widths', () => {
@@ -102,6 +108,35 @@ test('the full skyline and foreground fit between readings and hours at phone an
     }
   }
   assert.ok(panoramaFrame(343).height > panoramaFrame(343).ridge);
+});
+
+test('roof masks fit the actual Commons photos without moving the strip after load', () => {
+  for (const [title, height] of [
+    ['Stadtbild Köln (50MP).jpg', 698], ['Hamburg view St. Nikolai.jpg', 635],
+    ['Blick vom Kaiserdom über Frankfurt zur Skyline.jpg', 423], ['Markkleeberg Rathaus.jpg', 723],
+  ]) {
+    const frame = photoFrame(title, 960, height);
+    assert.ok(frame);
+    assert.equal(photoFrame(title, 1920, height * 2), frame);
+    assert.equal(photoFrame(title, 960, height - 20), null);
+    for (const [x, y] of [...frame.pools, ...frame.lamps]) {
+      assert.ok(x >= 0 && x < 960 && y >= 0 && y < height);
+    }
+    for (const [x, y, cols, floors, dx, dy, w, h, slope = 0] of frame.rows) {
+      assert.ok(x >= 0 && x + dx * (cols - 1) + w <= 960);
+      assert.ok(y + Math.min(0, slope * (cols - 1)) >= 0);
+      assert.ok(y + dy * (floors - 1) + h + Math.max(0, slope * (cols - 1)) <= height);
+    }
+    const roofs = frame.outline.split(' ').map(point => Number(point.split(',')[1]));
+    for (const width of [288, 343, 498, 618]) {
+      const area = panoramaFrame(width);
+      const project = y => area.ridge + (y - frame.ridge) * width / 960;
+      assert.ok(project(Math.min(...roofs)) >= 8, title);
+      assert.ok(project(Math.max(...roofs)) < area.height, title);
+      assert.ok(area.height <= project(height), title);
+    }
+  }
+  assert.equal(photoFrame('Another photo of Köln.jpg', 960, 698), null);
 });
 
 test('coordinates, article, image rights and photographer must agree before the JPEG is delivered', async t => {
@@ -122,6 +157,8 @@ test('Commons author credits decode a single layer of HTML entities', async t =>
 
 for (const [name, options, count] of [
   ['different place of the same name', { lat: 53.55 }, 2],
+  ['a collage instead of a single view', { title: 'Hamm montage.jpg' }, 3],
+  ['a location map', { title: 'Map of Hamm.jpg' }, 3],
   ['wrong license URL', { rights: 'https://creativecommons.org.example.org/licenses/by-sa/4.0/' }, 3],
   ['unapproved license', { license: 'CC BY-NC 4.0' }, 3],
   ['untrusted thumbnail host', { host: 'thumb.wikimedia.org.example.com' }, 3],
@@ -158,6 +195,16 @@ test('city selection checks the translated catalog name inside its cell instead 
   }
   assert.deepEqual(await findPlaces(ctx, 'Ham', 'en', town), []);
   assert.deepEqual(await findPlaces(ctx, 'Hamm', 'en', point), []);
+  const nearby = { latitude: 51.27, longitude: 12.38 };
+  assert.deepEqual(await findPlaces(ctx, 'Markkleeberg', 'en', nearby), []);
+  assert.equal((await findPlaces(ctx, 'Markkleeberg', 'en', nearby, 5))[0].name, 'Markkleeberg');
+  assert.deepEqual(await findPlaces(ctx, 'Markklee', 'en', nearby, 5), []);
+  assert.deepEqual(await findPlaces(ctx, 'Leipzig', 'en', nearby, 5), []);
+  const sameName = { ...ctx, env: { ASSETS: { fetch: async req => new URL(req.url).pathname.endsWith('.bin')
+    ? new Response(null, { status: 404 })
+    : Response.json([['Hamm', 51.28, 12.38, 'DE'], ['Hamm', 51.29, 12.38, 'DE']]) } } };
+  assert.deepEqual(await findPlaces(sameName, 'Hamm', 'en', nearby, 5), []);
+  assert.equal((await findPlaces(sameName, 'Hamm', 'en', { ...nearby, latitude: 51.29 }, 5))[0].latitude, 51.29);
 });
 
 test('a provider outage returns a neutral view without forwarding browser data or changing the forecast', async t => {

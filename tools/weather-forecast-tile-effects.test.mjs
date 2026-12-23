@@ -30,20 +30,21 @@ test('forecast meteors keep the same date and have separate schedules per tile',
 
 // Drive the real scene scheduler and tile renderer, replacing only the browser
 // clock, canvas and cloud worker. A worker can finish after a tile is hidden.
-async function forecastPanel(t, reduced, canPaint = true, liveWeather = false) {
+async function forecastPanel(t, reduced, canPaint = true, liveWeather = false, opening = false) {
   let next = 0, scroll = 0, painted = 0, advanced = 0, fallback = 0;
   const frames = new Map(), jobs = [];
   const timers = new Map();
   const mounted = Promise.withResolvers();
+  let updateCards;
   const motion = Object.assign(new globalThis.EventTarget(), { matches: reduced });
   const view = Object.assign(new globalThis.EventTarget(), {
-    innerWidth: 375, innerHeight: 640, matchMedia: () => motion,
+    performance: { now: () => 0 }, innerWidth: 375, innerHeight: 640, matchMedia: () => motion,
     __nikaWeatherMotionMedia: liveWeather ? Object.freeze({ matches: false }) : undefined,
     requestAnimationFrame(fn) { frames.set(++next, fn); mounted.resolve(); return next; },
     cancelAnimationFrame(id) { frames.delete(id); },
     setTimeout(fn) { timers.set(++next, fn); return next; },
     clearTimeout(id) { timers.delete(id); },
-    MutationObserver: class { observe() {} disconnect() {} },
+    MutationObserver: class { constructor(fn) { updateCards = fn; } observe() {} disconnect() {} },
   });
   const canvas = () => Object.assign(new globalThis.EventTarget(), {
     dataset: {}, clientWidth: 156, clientHeight: 94, isConnected: true,
@@ -64,6 +65,7 @@ async function forecastPanel(t, reduced, canPaint = true, liveWeather = false) {
     paint() { fallback++; return canPaint; },
   });
   const port = Object.assign(new globalThis.EventTarget(), {
+    closest: () => opening ? new globalThis.EventTarget() : null,
     getBoundingClientRect: () => ({ left: 0, top: 0, right: 375, bottom: 640 }),
   });
   const panels = Array.from({ length: 4 }, canvas);
@@ -77,7 +79,7 @@ async function forecastPanel(t, reduced, canPaint = true, liveWeather = false) {
   }));
   const dispose = mountForecastTileScenes({
     ownerDocument: doc, isConnected: true, closest: () => port, querySelectorAll: () => cards,
-    getRootNode: () => ({ host: { dataset: { weatherPerformance: 'fast' } } }),
+    getRootNode: () => ({ host: { dataset: { weatherPerformance: 'fast', weatherExpanded: String(opening) } } }),
   });
   t.after(dispose);
   // Wait for dynamic module loading without assuming a particular frame rate.
@@ -85,6 +87,7 @@ async function forecastPanel(t, reduced, canPaint = true, liveWeather = false) {
   return {
     frames, jobs, panels, view, timers, dispose,
     counts: () => ({ painted, advanced, fallback }),
+    update(index, values) { Object.assign(cards[index].dataset, values); updateCards(); },
     pan(offset) { scroll = offset; port.dispatchEvent(new Event('scroll')); },
     tick(now) {
       const callbacks = [...frames.values()];
@@ -93,6 +96,29 @@ async function forecastPanel(t, reduced, canPaint = true, liveWeather = false) {
     },
   };
 }
+
+test('a mobile sheet starts four cloud jobs before the first delayed WebKit frame', async t => {
+  const panel = await forecastPanel(t, true, true, true, true);
+  assert.equal(panel.jobs.length, 4);
+  assert.equal(panel.frames.size, 1);
+  panel.tick(17);
+  assert.equal(panel.jobs.length, 4, 'the scheduled frame must not repeat the initial dispatch');
+  panel.pan(500);
+  panel.tick(30);
+  for (const job of panel.jobs) job.ready();
+  assert.ok(panel.panels.every(c => !c.cloudReady), 'late previews must not replace hidden skies');
+  assert.equal(panel.frames.size, 0);
+});
+
+test('late cloud results cannot paint another city or changed forecast before the next frame', async t => {
+  const panel = await forecastPanel(t, true);
+  panel.tick(0);
+  panel.update(0, { forecastCloud: '45' });
+  panel.update(1, { forecastLunarContext: '1798000000000,51,12' });
+  panel.update(2, { forecastDate: '2026-12-29' });
+  for (const job of panel.jobs) job.fail();
+  assert.equal(panel.counts().fallback, 1, 'only the unchanged tile can still use its result');
+});
 
 test('all four tiles retry null contexts together without a busy frame loop or a remount', async t => {
   const panel = await forecastPanel(t, false);

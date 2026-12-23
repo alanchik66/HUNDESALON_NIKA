@@ -257,6 +257,9 @@ test('all forecast hours offer an inline icon with a lazily loaded still fallbac
   assert.match(text(strip.props.children[1]), /12 дек/);
   assert.equal(targets.at(-2)['data-hour-boundary'], undefined);
   assert.equal(targets.at(-1)['data-hour-boundary'], '');
+  assert.doesNotMatch(styles, /\[data-hour-boundary\]::before/, 'midnight is shown as a date, without a divider');
+
+  assert.doesNotMatch(styles, /\.weather-hour-ruler__day[^{]*\{[^}]*display:\s*none/, 'a narrow strip still identifies the day');
 
   const extended = Array.from({ length: 120 }, (_, i) => ({ ...entries[0], timeMs: start + i * 3600000 }));
   targets.length = illustrations.length = 0;
@@ -265,6 +268,47 @@ test('all forecast hours offer an inline icon with a lazily loaded still fallbac
   assert.ok(targets.every(hour => hour['aria-label']));
   assert.equal(illustrations.length, 21);
   assert.ok(targets[80].children && !targets[0].children);
+});
+
+test('browsing hours with arrows, drag and scroll keeps the current sky until explicit selection', () => {
+  const jsx = (type, props) => ({ type, props });
+  const React = {
+    useMemo: create => create(), useRef: current => ({ current }),
+    useState: create => [create(), () => {}],
+    useId: () => 'hours', useEffect() {}, useLayoutEffect() {},
+  };
+  const render = createWeatherHourRuler(React, { jsx, jsxs: jsx });
+  const start = Date.UTC(2026, 11, 22, 18);
+  const entries = Array.from({ length: 10 }, (_, index) => ({
+    date: index < 6 ? '2026-12-22' : '2026-12-23', timeMs: start + index * 3600000, temp_c: 3,
+  }));
+  const selected = [];
+  const row = render({ entries, initialTimeMs: start, locale: 'ru', timeZone: 'UTC',
+    onSelect: entry => selected.push(entry.timeMs) });
+  const [viewport, nav] = row.props.children[2].props.children;
+  const actions = viewport.props;
+  const strip = actions.ref.current = {
+    clientWidth: 250, scrollWidth: 500, scrollLeft: 0,
+    style: { getPropertyValue: () => '50px' },
+    firstElementChild: { children: entries.map(() => ({ getBoundingClientRect: () => ({ width: 50 }) })) },
+    scrollBy({ left }) { this.scrollLeft += left; },
+    setPointerCapture() {}, setAttribute() {}, removeAttribute() {},
+  };
+  nav.props.children[2].props.onClick();
+  assert.equal(strip.scrollLeft, 50);
+  const pointer = { pointerType: 'mouse', pointerId: 7, button: 0, buttons: 1, clientX: 180, currentTarget: strip };
+  actions.onPointerDown(pointer);
+  actions.onPointerMove({ ...pointer, clientX: 30 });
+  actions.onPointerUp(pointer);
+  actions.onScroll();
+  assert.equal(strip.scrollLeft, 200);
+  const hour = actions.children.props.children[6].props;
+  hour.onClick({ detail: 1 });
+  assert.deepEqual(selected, [], 'drag must not turn into a forecast click');
+  actions.onPointerDown(pointer);
+  actions.onPointerUp(pointer);
+  hour.onClick({ detail: 1 });
+  assert.deepEqual(selected, [entries[6].timeMs]);
 });
 
 test('a snow tile keeps its local atmospheric sample and distinguishes liquid rate from daily amount', () => {
@@ -773,6 +817,25 @@ test('all entry variants expose the same forecast calendar and hero text', async
   }
 });
 
+test('vertical gestures over the sky and details use the same scroll owner at each height', async () => {
+  const source = await readFile(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
+  const getOwner = source.match(/  function getHeaderWeatherScrollableDropdownContainer\(startNode\) \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(getOwner);
+  const body = {};
+  const panel = { clientHeight: 640, scrollHeight: 912, querySelector: key => key === '.weather-header-dropdown__body' ? body : null };
+  class Target {
+    closest(key) { return key === '.weather-header-dropdown' ? panel : null; }
+  }
+  const owner = new Function('Element', getOwner + '; return getHeaderWeatherScrollableDropdownContainer;')(Target);
+  const sky = new Target();
+  assert.equal(owner(sky), panel);
+  panel.scrollHeight = panel.clientHeight;
+  assert.equal(owner(sky), body);
+  panel.scrollHeight++;
+  assert.equal(owner(sky), body);
+  assert.equal(owner(null), null);
+});
+
 test('weather menu routes wheel events to the hour ruler and contains vertical scrolling elsewhere', async () => {
   const source = await readFile(new URL('../assets/js/site-shell.js', import.meta.url), 'utf8');
   const bind = source.match(/  function bindHeaderWeatherScrollContainment\(host\) \{[\s\S]*?\n  \}/)?.[0];
@@ -1128,18 +1191,18 @@ function solarScene(h, options) {
     solarSurfaceColorUniform: sharedColor,
     prominenceStates: [{}, {}, {}], prominenceUniform: { value: new Float32Array(12) },
     updateOpticalGeometry() {},
-    solarSpotStrengthUniform: { value: 0 },
+    solarSpotStrengthUniform: { value: 0 }, ghostStrengthUniform: { value: 0 },
     flareMesh: { material: { uniforms: { uTime: { value: 0 } } } },
   });
   scene.setGeoState(options.geoState);
   return scene;
 }
 
-test('actual solar methods use forecast noon only for colour while rotation, spots and flare keep advancing on live UTC', async () => {
+test('forecast noon controls colour and lens reflections while rotation and flare animation keep advancing on live UTC', async () => {
   const h = await solarContextHarness();
   let liveUtc = Date.parse('2026-11-04T21:39:00Z');
   const appearanceTimeMs = Date.parse('2026-11-07T11:00:00Z');
-  const geoState = { latitude: 51.2, longitude: 6.8, timeMs: liveUtc };
+  const geoState = { latitude: 51.2, longitude: 6.8, timeMs: liveUtc, sunTransmission: 1 };
   const appearances = [];
   const scene = solarScene(h, { getTimeMs: () => liveUtc, geoState: { ...geoState, appearanceTimeMs },
     onAppearanceChange: appearance => appearances.push(appearance) });
@@ -1155,6 +1218,8 @@ test('actual solar methods use forecast noon only for colour while rotation, spo
   preview.updateAnimation(preview.getTimeMs());
   assert.ok(expectedElevation > 12 && liveElevation() < 0, 'the fixture must distinguish forecast daytime from the actual night');
   assertLiveMotion();
+  assert.ok(scene.ghostStrengthUniform.value > 0 && scene.ghostStrengthUniform.value <= .075);
+  assert.equal(preview.ghostStrengthUniform.value, 0, 'night stays dark while previewing clear daytime');
   assert.equal(scene.solarColorUniform, scene.solarSurfaceColorUniform, 'rays and photosphere use the same calibrated current palette');
   assert.deepEqual(scene.solarColorUniform.value, h.surfaceColor(expectedElevation));
   assert.deepEqual(scene.solarSurfaceColorUniform.value, h.surfaceColor(expectedElevation));

@@ -94,7 +94,7 @@
           <div class="contact-item">
             <img
               src="../assets/images/icons/user.png"
-              alt="Владелец"
+              alt=""
               class="contact-icon"
             />
             <strong>Владелец:</strong>
@@ -103,7 +103,7 @@
           <div class="contact-item">
             <img
               src="../assets/images/icons/phone.png"
-              alt="Телефон"
+              alt=""
               class="contact-icon contact-icon--phone"
             />
             <strong>Телефон:</strong>
@@ -115,23 +115,23 @@
             <span class="contact-value" data-contact-fax dir="ltr" translate="no">+49 341 24892905</span>
           </div>
           <div class="contact-item">
-            <img src="../assets/images/icons/mail.png" alt="Email" class="contact-icon" />
+            <img src="../assets/images/icons/mail.png" alt="" class="contact-icon" />
             <strong>Email:</strong>
             <a class="contact-value" href="mailto:info@hundesalon-nika.com">info@hundesalon-nika.com</a>
           </div>
           <div class="contact-item">
             <img
               src="../assets/images/icons/locate.png"
-              alt="Адрес"
+              alt=""
               class="contact-icon contact-icon--location"
             />
             <strong>Адрес:</strong>
-            <span class="contact-value">Untere Eichstädtstraße 38,<br />04299 Лейпциг, Саксония, Германия</span>
+            <a class="contact-value" href="https://www.google.com/maps/search/?api=1&amp;query=Untere+Eichst%C3%A4dtstra%C3%9Fe+38%2C+04299+Leipzig" target="_blank" rel="noopener noreferrer">Untere Eichstädtstraße 38,<br />04299 Лейпциг, Саксония, Германия</a>
           </div>
           <div class="contact-item" data-visiting-hours>
             <img
               src="../assets/images/icons/clock.png"
-              alt="Часы работы"
+              alt=""
               class="contact-icon contact-icon--clock"
             />
             <strong>Часы работы:</strong>
@@ -164,7 +164,7 @@
               ></div>
             </div>
             <div class="map-actions">
-              <div class="map-actions-label">Быстрые действия</div>
+              <div class="map-actions-label">Как добраться</div>
               <a
                 class="btn-map" data-nav-pill
                 href="https://www.google.com/maps/dir/?api=1&amp;destination=HUNDESALON+NIKA%2C+Untere+Eichst%C3%A4dtstra%C3%9Fe+38%2C+04299+Leipzig&amp;travelmode=driving"
@@ -185,12 +185,48 @@
           </div>
         </div>
       </div>
-      <div class="container contact-citations" data-citation-profiles>
+      <div class="container contact-support">
+        <div class="contact-form" id="contact-form" tabindex="-1" role="region" aria-label="Форма обращения">
+          <form action="/sendmail" method="POST">
+            <h2 class="section-title">Написать нам</h2>
+            <input type="hidden" name="form_type" value="contact" />
+            <input type="hidden" name="lang" value="ru" />
+            <div class="contact-field">
+              <label class="contact-form__label" for="contact-name-ru">Ваше имя</label>
+              <input id="contact-name-ru" type="text" name="name" autocomplete="name" maxlength="160" required />
+            </div>
+            <div class="contact-field">
+              <label class="contact-form__label" for="contact-email-ru">Электронная почта</label>
+              <input id="contact-email-ru" type="email" name="email" autocomplete="email" maxlength="254" required />
+            </div>
+            <div class="contact-field">
+              <label class="contact-form__label" for="contact-phone-ru">Телефон (необязательно)</label>
+              <input id="contact-phone-ru" type="tel" name="phone" autocomplete="tel" maxlength="80" />
+            </div>
+            <div class="contact-field">
+              <label class="contact-form__label" id="contact-inquiry-label-ru" for="contact-inquiry-ru">Тема обращения</label>
+              <select id="contact-inquiry-ru" name="inquiry_type" required>
+                <option value="" selected disabled>Выберите направление</option>
+                <option value="booking">Запись на услугу</option>
+                <option value="grooming">Вопрос о груминге и уходе</option>
+                <option value="feedback">Отзыв и обратная связь</option>
+                <option value="partnership">Партнёрство и сотрудничество</option>
+                <option value="general">Общий вопрос</option>
+              </select>
+            </div>
+            <div class="contact-message">
+              <label for="contact-message-ru" class="contact-form__label">Сообщение</label>
+              <textarea id="contact-message-ru" name="message" rows="4" maxlength="2000" aria-describedby="contact-limit-ru" placeholder="Сообщение или вопрос о записи" required></textarea>
+              <small id="contact-limit-ru">До 2 000 символов</small>
+            </div>
+            <button type="submit" class="btn-neon">Отправить</button>
+          </form>
+        </div>
+        <div class="contact-citations" data-citation-profiles>
         <div class="section-block">
-          <h2 class="section-title">Официальные профили и цитирование</h2>
-          <p>Ссылайтесь на HUNDESALON NIKA через основной URL и подтверждённые профили:</p>
+          <h2 class="section-title">Официальные страницы</h2>
           <ul>
-            <li><a href="https://hundesalon-nika.com/ru/" rel="canonical">https://hundesalon-nika.com/ru/</a></li>
+            <li><a href="https://hundesalon-nika.com/ru/">Сайт салона</a></li>
             <li>
               <a href="https://www.google.com/maps/search/?api=1&query=HUNDESALON_NIKA%2C+Untere+Eichst%C3%A4dtstra%C3%9Fe+38%2C+04299+Leipzig" rel="me noopener noreferrer" target="_blank">Google Maps — HUNDESALON NIKA Leipzig</a>
             </li>
@@ -201,27 +237,6 @@
           </ul>
         </div>
       </div>
-<div class="container">
-        <div class="contact-form" id="contact-form" tabindex="-1" role="region" aria-label="Форма обращения">
-          <form action="/sendmail" method="POST">
-            <input type="hidden" name="form_type" value="contact" />
-            <input type="hidden" name="lang" value="ru" />
-            <input type="text" name="name" placeholder="Ваше имя" required />
-            <input type="email" name="email" placeholder="Email" required />
-            <input type="tel" name="phone" placeholder="Телефон" />
-            <label class="contact-form__label" for="contact-inquiry-ru">Тема обращения</label>
-            <select id="contact-inquiry-ru" name="inquiry_type" required>
-              <option value="" selected disabled>Выберите направление</option>
-              <option value="booking">Запись на услугу</option>
-              <option value="grooming">Вопрос о груминге и уходе</option>
-              <option value="feedback">Отзыв и обратная связь</option>
-              <option value="partnership">Партнёрство и сотрудничество</option>
-              <option value="general">Общий вопрос</option>
-            </select>
-            <textarea name="message" rows="3" placeholder="Сообщение или вопрос о записи" required></textarea>
-            <button type="submit" class="btn-neon">Отправить</button>
-          </form>
-        </div>
       </div>
     </section>
 

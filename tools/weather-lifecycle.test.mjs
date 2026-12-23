@@ -986,7 +986,7 @@ test('a failed location change retains old displayed weather and blocks suppleme
 
 function timerLifecycleHarness(overrides = {}) {
   const noops = Object.fromEntries([
-    'applyHeaderWeatherLocationSearchCopy', 'bindHeaderWeatherOutsideDismiss', 'bindHeaderWeatherDropdownScrollState',
+    'applyHeaderWeatherLocationSearchCopy', 'bindHeaderWeatherOutsideDismiss',
     'bindHeaderWeatherScrollContainment', 'syncHeaderWeatherToggleArrow', 'bindHeaderWeatherReadingsObserver',
     'scheduleHeaderWeatherOrbSync', 'syncHeaderWeatherCachedOrbPhase', 'stopHeaderWeatherToggleArrowAnimation', 'resetHeaderWeatherPreviewLayoutState', 'emitHeaderWeatherEvent',
     'clearHeaderWeatherOrbResources',

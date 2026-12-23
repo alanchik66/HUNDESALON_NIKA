@@ -832,7 +832,7 @@ document.addEventListener('DOMContentLoaded', () => {
       ru: 'Черновик добавлен в поле сообщения.',
       uk: 'Чернетку додано до поля повідомлення.',
       en: 'Draft added to the message field.',
-      de: 'Entwurf wurde in das Nachrichtenfeld eingefugt.',
+      de: 'Entwurf wurde in das Nachrichtenfeld eingefügt.',
     },
     failed: {
       ru: 'Не удалось создать черновик. Попробуйте снова чуть позже.',
@@ -947,6 +947,7 @@ document.addEventListener('DOMContentLoaded', () => {
           successData.delete('pet_photo');
           const successValues = Object.fromEntries(successData.entries());
           form.reset();
+          form.querySelector('select[name="inquiry_type"]')?.dispatchEvent(new Event('site-select:refresh'));
           form.dispatchEvent(
             new CustomEvent('sendmail:success', {
               bubbles: true,
@@ -1219,14 +1220,31 @@ document.addEventListener('DOMContentLoaded', () => {
 
       tools.appendChild(title);
       tools.appendChild(button);
-      messageField.insertAdjacentElement('beforebegin', tools);
-      messageField.insertAdjacentElement('afterend', status);
+      const contactMessage = messageField.closest('.contact-message');
+      let revision = 0;
+      if (contactMessage) {
+        status.setAttribute('role', 'status');
+        contactMessage.append(tools, status);
+        const discardDraft = () => {
+          revision += 1;
+          status.className = 'message-draft-status';
+          status.textContent = '';
+        };
+        messageField.addEventListener('input', discardDraft);
+        form.addEventListener('reset', discardDraft);
+      } else {
+        messageField.insertAdjacentElement('beforebegin', tools);
+        messageField.insertAdjacentElement('afterend', status);
+      }
 
       button.addEventListener('click', async () => {
         const formType = form.querySelector('input[name="form_type"]')?.value || 'contact';
         const name = form.querySelector('input[name="name"]')?.value?.trim() || '';
         const service = form.querySelector('input[name="service"]')?.value?.trim() || '';
-        const existingText = messageField.value.trim();
+        const requestedRevision = revision;
+        const original = messageField.value;
+        const existingText = original.trim();
+        const obsolete = () => contactMessage && (revision !== requestedRevision || messageField.value !== original);
 
         status.className = 'message-draft-status message-draft-status--loading';
         status.textContent = messageDraftCopy.loading[pageLang] ?? messageDraftCopy.loading.de;
@@ -1243,8 +1261,9 @@ document.addEventListener('DOMContentLoaded', () => {
             },
           });
 
+          if (obsolete()) return;
           const draftText = normalizeDraftMessage(payload?.choices?.[0]?.message?.content);
-          if (!draftText) {
+          if (!draftText || (contactMessage && messageField.maxLength > 0 && draftText.length > messageField.maxLength)) {
             throw new Error('Draft response is empty');
           }
 
@@ -1252,6 +1271,7 @@ document.addEventListener('DOMContentLoaded', () => {
           status.className = 'message-draft-status message-draft-status--success';
           status.textContent = messageDraftCopy.done[pageLang] ?? messageDraftCopy.done.de;
         } catch (error) {
+          if (obsolete()) return;
           status.className = 'message-draft-status message-draft-status--error';
           status.textContent =
             error?.message === 'LOCAL_CF_DEV_REQUIRED'

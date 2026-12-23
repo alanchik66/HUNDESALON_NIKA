@@ -67,6 +67,23 @@ test('adds security headers to Function responses without changing API or CORS h
   }
 });
 
+test('only the contact map frame may render the Google Maps share embed', async () => {
+  for (const path of ['/assets/frames/contact-map', '/assets/frames/contact-map.html', '/ru/kontakty', '/assets/frames/contact-map-other']) {
+    const response = await onRequest({
+      request: new Request('https://hundesalon-nika.com' + path),
+      next: async () => new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } }),
+    });
+    const policy = response.headers.get('Content-Security-Policy');
+    const frames = policy.split(';').map(directive => directive.trim()).find(directive => directive.startsWith('frame-src '));
+    if (path.endsWith('contact-map') || path.endsWith('contact-map.html')) {
+      assert.equal(frames, "frame-src 'self' https://www.google.com/maps/embed");
+    } else {
+      assert.doesNotMatch(frames, /google\.com/);
+    }
+    assert.ok(policy.includes("frame-ancestors 'self'"));
+  }
+});
+
 test('static and Function HTML CSP allow only approved frames without broadening script execution', async () => {
   const staticHeaders = parseWildcardSecurityHeaders(await readFile(new URL('../_headers', import.meta.url), 'utf8'));
   const response = await onRequest({

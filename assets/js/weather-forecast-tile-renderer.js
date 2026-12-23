@@ -767,14 +767,20 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
     return false;
   }
 
-  function cancelCloudJob(canvas) {
+  function cancelCloudJob(canvas, preserveFrame = false) {
     stopIce(canvas);
     removeMeteor(canvas);
     queuedCanvases.delete(canvas);
     cloudPainter?.cancel?.(canvas);
     const layer = scenes.get(canvas)?.cloudLayer;
     if (layer && !layer.ready) layer.paintedAt = undefined;
+    if (preserveFrame && layer?.ready && layer.compositor && layer.canvas.dataset.weatherCloudPlayback === 'native') {
+      if (!layer.paused) layer.compositor.pause();
+      layer.paused = true;
+      return;
+    }
     if (nativeTiles.delete(canvas)) {
+      layer.paused = false;
       layer.compositor.reset();
       layer.compositor.viewport.remove();
       layer.compositor = null;
@@ -807,6 +813,14 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
     return true;
   }
 
+  function sameForecast(scene, tile) {
+    return scene && scene.kind === tile.kind && scene.period === tile.period && scene.seed === tile.seed &&
+      scene.reportedCover === tile.cover && scene.reportedLayers === (tile.cloudLayersKey ?? tile.cloudLayers) &&
+      scene.reportedWindLayers === (tile.cloudWindLayersKey ?? tile.cloudWindLayers) &&
+      scene.hailMm === tile.hailMm && scene.precipitationRate === tile.precipitationRate &&
+      scene.precipitationForm === tile.precipitationForm;
+  }
+
   function queueCloudLayer(tile, scene, light, gentle, cloudSeconds) {
     const { canvas } = tile;
     const { width, height } = canvas;
@@ -816,6 +830,13 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
     const canCompose = canvas.parentElement && canvas.before && procedural.compositor;
     const direct = !canCompose && scene.appearance.stratus === 1 && separate;
     const layer = scene.cloudLayer ??= { canvas: direct ? canvas : doc.createElement('canvas'), ready: false };
+    if (layer.paused) {
+      if (layer.light !== light || layer.width !== width || layer.height !== height) cancelCloudJob(canvas);
+      else {
+        layer.compositor.resume();
+        layer.paused = false;
+      }
+    }
     const buffer = layer.canvas;
     if (layer.width !== width || layer.height !== height) {
       cancelCloudJob(canvas);
@@ -856,16 +877,16 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
     const wasConnected = canvas.isConnected;
     const latest = Object.assign(pending ?? {}, { tile, light, gentle, cloudSeconds, requestedAt, retryAt: null });
     queuedCanvases.set(canvas, latest);
+    // A tile can receive another forecast between job dispatch and the
+    // worker's reply, before the next animation frame resets its scene.
+    const current = () => !disposed && !doc.hidden && scenes.get(canvas) === scene &&
+      (!wasConnected || canvas.isConnected) && latest.tile.visible !== false &&
+      canvas.width === width && canvas.height === height &&
+      latest.tile.lunarContext === scene.astronomyKey && sameForecast(scene, latest.tile);
     cloudPainter.schedule(canvas, () => {
       if (queuedCanvases.get(canvas) !== latest) return;
       queuedCanvases.delete(canvas);
-      if (disposed || doc.hidden || scenes.get(canvas) !== scene ||
-          (wasConnected && !canvas.isConnected) || latest.tile.visible === false ||
-          canvas.width !== width || canvas.height !== height ||
-          latest.tile.kind !== scene.kind || latest.tile.period !== scene.period || latest.tile.seed !== scene.seed ||
-          latest.tile.lunarContext !== scene.astronomyKey ||
-          (latest.tile.cloudLayersKey ?? latest.tile.cloudLayers) !== scene.reportedLayers ||
-          (latest.tile.cloudWindLayersKey ?? latest.tile.cloudWindLayers) !== scene.reportedWindLayers) return;
+      if (!current()) return;
       layer.paintedAt = latest.cloudSeconds;
       if (!latest.gentle) {
         cloud.advanceCloudLayerFlow(scene.flow, latest.cloudSeconds - scene.firstCloudFrame,
@@ -895,14 +916,17 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
           const finish = prepared => {
             if (queuedCanvases.get(canvas) !== latest) return;
             queuedCanvases.delete(canvas);
-            if (disposed || doc.hidden || scenes.get(canvas) !== scene ||
-                (wasConnected && !canvas.isConnected) || latest.tile.visible === false ||
-                canvas.width !== width || canvas.height !== height) return;
+            if (!current()) return;
             try { layer.ready = prepared || Boolean(cloudPainter.paint(context, width, height, options)); }
             catch { layer.ready = false; }
             layer.light = latest.light;
             layer.dirty = true;
-            if (layer.ready) onArtworkReady?.();
+            // The worker has already painted the native planes. Mount them
+            // now instead of presenting the bare sky for one more slow frame.
+            if (layer.ready && !scene.particles.length && scene.kind !== 'storm' &&
+                layer.compositor && showTilePlanes(canvas, scene, contexts.get(canvas))) {
+              canvas.toggleAttribute('data-forecast-cloud-ready', true);
+            } else if (layer.ready) onArtworkReady?.();
           };
           if (cloudPainter.prepare(canvas, context, width, height, options, () => finish(true),
             latest.gentle ? () => finish(false) : undefined)) return;
@@ -918,7 +942,7 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
       // A stopped reduced-motion surface and an initial/failing cloud frame
       // need one foreground repaint to present the new result, not a new loop.
       if (wasReady !== layer.ready || (latest.gentle && layer.ready)) onArtworkReady?.();
-    }, { firstFrame: !layer.ready });
+    }, { firstFrame: !layer.ready, workerPreview: true });
   }
 
   function createFlakeSprite(shape) {
@@ -1012,10 +1036,7 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
       }
       if (context.isContextLost?.()) return false;
       let scene = scenes.get(canvas);
-      if (!scene || scene.kind !== kind || scene.period !== tile.period || scene.seed !== tile.seed || scene.reportedCover !== tile.cover ||
-        scene.reportedLayers !== (tile.cloudLayersKey ?? tile.cloudLayers) ||
-        scene.reportedWindLayers !== (tile.cloudWindLayersKey ?? tile.cloudWindLayers) ||
-        scene.hailMm !== tile.hailMm || scene.precipitationRate !== tile.precipitationRate || scene.precipitationForm !== tile.precipitationForm) {
+      if (!sameForecast(scene, tile)) {
         const previous = scene;
         cancelCloudJob(canvas);
         canvas.removeAttribute('data-forecast-cloud-ready');
@@ -1075,6 +1096,7 @@ export async function createForecastTileRenderer(doc, onArtworkReady, mountIce) 
         context.clearRect(0, 0, width, height);
         context.imageSmoothingQuality = 'high';
         if (scene.astronomyKey !== tile.lunarContext) {
+          if (scene.cloudLayer) cancelCloudJob(canvas);
           scene.astronomyKey = tile.lunarContext;
           const coordinates = tile.lunarContext?.split(',').map(Number) ?? [];
           const valid = coordinates.length === 3 && coordinates.every(Number.isFinite);

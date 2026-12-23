@@ -1277,7 +1277,7 @@ function createProfileQueue(view, onFailure, fallback, gpu) {
 
 /** Only one synchronous draw per frame. Cheap worker submissions can share it. */
 export function createCloudPaintQueue(view, onFrame = (timestamp, callback) => { callback(timestamp); }) {
-  const jobs = new Map();
+  const jobs = new Map(), submissions = new Map();
   let draining = false;
   let scheduled = null, firstPaintTimer = null;
   function clearFirstPaintTimer() {
@@ -1330,10 +1330,26 @@ export function createCloudPaintQueue(view, onFrame = (timestamp, callback) => {
   }
   return {
     schedule(owner, callback, options) {
+      // Only dispatch the first off-thread texture here. A slow animation
+      // frame may spend its entire budget painting one hourly SVG icon.
+      // Keep clicks in this task coalesced and let cancellation win.
+      if (options?.firstFrame && options.workerPreview && view.queueMicrotask) {
+        jobs.delete(owner);
+        if (!submissions.has(owner)) view.queueMicrotask(() => {
+          const submit = submissions.get(owner);
+          if (!submit) return;
+          submissions.delete(owner);
+          onFrame(view.performance?.now() ?? Date.now(), submit, jobs.size > 0, false, owner);
+        });
+        submissions.set(owner, callback);
+        return;
+      }
+      submissions.delete(owner);
       jobs.set(owner, { callback, firstFrame: options?.firstFrame === true });
       requestFrame();
     },
     cancel(owner) {
+      submissions.delete(owner);
       jobs.delete(owner);
       if (firstPaintTimer !== null && !initialJob()) clearFirstPaintTimer();
       if (!jobs.size && scheduled !== null) {
@@ -1360,7 +1376,7 @@ function transport(input, vector) {
 // Keep the glass on the stationary viewport. Only new density samples are
 // uploaded to the two planes. Wind and the crossfade run on the browser's
 // animation timeline even while the next sample is still being calculated.
-export function createCloudCompositor(canvas, context, solid, skyBuffer) {
+export function createCloudCompositor(canvas, context, solid, skyBuffer, onSurfaceChange) {
   const document = canvas.ownerDocument, view = document?.defaultView;
   if (!canvas.animate || !document?.timeline || !view?.performance?.now ||
       (!solid && !view.CSS?.supports?.('mix-blend-mode', 'plus-lighter'))) return null;
@@ -1419,6 +1435,7 @@ export function createCloudCompositor(canvas, context, solid, skyBuffer) {
     } else {
       delete canvas.dataset.weatherCloudPlayback;
       last = null;
+      onSurfaceChange?.(false);
     }
   }
   // Listen on the viewport. A forecast canvas can be reused by a new
@@ -1428,6 +1445,7 @@ export function createCloudCompositor(canvas, context, solid, skyBuffer) {
     if (!plane || disabled) return;
     plane.lost = event.type === 'contextlost';
     if (plane.lost) discard(plane);
+    else if (!active && usable(plane)) onSurfaceChange?.(true);
   }
   viewport.addEventListener?.('contextlost', contextChange, true);
   viewport.addEventListener?.('contextrestored', contextChange, true);

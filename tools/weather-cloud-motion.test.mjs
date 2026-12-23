@@ -192,6 +192,55 @@ test('timed out cloud work yields between strips, publishes only complete images
   local.cancel(canvas);
 });
 
+test('menu and tile worker previews reach the worker before a delayed WebKit frame, with one ticket per surface', () => {
+  const microtasks = [], frames = new Map(), timers = new Map(), sent = [];
+  let worker, timer = 0, icon = 0;
+  const view = {
+    Worker: class {
+      constructor() { worker = this; }
+      postMessage(data) { sent.push(data.width); }
+      terminate() {}
+    },
+    performance: { now: () => 10 },
+    queueMicrotask(fn) { microtasks.push(fn); },
+    requestAnimationFrame(fn) { frames.set(++timer, fn); return timer; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    setTimeout(fn, delay) { timers.set(++timer, { fn, delay }); return timer; },
+    clearTimeout(id) { timers.delete(id); },
+  };
+  const doc = { defaultView: view, createElement: () => ({ addEventListener() {} }) };
+  const painter = getProceduralCloudPainter(doc);
+  const surface = width => ({ width, height: 165, dataset: {} });
+  const hero = surface(712), tile = surface(314), closed = surface(100);
+  const request = (canvas, variant) => {
+    const context = { canvas, drawImage() {} };
+    painter.schedule(canvas, () => {
+      painter.prepare(canvas, context, canvas.width, canvas.height, {
+        preview: true, variant, appearance: { condition: 'broken', coverage: 75 },
+      }, () => {});
+    }, { firstFrame: true, workerPreview: true });
+  };
+  const hourly = {};
+  painter.schedule(hourly, () => icon++, { firstFrame: true });
+  painter.schedule(hero, () => assert.fail('superseded preview'), { firstFrame: true, workerPreview: true });
+  request(hero, 'menu');
+  request(tile, 'tile');
+  request(closed, 'tile');
+  painter.cancel(closed);
+  assert.equal(microtasks.length, 3);
+  while (microtasks.length) microtasks.shift()();
+  assert.deepEqual(sent, [712]);
+  assert.equal(icon, 0, 'icons stay on the normal frame queue');
+  assert.equal(frames.size, 1);
+  const finish = () => worker.onmessage({ data: { result: { bitmap: { height: 165, close() {} } } } });
+  finish();
+  finish();
+  assert.deepEqual(sent, [712, 314]);
+  assert.equal(tile.dataset.weatherCloudEngine, 'profile');
+  painter.cancel(hourly);
+  assert.equal(frames.size, 0);
+});
+
 test('the first Retina menu and its tiles can use worker WebGL without a synchronous preview', () => {
   const timers = new Map(), frames = [], draws = [];
   let worker, timerId = 0, ready = 0;
@@ -1952,10 +2001,11 @@ test('a still cloud deck follows a resized forecast opening inside a fixed panel
   } finally { controller.dispose(); }
 });
 
-test('closing the header curtain never adds its travel to the cloud ceiling', () => {
+test('closing the curtain and handing off clouds preserve the header ceiling geometry and mask', () => {
   for (const cover of [85, 100]) {
     const f = fixture();
     const flags = new Set(), style = new Map();
+    const attributes = new Set();
     const rect = top => ({ left: 0, top, width: 393, height: 185 });
     const header = { getBoundingClientRect: () => rect(0) };
     const host = {
@@ -1976,7 +2026,7 @@ test('closing the header curtain never adds its travel to the cloud ceiling', ()
     Object.assign(f.container, {
       closest: selector => selector === '.weather-header-preview' ? preview : null,
       getRootNode: () => ({ host }), getBoundingClientRect: () => rect(-31.5 - travel),
-      appendChild() {}, setAttribute() {}, removeAttribute() {},
+      appendChild() {}, setAttribute: key => attributes.add(key), removeAttribute: key => attributes.delete(key),
     });
     const renderer = {
       getProceduralCloudPainter: () => ({
@@ -2010,7 +2060,17 @@ test('closing the header curtain never adds its travel to the cloud ceiling', ()
     assert.equal(flags.has('data-weather-opaque-sky'), false);
     reveal();
     assert.equal(flags.has('data-weather-opaque-sky'), cover === 100);
-    controller.dispose();
+    controller.dispose({ preserveFrame: true });
+    const next = cloud.createProceduralCloudMotion(f.container, cloudy(cover === 100 ? 85 : 100), renderer);
+    assert.ok(attributes.has('data-cloud-handoff'));
+    assert.ok(attributes.has('data-weather-cloud-procedural-ready'), 'keep the visible ceiling mask during handoff');
+    assert.equal(flags.has('data-weather-opaque-sky'), cover === 100, 'keep showing the painted state');
+    reveal();
+    assert.equal(attributes.has('data-cloud-handoff'), false);
+    assert.ok(attributes.has('data-weather-cloud-procedural-ready'));
+    assert.equal(flags.has('data-weather-opaque-sky'), cover !== 100);
+    next.dispose();
+    assert.equal(attributes.has('data-weather-cloud-procedural-ready'), false);
     assert.equal(flags.size, 0);
     assert.equal(f.frames.size, 0);
   }
@@ -2439,7 +2499,7 @@ test('playback retains native-size worker images only until replacement or cance
   assert.deepEqual(closed, [.4, .2, .6]);
 });
 
-function nativePlanes(solid, supported = true) {
+function nativePlanes(solid, supported = true, onSurfaceChange) {
   let now = 0, draws = 0;
   const calls = [];
   const doc = {
@@ -2472,7 +2532,7 @@ function nativePlanes(solid, supported = true) {
     },
   };
   const canvas = doc.createElement();
-  const compositor = createCloudCompositor(canvas, canvas.getContext('2d'), solid);
+  const compositor = createCloudCompositor(canvas, canvas.getContext('2d'), solid, null, onSurfaceChange);
   function paint(time, age = 0, rate = [0.02, -0.01, 0, 0, 0, 0]) {
     now = time;
     const input = { stratus: Number(solid), cover: [1, 0, 0], rate };
@@ -2480,6 +2540,28 @@ function nativePlanes(solid, supported = true) {
   }
   return { compositor, canvas, calls, paint, draws: () => draws };
 }
+
+test('losing both cloud planes reveals fallback and schedules a first paint on restoration', () => {
+  const events = [];
+  const { compositor, paint, draws } = nativePlanes(false, true, available => {
+    events.push(available);
+    if (available) paint(900);
+  });
+  const { viewport } = compositor;
+  const [front, back] = viewport.planes;
+  paint(0);
+  paint(300);
+  viewport.contextlost({ type: 'contextlost', target: back });
+  assert.deepEqual(events, [], 'still has the first cloud texture');
+  viewport.contextlost({ type: 'contextlost', target: front });
+  assert.deepEqual(events, [false]);
+  viewport.contextrestored({ type: 'contextrestored', target: back });
+  assert.deepEqual(events, [false, true]);
+  assert.equal(draws(), 3);
+  assert.equal(back.style.opacity, '1');
+  viewport.contextrestored({ type: 'contextrestored', target: front });
+  assert.equal(draws(), 3);
+});
 
 test('a lost cloud canvas cannot erase a healthy plane or permanently disable native motion', () => {
   for (const solid of [true, false]) {

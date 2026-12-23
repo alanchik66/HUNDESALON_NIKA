@@ -9,12 +9,15 @@
   const SALON_MARKER_ICON_URL = '/assets/images/icons/locate.png';
   const CONFIG_TIMEOUT_MS = 5000;
   const GOOGLE_MAPS_TIMEOUT_MS = 15000;
+  // A working 3D renderer can stream buildings well past the SDK deadline.
+  const GOOGLE_SCENE_TIMEOUT_MS = 35000;
   const FRAME_CHANNEL = 'nika-contact-map';
   const FRAME_VERSION = 1;
   const FRAME_ORIGIN = location.origin;
   const IS_RENDER_FRAME = document.documentElement.hasAttribute('data-contact-map-frame');
-  const IS_PHONE_PREVIEW = location.hostname === 'preview.hundesalon-nika.com';
-  const IS_STREET_RENDERER = IS_PHONE_PREVIEW && new URL(location.href).searchParams.get('view') === 'street';
+  const IS_EMBED_RENDERER = new URL(location.href).searchParams.get('view') === 'embed';
+  // Official share link for the salon, also used by the static development server.
+  const SALON_EMBED = 'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d2493.491485011471!2d12.416506!3d51.320479299999995!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x47a6f85543c58611%3A0xaa62bd667105c0d7!2su.%20Eichst%C3%A4dtstra%C3%9Fe%2038%2C%2004299%20Leipzig!5e0!3m2!1sru!2sde!4v1793991952673!5m2!1sru!2sde';
   const scriptVersion = new URL(document.currentScript?.src || '/assets/js/contact-map.js', location.href).searchParams.get('v');
   let googleMapsPromise;
 
@@ -25,7 +28,6 @@
       zoomIn: 'Vergrößern',
       zoomOut: 'Verkleinern',
       streetView: 'Street View öffnen',
-      open3d: '3D-Karte öffnen',
       unavailable: 'Google Maps ist vorübergehend nicht verfügbar.',
     },
     en: {
@@ -34,7 +36,6 @@
       zoomIn: 'Zoom in',
       zoomOut: 'Zoom out',
       streetView: 'Open Street View',
-      open3d: 'Open 3D map',
       unavailable: 'Google Maps is temporarily unavailable.',
     },
     ru: {
@@ -43,7 +44,6 @@
       zoomIn: 'Приблизить',
       zoomOut: 'Отдалить',
       streetView: 'Открыть просмотр улиц',
-      open3d: 'Открыть 3D-карту',
       unavailable: 'Google Карты временно недоступны.',
     },
     uk: {
@@ -52,7 +52,6 @@
       zoomIn: 'Наблизити',
       zoomOut: 'Віддалити',
       streetView: 'Відкрити перегляд вулиць',
-      open3d: 'Відкрити 3D-карту',
       unavailable: 'Google Карти тимчасово недоступні.',
     },
   };
@@ -187,12 +186,19 @@
         clearTimeout(timeoutId);
       }
     };
+    const temporaryFailure = error => error.retryable === true || error.name === 'AbortError' || error instanceof TypeError;
     let payload;
     try {
       payload = await requestConfig();
     } catch (error) {
-      if (error.retryable === false) throw error;
-      payload = await requestConfig();
+      if (!temporaryFailure(error)) throw error;
+      try {
+        payload = await requestConfig();
+      } catch (retryError) {
+        if (!temporaryFailure(retryError)) throw retryError;
+        // Only a transient outage can use the fixed Google address without config.
+        return { apiKey: '', embedUrl: '' };
+      }
     }
     let embedUrl = '';
     if (typeof payload.embedUrl === 'string') {
@@ -206,6 +212,7 @@
         // Ignore malformed configuration instead of embedding an arbitrary URL.
       }
     }
+    if (payload.embedUrl && !embedUrl) throw new Error('Invalid map embed URL');
     return {
       apiKey: payload.enabled && typeof payload.apiKey === 'string' ? payload.apiKey.trim() : '',
       embedUrl,
@@ -541,10 +548,19 @@
       `<img class="contact-map-google-pin-image" src="${SALON_MARKER_ICON_URL}" alt="" width="64" height="64">`;
     marker.append(markerVisual);
     map.append(marker);
-    if (IS_PHONE_PREVIEW) {
-      map.addEventListener('gmp-error', window.gm_authFailure, { once: true });
-    }
+    map.addEventListener('gmp-error', window.gm_authFailure, { once: true });
+    const firstScene = new Promise(resolve => {
+      const onSteady = event => {
+        if (!event.isSteady) return;
+        map.removeEventListener('gmp-steadychange', onSteady);
+        resolve();
+      };
+      map.addEventListener('gmp-steadychange', onSteady);
+    });
     renderLease.setRenderer(map);
+    window.parent.postMessage(message('rendering'), FRAME_ORIGIN);
+    // The parent owns the visible-time watchdog and replaces a stalled frame.
+    await firstScene;
     element.dataset.mapReady = '1';
     element.dataset.mapProvider = 'google';
     element.dataset.mapMode = 'hybrid';
@@ -672,65 +688,26 @@
   }
 
   async function initializeRenderer(element, onLease) {
-    if (IS_STREET_RENDERER) {
-      const stylesheet = document.createElement('link');
-      stylesheet.rel = 'stylesheet';
-      stylesheet.href = '/assets/vendor/leaflet/1.9.4/leaflet.css';
-      document.head.appendChild(stylesheet);
-      await import('/assets/vendor/leaflet/1.9.4/leaflet.js');
-      const L = window.L;
-      const container = document.createElement('div');
-      element.replaceChildren(container);
-      const center = [Number(element.dataset.lat), Number(element.dataset.lng)];
-      const map = L.map(container, { scrollWheelZoom: false, zoomControl: false }).setView(center, Number(element.dataset.zoom));
-      const ui = MAP_UI_LABELS[getMapLanguage()];
-      L.control.zoom({ zoomInTitle: ui.zoomIn, zoomOutTitle: ui.zoomOut }).addTo(map);
-      map.attributionControl.setPrefix(false).setPosition('topleft');
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>',
-      }).addTo(map);
-      L.marker(center, {
-        title: 'HUNDESALON NIKA',
-        alt: 'HUNDESALON NIKA',
-        icon: L.icon({ iconUrl: SALON_MARKER_ICON_URL, iconSize: [56, 56], iconAnchor: [28, 56] }),
-      }).addTo(map).bindTooltip('HUNDESALON NIKA', { permanent: true, direction: 'top', offset: [0, -50] });
-      element.dataset.mapReady = '1';
-      element.dataset.mapProvider = 'openstreetmap';
-      element.dataset.mapMode = 'roadmap';
-      return { provider: 'openstreetmap', mode: 'roadmap', api: null };
-    }
-    if (IS_PHONE_PREVIEW) {
-      window.gm_authFailure = () => window.parent.postMessage(message('google-failed'), FRAME_ORIGIN);
-    }
-    let config = { apiKey: '', embedUrl: '' };
-    try {
-      config = await getGoogleMapsConfig();
-    } catch {
-      // The public configuration endpoint may be temporarily unavailable.
-    }
-
-      if (config.embedUrl) {
-        try {
-          await initGoogleEmbed(element, config.embedUrl);
-          return { provider: 'google-embed', mode: 'roadmap', api: null };
-        } catch {
-          // Fall through to the configured API or the localized unavailable state.
-        }
+    // Replace a failed SDK in a fresh document. A late authorization error
+    // must not erase the working Google embed or trigger a reload loop.
+    window.gm_authFailure = () => window.parent.postMessage(message('google-failed'), FRAME_ORIGIN);
+    const config = IS_EMBED_RENDERER ? {} : await getGoogleMapsConfig();
+    if (config.apiKey) {
+      const lease = createMapRenderLease(element, { isolated: true });
+      onLease(lease);
+      try {
+        const api = await initGoogleMap(element, config.apiKey, lease);
+        if (api) return { provider: 'google', mode: 'hybrid', api };
+      } catch {
+        // A blocked SDK or unsupported renderer must not leave the page blank.
       }
-      if (config.apiKey) {
-        const renderLease = createMapRenderLease(element, { isolated: true });
-        onLease(renderLease);
-        try {
-          const api = await initGoogleMap(element, config.apiKey, renderLease);
-          if (api) return { provider: 'google', mode: 'hybrid', api };
-        } catch {
-          // Continue to the localized Google Maps unavailable state below.
-        }
-        renderLease.dispose();
-      }
-      showMapUnavailable(element);
-      return { provider: 'unavailable', mode: null, api: null };
+      lease.dispose();
+      window.gm_authFailure();
+      return null;
+    }
+    const url = config.embedUrl || SALON_EMBED.replaceAll('!1sru!', '!1s' + getMapLanguage() + '!');
+    await initGoogleEmbed(element, url);
+    return { provider: 'google-embed', mode: 'roadmap', api: null };
   }
 
   const message = (type, payload = {}) => ({ channel: FRAME_CHANNEL, version: FRAME_VERSION, type, ...payload });
@@ -745,7 +722,7 @@
     let session;
     let commands = Promise.resolve();
     const send = (type, data) => window.parent.postMessage(message(type, data), FRAME_ORIGIN);
-    const reportReady = (provider, mode) => send('ready', { provider, mode, street: IS_STREET_RENDERER });
+    const reportReady = (provider, mode) => send('ready', { provider, mode, fallback: IS_EMBED_RENDERER });
     const receive = event => {
       if (event.origin !== FRAME_ORIGIN || event.source !== window.parent || !isMessage(event.data)) return;
       const data = event.data;
@@ -767,6 +744,7 @@
           mapModeControlLabel: attributes.modeControlLabel, mapHybridLabel: attributes.hybridLabel, mapRoadmapLabel: attributes.roadmapLabel });
         element.setAttribute('aria-label', attributes.label);
         void initializeRenderer(element, nextLease => { lease = nextLease; lease.setActive(visible); }).then(result => {
+          if (!result) return;
           session = result;
           lease?.setActive(visible);
           reportReady(result.provider, result.mode);
@@ -794,8 +772,9 @@
     const url = new URL('/assets/frames/contact-map.html', location.href);
     if (scriptVersion) url.searchParams.set('v', scriptVersion);
     let ready = false;
-    let streetPreview = false;
-    let previewTimer;
+    let embedFallback = false;
+    let renderTimer;
+    let rendering = false;
     let disposed = false;
     let visible = false;
     let lastVisibility;
@@ -803,15 +782,24 @@
     const pending = new Map();
     const send = (type, payload) => { if (!disposed) frame.contentWindow?.postMessage(message(type, payload), FRAME_ORIGIN); };
     const currentTheme = () => document.body.classList.contains('light');
+    function watchRenderer() {
+      clearTimeout(renderTimer);
+      if (disposed || !visible || ready) return;
+      if (embedFallback) {
+        renderTimer = setTimeout(() => {
+          lease.dispose();
+          showMapUnavailable(element);
+        }, GOOGLE_MAPS_TIMEOUT_MS + CONFIG_TIMEOUT_MS);
+      } else {
+        renderTimer = setTimeout(openGoogleEmbed, rendering ? GOOGLE_SCENE_TIMEOUT_MS : GOOGLE_MAPS_TIMEOUT_MS);
+      }
+    }
     const syncVisibility = nextVisible => {
       visible = nextVisible;
       const state = `${visible}:${currentTheme()}`;
       if (state === lastVisibility) return;
       lastVisibility = state;
-      clearTimeout(previewTimer);
-      if (IS_PHONE_PREVIEW && visible && !ready && !streetPreview) {
-        previewTimer = setTimeout(openStreetPreview, GOOGLE_MAPS_TIMEOUT_MS);
-      }
+      watchRenderer();
       send('visibility', { visible, light: currentTheme() });
     };
     const attributes = { lat: element.dataset.lat || '', lng: element.dataset.lng || '', zoom: element.dataset.zoom || '17',
@@ -820,50 +808,47 @@
     const initialize = () => send('init', { locale: getMapLanguage(), attributes, visible, light: currentTheme() });
     let resolveReady;
     const readyPromise = new Promise(resolve => { resolveReady = resolve; });
-    function openStreetPreview() {
-      if (disposed || streetPreview) return;
-      streetPreview = true;
+    function openGoogleEmbed() {
+      if (disposed || embedFallback) return;
+      embedFallback = true;
       ready = false;
-      clearTimeout(previewTimer);
-      resolveReady('openstreetmap');
+      clearTimeout(renderTimer);
       const viewport = element.closest('.map-viewport');
       viewport.querySelector('.contact-map-controls')?.remove();
       viewport.querySelector('.map-mode-controls')?.remove();
       for (const request of pending.values()) { clearTimeout(request.timer); request.reject(new Error('Map renderer changed')); }
       pending.clear();
-      const link = document.createElement('a');
-      link.className = 'map-mode-controls contact-map-3d-link';
-      link.textContent = MAP_UI_LABELS[getMapLanguage()].open3d;
-      link.href = `https://hundesalon-nika.com/${getMapLanguage()}/kontakty`;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      viewport.appendChild(link);
       delete element.dataset.mapReady;
       delete element.dataset.mapMode;
       element.dataset.mapProvider = 'loading';
-      url.searchParams.set('view', 'street');
+      url.searchParams.set('view', 'embed');
       frame.contentWindow.location.replace(url.href);
+      watchRenderer();
     }
     const receive = event => {
       if (event.origin !== FRAME_ORIGIN || event.source !== frame.contentWindow || !isMessage(event.data)) return;
       const data = event.data;
       // A replaced frame can still deliver a queued message from its previous document.
-      if (data.type === 'ready' && data.street !== streetPreview) return;
-      if (IS_PHONE_PREVIEW && !streetPreview && (data.type === 'google-failed' ||
-        (data.type === 'ready' && data.provider === 'unavailable' && data.mode === null))) {
-        openStreetPreview();
+      if (data.type === 'ready' && data.fallback !== embedFallback) return;
+      if (!embedFallback && !rendering && !ready && data.type === 'rendering') {
+        rendering = true;
+        watchRenderer();
         return;
       }
-      const providers = streetPreview ? ['openstreetmap', 'unavailable'] : ['google', 'google-embed', 'unavailable'];
+      if (!embedFallback && data.type === 'google-failed') {
+        openGoogleEmbed();
+        return;
+      }
+      const providers = embedFallback ? ['google-embed', 'unavailable'] : ['google', 'google-embed', 'unavailable'];
       if (data.type === 'ready' && !ready && providers.includes(data.provider)
         && (data.provider === 'unavailable' ? data.mode === null : isMode(data.mode))) {
         ready = true;
-        clearTimeout(previewTimer);
+        clearTimeout(renderTimer);
         element.dataset.mapReady = '1';
         element.dataset.mapProvider = data.provider;
         if (data.mode) element.dataset.mapMode = data.mode;
         resolveReady(data.provider);
-      } else if (!streetPreview && data.type === 'result' && Number.isSafeInteger(data.id) && typeof data.ok === 'boolean' && isMode(data.mode)) {
+      } else if (!embedFallback && data.type === 'result' && Number.isSafeInteger(data.id) && typeof data.ok === 'boolean' && isMode(data.mode)) {
         // A throttled tab can deliver a valid reply after the local timeout.
         if (data.id > 0 && data.id <= nextId) reflectMapMode(element, data.mode);
         const request = pending.get(data.id);
@@ -876,7 +861,7 @@
     };
     const lease = createMapRenderLease(element, { onVisibility: syncVisibility, onDispose: () => {
       disposed = true;
-      clearTimeout(previewTimer);
+      clearTimeout(renderTimer);
       resolveReady(null);
       window.removeEventListener('message', receive);
       frame.removeEventListener('load', initialize);
@@ -889,8 +874,8 @@
     element.replaceChildren(frame);
     lease.setRenderer(frame);
     try {
-      const provider = await withTimeout(readyPromise, CONFIG_TIMEOUT_MS * 2 + GOOGLE_MAPS_TIMEOUT_MS * 2, 'Map frame timed out');
-      if (disposed || streetPreview || provider !== 'google') return;
+      const provider = await readyPromise;
+      if (disposed || embedFallback || provider !== 'google') return;
       addGoogleMapControls(element, (command, mode) => new Promise((resolve, reject) => {
         if (disposed || pending.size >= 16) { reject(new Error('Map control unavailable')); return; }
         const id = ++nextId;
@@ -900,7 +885,6 @@
       }));
     } catch {
       if (disposed) return;
-      if (IS_PHONE_PREVIEW) { openStreetPreview(); return; }
       lease.dispose();
       showMapUnavailable(element);
     }
