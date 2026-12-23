@@ -10,8 +10,29 @@ import { COPY_ENTRIES } from './lib/production-build-inputs.mjs';
 import { stampWeatherModuleReferences, stampWeatherRuntimeVersions } from './lib/weather-asset-versions.mjs';
 import { deployedModulePaths } from '../3d-weather-codrops-main/scripts/module-source.mjs';
 import { transformSync } from 'esbuild';
-import { stripLocalDevRefreshBootstrap } from './lib/production-dev-refresh.mjs';
+import { preparePageRefresh, stripLocalDevRefreshBootstrap } from './lib/production-dev-refresh.mjs';
 import { startStaticTestServer } from './lib/static-test-server.mjs';
+
+test('standalone pages use the build watcher only in preview and retain their original source watcher', () => {
+  const previewVersion = '20261219-prod-abcdef123456-10000001';
+  const dev = '<script defer src="/assets/js/local-dev-refresh.js"></script>';
+  const watcher = '<script defer src="/__preview_build_refresh.js"></script>';
+  for (const file of ['index.html', '404.html', 'telegram-menu.html']) {
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    assert.ok(source.includes(dev), file);
+    const production = preparePageRefresh(source);
+    assert.equal(production, source.replace(dev, ''), file);
+    assert.doesNotMatch(production, /local-dev-refresh|__preview_build_refresh/u);
+    const preview = preparePageRefresh(source, { previewVersion });
+    assert.ok(!preview.includes(dev), file);
+    assert.equal(preview.split(watcher).length, 2, file);
+    assert.ok(preview.includes(`name="deploy-asset-version" content="${previewVersion}"`), file);
+  }
+  const ordinary = '<html><head></head><body></body></html>';
+  assert.equal(preparePageRefresh(ordinary, { previewVersion }), ordinary);
+  assert.equal(preparePageRefresh(ordinary, { localized: true }), ordinary);
+  assert.ok(preparePageRefresh(ordinary, { localized: true, previewVersion }).includes(watcher));
+});
 
 test('Pages Functions, their tests and private drafts stay out of public assets', () => {
   assert.equal(COPY_ENTRIES.includes('functions'), false);

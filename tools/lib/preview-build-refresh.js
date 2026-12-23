@@ -1,4 +1,5 @@
 export const PREVIEW_BUILD_REFRESH_PATH = '/__preview_build_refresh.js';
+export const PREVIEW_BUILD_VERSION_PATH = '/config/deploy-asset-version.txt';
 
 const buildVersionSource = String.raw`^\d{8}-prod-[a-f0-9]{7,40}-[a-f0-9]{8}$`;
 export const PREVIEW_BUILD_VERSION = new RegExp(buildVersionSource);
@@ -19,7 +20,7 @@ export const PREVIEW_BUILD_REFRESH_SCRIPT = String.raw`
   if (!buildVersion.test(version || '')) return;
   window.__nikaPreviewBuildRefresh = true;
 
-  const endpoint = guest ? '/__preview_health' : '/config/deploy-asset-version.txt';
+  const endpoint = guest ? '/__preview_health' : '${PREVIEW_BUILD_VERSION_PATH}';
   const editable = 'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]),select,textarea,[contenteditable="true"],[contenteditable="plaintext-only"]';
   const dirtyFields = new Set();
   const attemptKey = 'nika-preview-build-refresh-attempt';
@@ -67,7 +68,7 @@ export const PREVIEW_BUILD_REFRESH_SCRIPT = String.raw`
           next = status.version;
         } else if (status.role === 'remote-preview' && status.backendReady !== false) {
           // Read the stamp from the same gateway that served the page.
-          const stamp = await fetch('/config/deploy-asset-version.txt', options);
+          const stamp = await fetch('${PREVIEW_BUILD_VERSION_PATH}', options);
           if (!stamp.ok) return;
           next = (await stamp.text()).trim();
         } else return;

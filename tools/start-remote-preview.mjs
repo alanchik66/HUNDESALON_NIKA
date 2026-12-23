@@ -34,6 +34,8 @@ const probe = async () => {
     // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request
     const response = await fetch('http://127.0.0.1:5514/__preview_health', { redirect: 'error', signal: AbortSignal.timeout(2000) });
     const state = await response.json();
+    // Identity remains available with HTTP 503 while the local Pages backend
+    // recovers. Do not create a second gateway on its occupied port.
     return state.project === 'HUNDESALON_NIKA' && state.role === 'remote-preview' ? state : null;
   } catch {
     return null;

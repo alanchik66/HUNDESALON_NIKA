@@ -7,8 +7,92 @@ import path from 'node:path';
 import { createServer } from 'node:http';
 import { Script, runInNewContext } from 'node:vm';
 import { createRemoteGateway, isPreviewPublicUrl } from './dev-remote-preview.mjs';
-import { PREVIEW_BUILD_REFRESH_PATH, PREVIEW_BUILD_REFRESH_SCRIPT } from './lib/preview-build-refresh.js';
+import { frameBridge, guestSite } from './lib/guest-frame-preview.mjs';
+import { PREVIEW_BUILD_REFRESH_PATH, PREVIEW_BUILD_REFRESH_SCRIPT, PREVIEW_BUILD_VERSION_PATH } from './lib/preview-build-refresh.js';
 import { PREVIEW_MOTION_SCRIPT, sanitizeMotionDiagnostic, createMotionDiagnosticRecorder } from './lib/preview-motion-diagnostics.mjs';
+
+test('the named guest shell embeds only its active tunnel and returns to plain HTML when unavailable', async () => {
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const upstream = createServer((request, response) => {
+    const script = request.url === '/assets/js/pwa.js';
+    response.writeHead(200, { 'Content-Type': script ? 'application/javascript' : 'text/html' });
+    response.end(script ? "location.hostname === 'preview.hundesalon-nika.com'" : '<html><head></head><body>Guest</body></html>');
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const options = {
+    root, key: 'z'.repeat(43), publicReadOnly: true, liveVisitorActions: true,
+    websiteOrigin: 'http://127.0.0.1:' + upstream.address().port,
+  };
+  let origin = 'https://test-guest.trycloudflare.com';
+  const outer = await createRemoteGateway({ ...options, guestShell: () => origin });
+  const inner = await createRemoteGateway({ ...options, frameOrigin: () => origin });
+  try {
+    const page = await fetch(outer.baseUrl + '/ru/');
+    const csp = page.headers.get('content-security-policy');
+    assert.equal(page.headers.get('x-nika-preview-shell'), 'v1');
+    assert.ok(csp.includes('frame-src ' + origin + ';'));
+    const html = await page.text();
+    assert.ok(html.includes('<iframe'));
+    assert.ok(csp.includes("'nonce-" + html.match(/<script nonce="([^"]+)"/)[1] + "'"));
+    for (const route of ['/ru/kontakty', '/de/kontakty.html', '/uk/kontakty/', '/en/kontakty?from=home']) {
+      const contact = await fetch(outer.baseUrl + route);
+      assert.equal(contact.status, 200);
+      assert.equal(contact.headers.has('x-nika-preview-shell'), false);
+      assert.ok((await contact.text()).includes('<body>Guest</body>'));
+    }
+    const mapConfig = await fetch(inner.baseUrl + '/api/maps-config');
+    assert.equal(mapConfig.status, 200);
+    assert.deepEqual(await mapConfig.json(), { enabled: false });
+    const mapHead = await fetch(inner.baseUrl + '/api/maps-config', { method: 'HEAD' });
+    assert.equal(mapHead.status, 200);
+    assert.equal(await mapHead.text(), '');
+    assert.equal((await fetch(outer.baseUrl + '/assets/frames/contact-map')).headers.has('x-nika-preview-shell'), false);
+    const child = await fetch(inner.baseUrl + '/ru/');
+    assert.equal(child.headers.has('x-frame-options'), false);
+    assert.equal(child.headers.get('content-security-policy'), 'frame-ancestors https://preview.hundesalon-nika.com');
+    assert.ok((await child.text()).includes('/__preview_visitor_actions.js'));
+    const map = await fetch(inner.baseUrl + '/assets/frames/contact-map');
+    assert.equal(map.headers.get('content-security-policy'), "frame-ancestors 'self' https://preview.hundesalon-nika.com");
+    assert.ok(!(await map.text()).includes('/__preview_visitor_actions.js'));
+    assert.ok((await (await fetch(inner.baseUrl + '/assets/js/pwa.js')).text()).includes('test-guest.trycloudflare.com'));
+    assert.ok((await (await fetch(inner.baseUrl + PREVIEW_BUILD_REFRESH_PATH)).text()).includes('test-guest.trycloudflare.com'));
+    assert.equal((await fetch(inner.baseUrl + '/ru/', { method: 'POST' })).status, 405);
+    origin = '';
+    const fallback = await fetch(outer.baseUrl + '/ru/');
+    assert.equal(fallback.headers.has('x-nika-preview-shell'), false);
+    assert.ok((await fallback.text()).includes('<body>Guest</body>'));
+    origin = 'https://test-guest.trycloudflare.com.invalid';
+    assert.equal((await fetch(outer.baseUrl + '/ru/')).status, 502);
+  } finally {
+    await Promise.all([inner.close(), outer.close()]);
+    upstream.closeAllConnections();
+    await new Promise(resolve => upstream.close(resolve));
+  }
+});
+
+test('guest frame sends contact navigation to the permanent Maps host without changing ordinary links', () => {
+  const location = new URL('https://test-guest.trycloudflare.com/ru/');
+  let click;
+  runInNewContext(frameBridge, {
+    URL, location,
+    document: {
+      title: 'Preview',
+      addEventListener(type, handler) { if (type === 'click') click = handler; },
+    },
+    window: { parent: { postMessage() {} }, addEventListener() {} },
+  });
+  const follow = (href, target = '', download = false) => {
+    const link = { href, target, hasAttribute: name => name === 'download' && download };
+    click({ target: { closest: () => link } });
+    return [link.href, link.target];
+  };
+  assert.deepEqual(follow('kontakty?from=home#map'), [guestSite + '/ru/kontakty?from=home#map', '_top']);
+  assert.deepEqual(follow('/de/kontakty.html', '_blank'), [guestSite + '/de/kontakty.html', '_blank']);
+  assert.deepEqual(follow('/en/kontakty/', '_self'), [guestSite + '/en/kontakty/', '_top']);
+  assert.deepEqual(follow('/uk/kontakty', '', true), ['/uk/kontakty', '']);
+  assert.deepEqual(follow('/ru/prays-list'), ['/ru/prays-list', '']);
+  assert.deepEqual(follow('https://example.org/ru/kontakty'), ['https://example.org/ru/kontakty', '_top']);
+});
 
 test('named preview IPC accepts only the configured project origin and never a replacement host', () => {
   const named = 'https://preview.hundesalon-nika.com';
@@ -64,7 +148,7 @@ test('phone preview requires the secret link and exposes only public read-only f
     const page = await request('/ru/prays-list.html', { headers });
     assert.equal(page.status, 200);
     assert.match(page.headers.get('x-robots-tag'), /noindex/);
-    assert.match(page.headers.get('cache-control'), /no-store/);
+    assert.equal(page.headers.get('cache-control'), 'private, no-store');
     assert.match(await page.text(), /data-price-booking-flow/);
     for (const url of [
       '/package.json',
@@ -124,6 +208,9 @@ test('only the successful contact map frame HTML allows same-origin embedding in
     const url = new URL(request.url, 'http://localhost');
     const status = url.searchParams.has('missing') ? 404 : 200;
     const type = url.searchParams.has('json') ? 'application/json' : 'text/html; charset=utf-8';
+    if (url.searchParams.has('policy')) {
+      response.setHeader('content-security-policy', "script-src 'nonce-fixture'; frame-ancestors 'none'; frame-src https://www.google.com/maps/embed");
+    }
     response.writeHead(status, { 'Content-Type': type }).end('<!doctype html><title>Preview</title>');
   });
   await new Promise((resolve, reject) => {
@@ -145,6 +232,9 @@ test('only the successful contact map frame HTML allows same-origin embedding in
         assert.equal(frame.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
       }
     }
+    const withPolicy = await fetch(gateway.baseUrl + framePath + '?policy');
+    assert.equal(withPolicy.headers.get('content-security-policy'),
+      "script-src 'nonce-fixture'; frame-src https://www.google.com/maps/embed; frame-ancestors 'self'");
     for (const [route, method, status] of [
       ['/ru/kontakty.html', 'GET', 200],
       ['/assets/frames/%63ontact-map.html', 'GET', 200],
@@ -1007,7 +1097,7 @@ test('named Pages gateway publishes a fresh local stamp and serves the exact ref
   let followedRedirect = false;
   const scriptTag = `<script defer src="${PREVIEW_BUILD_REFRESH_PATH}"></script>`;
   const upstream = createServer((request, response) => {
-    if (request.url === '/config/deploy-asset-version.txt') {
+    if (request.url === PREVIEW_BUILD_VERSION_PATH) {
       assert.equal(request.method, 'GET');
       assert.equal(request.headers.cookie, undefined);
       assert.equal(request.headers.authorization, undefined);
@@ -1016,6 +1106,11 @@ test('named Pages gateway publishes a fresh local stamp and serves the exact ref
       return response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(version + '\n');
     }
     if (request.url === '/wrong-stamp') followedRedirect = true;
+    if (request.url === '/404.html') return response.writeHead(308, { Location: '/404' }).end();
+    if (request.url === '/404') {
+      return response.writeHead(200, { 'Content-Type': 'text/html' })
+        .end(request.method === 'HEAD' ? undefined : '<h1>404</h1>');
+    }
     if (request.url !== '/ru/') return response.writeHead(404).end();
     return response.writeHead(ready ? 200 : 503, { 'Content-Type': 'text/html' })
       .end(request.method === 'HEAD' ? undefined : `<html><head>${embedded ? scriptTag : ''}</head><body></body></html>`);
@@ -1040,6 +1135,19 @@ test('named Pages gateway publishes a fresh local stamp and serves the exact ref
       project: 'HUNDESALON_NIKA', role: 'remote-preview', pid: process.pid,
       backendReady: true, publicReadOnly: true, version: firstVersion,
     });
+    assert.equal((await request('/api/maps-config', { method: 'POST' })).status, 405);
+    const errorPage = await request('/404.html');
+    assert.equal(errorPage.status, 200);
+    assert.equal(errorPage.headers.get('cache-control'), 'private, no-store, no-transform');
+    assert.equal(new URL(errorPage.url).pathname, '/404');
+    assert.equal(await errorPage.text(), '<h1>404</h1>');
+    const errorHead = await request('/404', { method: 'HEAD' });
+    assert.equal(errorHead.status, 200);
+    assert.equal(errorHead.headers.get('cache-control'), 'private, no-store, no-transform');
+    assert.equal(await errorHead.text(), '');
+    for (const route of ['/404/', '/404/private', '/404-extra']) {
+      assert.equal((await request(route)).status, 403, route);
+    }
     const headHealth = await status({ method: 'HEAD' });
     assert.equal(headHealth.status, 200);
     assert.equal(await headHealth.text(), '');
@@ -1070,7 +1178,9 @@ test('named Pages gateway publishes a fresh local stamp and serves the exact ref
     assert.equal((await request(PREVIEW_BUILD_REFRESH_PATH.replace('/__', '/%5f_'))).status, 403);
     assert.equal((await request('/api/admin/settings')).status, 403);
     for (embedded of [false, true]) {
-      const html = await (await request('/ru/')).text();
+      const page = await request('/ru/');
+      assert.equal(page.headers.get('cache-control'), 'private, no-store, no-transform');
+      const html = await page.text();
       assert.equal(html.split(scriptTag).length, 2);
     }
   } finally {
@@ -1100,14 +1210,14 @@ test('browser refresh accepts trusted hosted and remote preview health roles', a
       window, document, AbortController,
       fetch: async endpoint => {
         endpoints.push(endpoint);
-        if (endpoint === '/config/deploy-asset-version.txt') return new Response(nextVersion);
+        if (endpoint === PREVIEW_BUILD_VERSION_PATH) return new Response(nextVersion);
         return Response.json({ project: 'HUNDESALON_NIKA', role, backendReady: true, publicReadOnly: true,
           version: role === 'remote-preview' ? version : nextVersion });
       },
     });
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(endpoints, role === 'remote-preview'
-      ? ['/__preview_health', '/config/deploy-asset-version.txt']
+      ? ['/__preview_health', PREVIEW_BUILD_VERSION_PATH]
       : ['/__preview_health']);
     assert.equal(reloads, Number(shouldReload), role);
   }

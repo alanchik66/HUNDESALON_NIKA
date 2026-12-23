@@ -11,7 +11,7 @@ import {
 } from './lib/production-assets.mjs';
 import { minifyHeaderWeatherStyleTemplate } from './lib/production-style-template.mjs';
 import { packWeatherPlaces } from './lib/weather-place-index.mjs';
-import { stripLocalDevRefreshBootstrap } from './lib/production-dev-refresh.mjs';
+import { preparePageRefresh, stripLocalDevRefreshBootstrap } from './lib/production-dev-refresh.mjs';
 import { stripOwnedSiteLoaderMarkup } from './lib/production-site-loader.mjs';
 import { stampWeatherRuntimeVersions } from './lib/weather-asset-versions.mjs';
 import { annotateLocalizedPages } from './lib/page-copy-build.mjs';
@@ -315,12 +315,13 @@ function stampDistAssetVersions(directory, version) {
       if (!entry.name.endsWith('.html')) continue;
 
       const original = fs.readFileSync(fullPath, 'utf8');
-      let next = original.replace(LOCAL_ASSET_REFERENCE, `$1?v=${version}$2`);
+      const html = preparePageRefresh(original, {
+        localized: /^(?:de|en|ru|uk)[\\/]/.test(path.relative(directory, fullPath)),
+        previewVersion: previewDirectory ? version : null,
+      });
+      let next = html.replace(LOCAL_ASSET_REFERENCE, `$1?v=${version}$2`);
       // CSP blocks inline onload handlers, leaving deferred stylesheets stuck at media="print".
       next = next.replace(/\s+media="print"\s+onload="this\.media\s*=\s*'all'"/g, '');
-      if (previewDirectory && /^(?:de|en|ru|uk)[\\/]/.test(path.relative(dist, fullPath))) {
-        next = next.replace(/<\/head>/i, `<meta name="deploy-asset-version" content="${version}">\n<script defer src="${PREVIEW_BUILD_REFRESH_PATH}"></script>\n</head>`);
-      }
       if (next !== original) {
         fs.writeFileSync(fullPath, next, 'utf8');
         htmlFiles += 1;

@@ -1,4 +1,15 @@
 import { parse } from 'espree';
+import { PREVIEW_BUILD_REFRESH_PATH } from './preview-build-refresh.js';
+
+// Raw source uses the file watcher. Only a built preview can poll the build stamp.
+export function preparePageRefresh(html, { localized = false, previewVersion } = {}) {
+  const cleaned = html.replaceAll('<script defer src="/assets/js/local-dev-refresh.js"></script>', '');
+  if (!previewVersion || (!localized && cleaned === html)) return cleaned;
+
+  const meta = `<meta name="deploy-asset-version" content="${previewVersion}">`;
+  const script = `<script defer src="${PREVIEW_BUILD_REFRESH_PATH}"></script>`;
+  return cleaned.replace(/<\/head>/i, `${meta}\n${script}\n</head>`);
+}
 
 const parseScript = source => parse(source, { ecmaVersion: 'latest', sourceType: 'script', range: true });
 const shape = node => JSON.stringify(node, (key, value) => ['start', 'end', 'range', 'raw'].includes(key) ? undefined : value);

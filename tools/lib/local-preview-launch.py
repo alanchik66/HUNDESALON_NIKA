@@ -1,6 +1,6 @@
 """Run only the project's preview services in an owned Windows process job.
 
-The owner credential stays in DPAPI and anonymous stdin, never argv or logs.
+Preview credentials stay in DPAPI and anonymous stdin, never argv or logs.
 Closing/crashing this launcher also closes all processes it started.
 """
 import base64
@@ -77,6 +77,26 @@ def record_process(pid):
             kernel.CloseHandle(handle)
 
 
+def optional_wms_record():
+    """Local only. An absent or unreadable optional key must not stop Pages."""
+    try:
+        raw = (runtime / 'knmi-wms.dpapi').read_bytes()
+    except OSError:
+        return b''
+    if not 0 < len(raw) <= 4096:
+        return b''
+    storage = c.create_string_buffer(raw)
+    encrypted, clear = Blob(len(raw), c.addressof(storage)), Blob()
+    if not crypt.CryptUnprotectData(c.byref(encrypted), None, None, None, None, 1, c.byref(clear)):
+        return b''
+    try:
+        record = c.string_at(clear.data, clear.size)
+        return record if b'\n' not in record and b'\r' not in record else b''
+    finally:
+        c.memset(clear.data, 0, clear.size)
+        kernel.LocalFree(clear.data)
+
+
 def start_pages(node):
     mutex = kernel.CreateMutexW(None, False, r'Local\HundesalonNikaOwner8796')
     if not mutex:
@@ -105,6 +125,7 @@ def start_pages(node):
                 record_process(child.pid)
                 with child.stdin as pipe:
                     pipe.write(base64.b64encode(c.string_at(key.data, key.size)) + b'\n')
+                    pipe.write(optional_wms_record())
             except Exception:
                 child.terminate()
                 raise

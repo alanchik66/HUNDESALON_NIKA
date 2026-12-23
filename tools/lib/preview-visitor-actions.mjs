@@ -1,8 +1,8 @@
 export const PREVIEW_VISITOR_ACTIONS_PATH = '/__preview_visitor_actions.js';
 
-function connectVisitorActions() {
+function connectVisitorActions(framed = false) {
   const official = 'https://hundesalon-nika.com';
-  if (location.origin === official || window.top !== window) return;
+  if (location.origin === official || (window.top !== window && (!framed || window.parent !== window.top))) return;
   const locale = /^\/(de|en|ru|uk)(?:\/|$)/.exec(location.pathname)?.[1];
   if (!locale) return;
   const base = official + '/' + locale + '/';
@@ -105,6 +105,7 @@ function connectVisitorActions() {
     const link = document.createElement('a');
     link.href = base + (action === 'price' ? priceRoute : routes[action]);
     link.setAttribute(mark, action);
+    if (framed) link.target = '_top';
     link.referrerPolicy = 'no-referrer';
 
     if (bookingPage && el.matches('#booking-modal:not([data-price-booking-flow]) #booking-form')) {
@@ -209,3 +210,4 @@ function connectVisitorActions() {
 }
 
 export const PREVIEW_VISITOR_ACTIONS_SCRIPT = '(' + connectVisitorActions.toString() + ')();';
+export const FRAMED_VISITOR_ACTIONS_SCRIPT = '(' + connectVisitorActions.toString() + ')(true);';

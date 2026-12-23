@@ -39,6 +39,7 @@
   },
   "sessions.layout.singlePaneDetailPanel": true,
   "sessions.chatTimeline.display": "ruler",
+  "sessions.workspaces.enabled": true,
   "[javascript]": {
     "editor.defaultFormatter": "esbenp.prettier-vscode",
     "editor.codeActionsOnSave": {

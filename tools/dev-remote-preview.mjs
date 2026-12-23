@@ -1,13 +1,14 @@
 import { spawn, execFileSync } from 'node:child_process';
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, writeFile, appendFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { isPublicPath, startStaticTestServer } from './lib/static-test-server.mjs';
-import { PREVIEW_BUILD_REFRESH_PATH, PREVIEW_BUILD_REFRESH_SCRIPT, PREVIEW_BUILD_VERSION } from './lib/preview-build-refresh.js';
-import { PREVIEW_VISITOR_ACTIONS_PATH, PREVIEW_VISITOR_ACTIONS_SCRIPT } from './lib/preview-visitor-actions.mjs';
+import { PREVIEW_BUILD_REFRESH_PATH, PREVIEW_BUILD_REFRESH_SCRIPT, PREVIEW_BUILD_VERSION, PREVIEW_BUILD_VERSION_PATH } from './lib/preview-build-refresh.js';
+import { adaptFrameScript, frameBridge, guestContactPage, guestSite, isHostScript, shellResponse, startGuestFrame } from './lib/guest-frame-preview.mjs';
+import { PREVIEW_VISITOR_ACTIONS_PATH, PREVIEW_VISITOR_ACTIONS_SCRIPT, FRAMED_VISITOR_ACTIONS_SCRIPT } from './lib/preview-visitor-actions.mjs';
 import { PREVIEW_MOTION_SCRIPT, sanitizeMotionDiagnostic, createMotionDiagnosticRecorder } from './lib/preview-motion-diagnostics.mjs';
 import { validSiteMediaId } from '../functions/_lib/admin-media.js';
 import { validLocale } from '../functions/_lib/page-copy.js';
@@ -16,7 +17,6 @@ import { readTextBody } from '../functions/_lib/http-security.js';
 const project = 'HUNDESALON_NIKA';
 const publicSiteOrigin = 'https://hundesalon-nika.com';
 const localPagesOrigin = 'http://127.0.0.1:8796';
-const buildVersionPath = '/config/deploy-asset-version.txt';
 const buildRefreshTag = `<script defer src="${PREVIEW_BUILD_REFRESH_PATH}"></script>`;
 const visitorReadParams = new Map([
   ['/api/maps-config', []], ['/payment', []], ['/booking-availability', ['date']], ['/blog', ['lang', 'slug']],
@@ -51,6 +51,8 @@ export async function createRemoteGateway({
   emailProtected = false,
   publicReadOnly = false,
   liveVisitorActions = false,
+  guestShell,
+  frameOrigin,
   weatherModuleDirectory,
   websiteOrigin,
   mediaRoot,
@@ -87,7 +89,7 @@ export async function createRemoteGateway({
   const probeBuildVersion = async () => {
     let response;
     try {
-      response = await fetch(`${website.baseUrl}${buildVersionPath}`, {
+      response = await fetch(`${website.baseUrl}${PREVIEW_BUILD_VERSION_PATH}`, {
         redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(backendProbeTimeoutMs),
       });
       if (!response.ok || !/^text\/plain(?:;|$)/i.test(response.headers.get('content-type') || '')) return undefined;
@@ -182,14 +184,24 @@ export async function createRemoteGateway({
         .end(JSON.stringify({ success: false, message: 'Предварительный просмотр: отправка заявок отключена.' }));
       return;
     }
+    const framed = livePagesBuild && frameOrigin?.();
     if (liveGuest && url.pathname === PREVIEW_VISITOR_ACTIONS_PATH) {
-      response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': Buffer.byteLength(PREVIEW_VISITOR_ACTIONS_SCRIPT) });
-      response.end(request.method === 'HEAD' ? undefined : PREVIEW_VISITOR_ACTIONS_SCRIPT);
+      const actions = framed ? frameBridge + FRAMED_VISITOR_ACTIONS_SCRIPT : PREVIEW_VISITOR_ACTIONS_SCRIPT;
+      response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': Buffer.byteLength(actions) });
+      response.end(request.method === 'HEAD' ? undefined : actions);
+      return;
+    }
+    // A temporary tunnel lacks the permanent preview's Maps referrer permission.
+    if (livePagesBuild && frameOrigin && url.pathname === '/api/maps-config') {
+      const body = JSON.stringify({ enabled: false });
+      response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
+      response.end(request.method === 'HEAD' ? undefined : body);
       return;
     }
     if (livePagesBuild && url.pathname === PREVIEW_BUILD_REFRESH_PATH) {
-      response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': Buffer.byteLength(PREVIEW_BUILD_REFRESH_SCRIPT) });
-      response.end(request.method === 'HEAD' ? undefined : PREVIEW_BUILD_REFRESH_SCRIPT);
+      const refresh = framed ? adaptFrameScript(PREVIEW_BUILD_REFRESH_SCRIPT, framed) : PREVIEW_BUILD_REFRESH_SCRIPT;
+      response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': Buffer.byteLength(refresh) });
+      response.end(request.method === 'HEAD' ? undefined : refresh);
       return;
     }
     if (diagnosticsEnabled && url.pathname === '/__preview_motion') {
@@ -234,7 +246,8 @@ export async function createRemoteGateway({
     const isPagesApi = visitorParams || bridgeWeather || (websiteOrigin && (publicReadOnly
       ? weatherBridgePaths.has(url.pathname) || ['/api/maps-config', satelliteCloudsPath, siteMediaPath, siteComparisonsPath].includes(url.pathname)
       : relative.startsWith(`api${path.sep}`) || relative === 'reverse-geocode'));
-    const isStandalonePage = websiteOrigin && /^\/(?:reviews|telegram-menu)\/?$/.test(url.pathname);
+    const isStandalonePage = websiteOrigin &&
+      (url.pathname === '/404' || /^\/(?:reviews|telegram-menu)\/?$/.test(url.pathname));
     const isRefreshAssetAlias = relative === PREVIEW_BUILD_REFRESH_PATH.slice(1);
     if (isRefreshAssetAlias || relative.startsWith('..') || path.isAbsolute(relative) ||
         (!isPublicPath(relative) && !isPagesApi && !isStandalonePage)) {
@@ -289,8 +302,9 @@ export async function createRemoteGateway({
       // One controller for the entire transfer. A phone may close its connection
       // before fetch returns headers, or while the body is under backpressure.
       deadline = setTimeout(() => transfer.abort(), isPagesApi ? 30000 : 120000);
+      const adaptHost = framed && isHostScript(url.pathname);
       const upstream = await fetch(`${upstreamOrigin}${upstreamUrl.pathname}${upstreamUrl.search}`, {
-        method: request.method,
+        method: adaptHost ? 'GET' : request.method,
         headers: requestHeaders,
         redirect: 'manual',
         signal: transfer.signal,
@@ -305,9 +319,18 @@ export async function createRemoteGateway({
         'Content-Type': upstream.headers.get('content-type') ||
           (upstream.status >= 400 ? 'text/plain; charset=utf-8' : 'application/octet-stream'),
       };
-      if (contactMapFramePaths.has(url.pathname) && upstream.status === 200 &&
-        /^text\/html(?:;|$)/i.test(responseHeaders['Content-Type'])) {
-        responseHeaders['Content-Security-Policy'] = "frame-ancestors 'self'";
+      const htmlPage = upstream.status === 200 && /^text\/html(?:;|$)/i.test(responseHeaders['Content-Type']);
+      // Preserve the rendered HTML of the read-only named preview across intermediaries.
+      if (livePagesBuild && htmlPage && !isPagesApi) {
+        responseHeaders['Cache-Control'] = 'private, no-store, no-transform';
+      }
+      const mapFrame = contactMapFramePaths.has(url.pathname);
+      if (mapFrame && htmlPage) {
+        // Keep the upstream per-response nonce and Maps policy on the isolated frame.
+        const directives = (upstream.headers.get('content-security-policy') || '').split(';')
+          .map(value => value.trim()).filter(value => value && !/^frame-ancestors\b/i.test(value));
+        directives.push("frame-ancestors 'self'" + (framed ? ' ' + guestSite : ''));
+        responseHeaders['Content-Security-Policy'] = directives.join('; ');
         responseHeaders['X-Frame-Options'] = 'SAMEORIGIN';
         responseHeaders['Referrer-Policy'] = 'strict-origin-when-cross-origin';
       }
@@ -323,8 +346,31 @@ export async function createRemoteGateway({
         if (destination.origin !== upstreamOrigin) throw new Error('Preview upstream redirects must stay on the same origin.');
         responseHeaders.Location = `${destination.pathname}${destination.search}${destination.hash}`;
       }
+      if (adaptHost && upstream.status === 200 && /javascript/i.test(responseHeaders['Content-Type'])) {
+        const body = Buffer.from(adaptFrameScript(await upstream.text(), framed));
+        responseHeaders['content-length'] = String(body.length);
+        delete responseHeaders['last-modified'];
+        response.writeHead(200, responseHeaders).end(request.method === 'HEAD' ? undefined : body);
+        return;
+      }
+      if (htmlPage && livePagesBuild && !isPagesApi && !mapFrame && guestShell && !guestContactPage.test(url.pathname)) {
+        const origin = await guestShell(url);
+        if (origin) {
+          await upstream.body?.cancel();
+          const shell = shellResponse(origin);
+          response.writeHead(200, shell.headers).end(request.method === 'HEAD' ? undefined : shell.body);
+          return;
+        }
+      }
+      if (framed && htmlPage) {
+        response.removeHeader('X-Frame-Options');
+        delete responseHeaders['X-Frame-Options'];
+        if (!mapFrame) responseHeaders['Content-Security-Policy'] = 'frame-ancestors ' + guestSite;
+        responseHeaders['Cross-Origin-Resource-Policy'] = 'cross-origin';
+      }
       const visitorPage = liveGuest && /^\/(?:de|en|ru|uk)(?:\/|$)/.test(url.pathname);
-      if ((visitorPage || directHomeAccess || diagnosticsEnabled) && upstream.status === 200 && /^text\/html(?:;|$)/i.test(responseHeaders['Content-Type'])) {
+      const addActions = visitorPage || (framed && !mapFrame && !isPagesApi);
+      if ((addActions || directHomeAccess || diagnosticsEnabled) && htmlPage) {
         if (request.method === 'HEAD') {
           delete responseHeaders['content-length'];
         } else {
@@ -332,7 +378,7 @@ export async function createRemoteGateway({
           const html = original.toString('utf8');
           const cleanup = directHomeAccess ? `<script>try{const u=new URL(location.href);u.searchParams.delete('__preview_key');history.replaceState(history.state,'',u.pathname+u.search+u.hash)}catch{}</script>` : '';
           const diagnostics = diagnosticsEnabled ? `<script>${PREVIEW_MOTION_SCRIPT}</script>` : '';
-          const actions = visitorPage ? `<script defer src="${PREVIEW_VISITOR_ACTIONS_PATH}"></script>` : '';
+          const actions = addActions ? `<script defer src="${PREVIEW_VISITOR_ACTIONS_PATH}"></script>` : '';
           const refresh = visitorPage && livePagesBuild && !html.includes(buildRefreshTag) ? buildRefreshTag : '';
           const cleaned = html.replace(/<head\b[^>]*>/i, head => `${head}${cleanup}${diagnostics}${actions}${refresh}`);
           const body = cleaned === html ? original : Buffer.from(cleaned);
@@ -402,6 +448,7 @@ async function run() {
   }
   let child;
   let gateway;
+  let frame;
   let stopped = false;
   let publicUrl = null;
   const save = () =>
@@ -417,6 +464,7 @@ async function run() {
     if (stopped) return;
     stopped = true;
     child?.kill();
+    await frame?.close();
     await gateway.close();
     process.exit(23);
   };
@@ -429,6 +477,7 @@ async function run() {
       onMotionDiagnostic,
       key: config.key,
       port: 5514,
+      guestShell: url => frame?.forPage(url),
       emailProtected: Boolean(config.allowedEmail),
       publicReadOnly: Boolean(config.publicReadOnly),
       liveVisitorActions: config.namedPublicUrl === 'https://preview.hundesalon-nika.com',
@@ -465,6 +514,12 @@ async function run() {
       }
     });
     process.once('disconnect', () => { void stop(); });
+    if (websiteOrigin === localPagesOrigin && config.publicReadOnly && config.namedPublicUrl === guestSite) {
+      frame = await startGuestFrame(output, frameOrigin => createRemoteGateway({
+        root, websiteOrigin, mediaRoot: path.join(output, 'site'), frameOrigin,
+        publicReadOnly: true, liveVisitorActions: true, key: randomBytes(32).toString('base64url'),
+      }));
+    }
     process.send({ type: 'ready' }, error => { if (error) void stop(); });
     return;
   }

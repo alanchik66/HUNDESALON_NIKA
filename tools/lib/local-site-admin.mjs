@@ -58,9 +58,9 @@ function run(args, env) {
 
 let stage = 'prepare';
 try {
-  let key = '';
-  for await (const chunk of process.stdin) key += chunk;
-  key = key.trim();
+  let credentials = '';
+  for await (const chunk of process.stdin) credentials += chunk;
+  const [key, wms = ''] = credentials.trim().split(/\r?\n/);
   if (!/^[a-zA-Z0-9+/]{43}=$/.test(key)) throw new Error('Invalid local credential');
   await prepare();
   const env = {};
@@ -75,7 +75,13 @@ try {
   stage = 'migration';
   await run(['d1', 'migrations', 'apply', 'CHAT_DB', '--local', ...state], env);
   stage = 'serve';
-  // Wrangler reads this value as a secret from the child environment, never from a CLI argument.
+  // Only the intended local checkout can use this optional WMS subscription.
+  const scope = createHash('sha256').update(sourceRoot).digest('hex');
+  const [target, wmsKey] = wms.split(' ');
+  if (target === scope && wmsKey && /^[A-Za-z0-9+/_=-]{40,256}$/.test(wmsKey)) {
+    env.KNMI_WMS_API_KEY = wmsKey;
+  }
+  // Wrangler receives secrets through the Pages process environment only.
   await run([
     'pages', 'dev', site, '--d1', 'CHAT_DB=' + db,
     '--ip', host, '--port', port, '--inspector-port', '0', ...state, '--log-level', 'error',
