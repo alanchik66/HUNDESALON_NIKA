@@ -233,7 +233,7 @@ test('only the exact script nonce from the frame CSP can qualify the known Precu
   assert.equal(delivery.authoredSha256, input.asset.sha256);
   assert.equal(delivery.bootstrapBytes, 642 + tag.length - '<script>'.length);
   assert.ok(!JSON.stringify(delivery).includes(nonce));
-  for (const opening of ['<script>', tag.replace(nonce, Buffer.alloc(16, 6).toString('base64')), tag.replace('>', ' async>')]) {
+  for (const opening of ['<script>', tag.replace(nonce, Buffer.alloc(16, 6).toString('base64')), '<script nonce="' + nonce + '" async>']) {
     assert.throws(() => verifyMapFrameDelivery({ ...input, bytes: wrap(opening) }));
   }
   delete input.headers['content-security-policy'];
