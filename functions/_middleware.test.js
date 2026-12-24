@@ -104,15 +104,63 @@ test('map script nonces are unique per successful HTML response and never added 
   }
 });
 
+test('public pages allow the embedded chat sound and opt out of cache-only prefetch', async () => {
+  const headers = parseWildcardSecurityHeaders(await readFile(new URL('../_headers', import.meta.url), 'utf8'));
+  const policy = headers.get('Content-Security-Policy');
+  for (const path of ['/de/', '/en/', '/ru/nashi-uslugi', '/uk/onlayn-bronirovanie', '/reviews']) {
+    const request = new Request('https://hundesalon-nika.com' + path);
+    const response = await onRequest({
+      request, env: {},
+      next: async () => new Response('page', { headers: {
+        'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': policy,
+      } }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Content-Security-Policy'), policy + "; media-src 'self' data:");
+    assert.match(response.headers.get('Cache-Control'), /no-store/);
+    assert.equal(response.headers.get('Speculation-Rules'), '"/config/no-prefetch.json"');
+  }
+  for (const method of ['GET', 'HEAD']) {
+    const request = new Request('https://hundesalon-nika.com/config/no-prefetch.json', { method });
+    const response = await onRequest({ request });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Content-Type'), 'application/speculationrules+json');
+    assert.equal(response.headers.has('Speculation-Rules'), false);
+    if (method === 'HEAD') assert.equal(response.body, null);
+    else assert.deepEqual(await response.json(), { prefetch: [] });
+  }
+});
+
+test('preserves custom rules and leaves frames, errors and non-HTML responses restricted', async () => {
+  const custom = { 'Content-Security-Policy': "default-src 'none'", 'Speculation-Rules': '"/custom.json"' };
+  for (const [path, status, type, extra] of [
+    ['/de/', 200, 'text/html', custom],
+    ['/ru/', 404, 'text/html', {}],
+    ['/uk/', 200, 'application/json', {}],
+    ['/assets/frames/contact-map', 200, 'text/html', {}],
+  ]) {
+    const response = await onRequest({
+      request: new Request('https://hundesalon-nika.com' + path),
+      next: async () => new Response('fixture', { status, headers: { 'Content-Type': type, ...extra } }),
+    });
+    const policy = response.headers.get('Content-Security-Policy');
+    assert.doesNotMatch(policy, /media-src/);
+    if (extra === custom) assert.equal(policy, custom['Content-Security-Policy']);
+    assert.equal(response.headers.get('Speculation-Rules'), extra['Speculation-Rules'] || null);
+  }
+});
+
 test('static and Function HTML CSP allow only approved frames without broadening script execution', async () => {
   const staticHeaders = parseWildcardSecurityHeaders(await readFile(new URL('../_headers', import.meta.url), 'utf8'));
   const response = await onRequest({
     request: new Request('https://hundesalon-nika.com/de/onlayn-bronirovanie'),
+    env: {},
     next: async () =>
       new Response('<!doctype html><title>Booking</title>', {
         headers: { 'Content-Type': 'text/html; charset=utf-8' },
       }),
   });
+  assert.equal(response.status, 200);
   const turnstileScript = new URL('https://challenges.cloudflare.com/turnstile/v0/api.js');
   const turnstileFrame = new URL('https://challenges.cloudflare.com/turnstile/v0/widget');
   const allowedFrameOrigins = [

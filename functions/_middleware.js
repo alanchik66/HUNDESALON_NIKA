@@ -2,6 +2,7 @@ import { managedSiteResponse } from './_lib/public-site-settings.js';
 import { hasSiteAdminAccess } from './_lib/site-admin-access.js';
 
 const SUPPORTED_LANGS = new Set(['de', 'ru', 'uk', 'en']);
+const NO_PREFETCH_RULES = '/config/no-prefetch.json';
 
 const COUNTRY_LANGUAGE_MAP = new Map([
   ['de', new Set(['DE', 'AT', 'CH', 'LI', 'LU'])],
@@ -53,10 +54,22 @@ function withSecurityHeaders(response, url) {
   for (const [name, value] of Object.entries(FUNCTION_SECURITY_HEADERS)) {
     if (!headers.has(name)) headers.set(name, value);
   }
+  const html = response.status === 200 && /^text\/html(?:;|$)/i.test(headers.get('Content-Type') || '');
+  if (html && (SUPPORTED_LANGS.has(url.pathname.split('/')[1]) || /^\/reviews(?:\.html)?\/?$/.test(url.pathname))) {
+    // SendPulse embeds its notification sound as a data URL. Keep custom policies intact.
+    const policy = headers.get('Content-Security-Policy');
+    if (policy === FUNCTION_SECURITY_HEADERS['Content-Security-Policy']) {
+      headers.set('Content-Security-Policy', policy + "; media-src 'self' data:");
+    }
+    // Speed Brain can only prefetch from cache. Supply our own rules on dynamic pages.
+    if (!headers.has('Speculation-Rules') && /(?:^|,)\s*no-store\s*(?:,|$)/i.test(headers.get('Cache-Control') || '')) {
+      headers.set('Speculation-Rules', JSON.stringify(NO_PREFETCH_RULES));
+    }
+  }
   // Only the isolated map document can host Google's keyless share embed.
   if (/^\/assets\/frames\/contact-map(?:\.html)?$/.test(url.pathname)) {
     let policy = headers.get('Content-Security-Policy');
-    if (response.status === 200 && /^text\/html(?:;|$)/i.test(headers.get('Content-Type') || '')) {
+    if (html) {
       // Cloudflare Precursor copies the response nonce to its injected script.
       // Never reuse a personalized policy with a cached frame body.
       const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
@@ -313,6 +326,15 @@ async function markdownResponse(context, url, managed) {
 /** Root language routing + www/robots.txt canonicalization. */
 export async function onRequest(context) {
   const url = new URL(context.request.url);
+
+  if (url.pathname === NO_PREFETCH_RULES && ['GET', 'HEAD'].includes(context.request.method)) {
+    return withSecurityHeaders(new Response(context.request.method === 'HEAD' ? null : '{"prefetch":[]}', {
+      headers: {
+        'Content-Type': 'application/speculationrules+json',
+        'Cache-Control': 'public, max-age=86400',
+      },
+    }), url);
+  }
 
   if (isAdminAsset(url.pathname)) {
     const upstream = await hasSiteAdminAccess(context.request, context.env)
