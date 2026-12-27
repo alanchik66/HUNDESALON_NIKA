@@ -128,6 +128,17 @@ test('hourly icons distinguish the complete day, night and precipitation set', a
   assert.equal(weatherHourIcon({ condition: { code: 9999 } }), null);
 });
 
+test('hourly code 67 respects explicit sleet while preserving freezing rain', () => {
+  const sample = { weatherCode: 67, condition: { code: 1183 } };
+  for (const [precipitationKind, icon] of [['mixed', 'mixed'], ['sleet', 'mixed'], ['wet-snow', 'wet-snow']]) {
+    assert.equal(weatherHourIcon({ ...sample, precipitationKind }), icon);
+    assert.equal(weatherHourIcon({ ...sample, precipitationForm: precipitationKind }), icon);
+  }
+  assert.equal(weatherHourIcon(sample), 'freezing');
+  assert.equal(weatherHourIcon({ ...sample, precipitationKind: 'mixed', precipitationForm: 'freezing-rain' }), 'freezing');
+  assert.equal(weatherHourIcon({ ...sample, weatherCode: 66, precipitationKind: 'mixed' }), 'freezing');
+});
+
 test('hourly rain uses this hour’s rate or weather code, never probability or a longer accumulation', () => {
   const cloudy = { weatherCode: 3, condition: { code: 1009 }, is_day: 0 };
   const icon = fields => weatherHourIcon({ ...cloudy, ...fields });

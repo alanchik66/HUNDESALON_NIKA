@@ -793,7 +793,7 @@
           <div class="price-breed-search" data-price-breed-search>
             <label class="price-breed-search__label" for="price-breed-search-input">${escapeHtml(locale.searchLabel || 'Поиск породы')}</label>
             <div class="price-breed-search__control">
-              <img class="price-breed-search__icon" src="../assets/images/icons/search.png" alt="" width="64" height="64" decoding="async" aria-hidden="true" />
+              <img class="price-breed-search__icon" src="../assets/images/icons/search.webp" alt="" width="64" height="64" decoding="async" aria-hidden="true" />
               <input id="price-breed-search-input" class="price-breed-search__input" type="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="price-breed-search-suggestions" aria-expanded="false" data-price-breed-search-input placeholder="${escapeHtml(locale.searchPlaceholder || 'Например, шпиц или пудель')}" />
               <button type="button" class="price-breed-search__clear" data-price-breed-search-clear aria-label="${escapeHtml(locale.searchClear || 'Очистить поиск')}" hidden>&times;</button>
             </div>
@@ -2283,7 +2283,7 @@
       const contextTokens = [...new Set(contextLabels.flatMap(normalizeBreedTokens))];
       return (category.breeds?.[lang] || category.breeds?.en || []).map((label, index) => {
         const breedIndex = category.breedIndexes?.[index] ?? index;
-        const photo = getAnimalPhotoRecord(category, label, index, breedIndex);
+        let photo;
         const weight = getBreedWeightProfile(category, index, breedIndex, animalType);
         return {
           id: `${category.id}:${breedIndex}`,
@@ -2299,7 +2299,10 @@
           weightBands: weight.bands,
           weightValue: weight.value,
           coat: category.coatType || '',
-          photoKey: photo?.key || '',
+          getPhoto() {
+            if (photo === undefined) photo = getAnimalPhotoRecord(category, label, index, breedIndex);
+            return photo;
+          },
         };
       });
     });
@@ -2416,7 +2419,8 @@
   const renderBreedSuggestions = (query, providedMatches) => {
     const normalizedQuery = normalizeSearch(query);
     const matches = providedMatches || findBreedMatches(query);
-    const visibleMatches = matches.slice(0, 48);
+    const hasSuggestions = normalizedQuery.length >= SEARCH_MIN_CHARS && matches.length > 0;
+    const visibleMatches = hasSuggestions ? matches.slice(0, 48) : [];
     const suggestionsTitle = searchSuggestions?.querySelector('[data-price-breed-search-suggestions-title]');
     if (suggestionsTitle) {
       const limitedCopy = ({
@@ -2425,7 +2429,7 @@
         de: `${visibleMatches.length} von ${matches.length} angezeigt; bitte Suche eingrenzen`,
         en: `Showing ${visibleMatches.length} of ${matches.length}; refine your search`,
       })[lang];
-      suggestionsTitle.textContent = matches.length > visibleMatches.length
+      suggestionsTitle.textContent = hasSuggestions && matches.length > visibleMatches.length
         ? limitedCopy
         : locale.searchSuggestionsLabel || 'Possible breeds';
     }
@@ -2437,7 +2441,7 @@
           (match, index) => `
             <li class="price-breed-search__suggestion-item">
               <button type="button" class="price-breed-search__suggestion" id="price-breed-search-option-${index}" role="option" aria-selected="false" tabindex="-1" data-price-breed-result data-price-breed-result-category="${escapeHtml(match.categoryId)}" data-price-breed-result-index="${escapeHtml(match.breedIndex)}">
-                ${renderAnimalPhotoThumbnail(getAnimalPhotoEntry(match.photoKey), 'price-breed-search__suggestion-media')}
+                ${renderAnimalPhotoThumbnail(match.getPhoto(), 'price-breed-search__suggestion-media')}
                 <span class="price-breed-search__suggestion-copy">
                   <span class="price-breed-search__suggestion-name">${escapeHtml(match.label)}</span>
                   <span class="price-breed-search__suggestion-category">${escapeHtml(match.sectionLabel)} · ${escapeHtml(match.categoryLabel)}</span>
@@ -2448,7 +2452,6 @@
         .join('');
     }
 
-    const hasSuggestions = normalizedQuery.length >= SEARCH_MIN_CHARS && matches.length > 0;
     if (searchSuggestions) searchSuggestions.hidden = !hasSuggestions;
     searchInput?.setAttribute('aria-expanded', String(hasSuggestions));
     return matches;

@@ -643,6 +643,19 @@ test('forecast cards follow the selected place, not the browser clock, and leave
   assert.ok(selected.every(item => item.period === 'night'));
   assert.deepEqual(selected.map(item => item.day.condition.code), [1003, 1009, 1009, 1183]);
   assert.equal(selected[0].forecastHour.timeMs, Date.parse('2026-12-16T19:30:00+05:45'));
+  const localMinute = Date.parse('2026-12-16T19:25:00+05:45');
+  const jsx = (type, props) => ({ type, props });
+  const card = renderWeatherForecastTile({ jsx, jsxs: jsx }, {
+    slot: slots[0], selected: selected[0], location: { ...data.location, lat: 27.7, lon: 85.3 },
+    weekday: 'Wednesday', locale: 'en', period: 'night', artVisible: true,
+  }).props.children[0].props;
+  assert.equal(card['data-forecast-sample'], selected[0].forecastHour.timeMs);
+  assert.equal(card['data-forecast-lunar-context'], [localMinute, 27.7, 85.3].join(','));
+  const autoScene = resolveForecastSceneMeta({}, selected[0], data.location.tz_id);
+  assert.equal(autoScene.appearanceTimeMs, localMinute);
+  assert.equal(autoScene.validAt, selected[0].forecastHour.timeMs);
+  const manualHour = forecastSlotForHour(buildForecastHourEntries(slots), autoScene.validAt);
+  assert.equal(resolveForecastSceneMeta({}, manualHour, data.location.tz_id).appearanceTimeMs, autoScene.validAt);
   assert.equal(selected[0].day.maxwind_kph, 22);
   assert.equal(selected[1].forecastHour, undefined);
   const meta = resolveForecastSceneMeta({}, selected[1], data.location.tz_id);

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hundesalon-nika-static-v11';
+const CACHE_NAME = 'hundesalon-nika-static-v12';
 const CORE_ASSETS = [
   '/site.webmanifest',
   '/assets/images/brand/hero-dog.webp',
@@ -6,9 +6,27 @@ const CORE_ASSETS = [
   '/assets/images/brand/logo.png',
 ];
 
+const RESTRICTED_CACHE = /\b(?:private|no-store|no-cache)\b/i;
+
+function isPublicResponse(response) {
+  if (!response || response.status !== 200 || response.redirected || response.headers.has('Content-Range')) return false;
+  const control = response.headers.get('Cache-Control') || '';
+  if (RESTRICTED_CACHE.test(control) || !control.split(',').some(value => value.trim().toLowerCase() === 'public')) return false;
+  const vary = response.headers.get('Vary') || '';
+  return !vary.split(',').some(value => ['*', 'cookie', 'authorization'].includes(value.trim().toLowerCase()));
+}
+
+async function warmCoreAssets() {
+  const cache = await caches.open(CACHE_NAME);
+  // addAll would store responses before we can check their privacy and redirect headers.
+  await Promise.allSettled(CORE_ASSETS.map(async path => {
+    const response = await fetch(path, { credentials: 'omit', redirect: 'error' });
+    if (isPublicResponse(response)) await cache.put(path, response);
+  }));
+}
+
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(CORE_ASSETS).catch(() => Promise.resolve())));
-  self.skipWaiting();
+  event.waitUntil(warmCoreAssets().catch(() => undefined).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -22,6 +40,7 @@ self.addEventListener('activate', event => {
             .map(key => caches.delete(key))
         )
       )
+      .catch(() => undefined)
       .then(() => self.clients.claim())
   );
 });
@@ -43,7 +62,7 @@ function isNetworkFirstRequest(request, url) {
 }
 
 function cacheResponse(event, request, response) {
-  if (!response.ok || /\b(?:private|no-store)\b/i.test(response.headers?.get('Cache-Control') || '')) return;
+  if (!isPublicResponse(response)) return;
   const copy = response.clone();
   // Keep cache writes alive after returning a response; quota failures must not break navigation.
   event.waitUntil(
@@ -52,6 +71,12 @@ function cacheResponse(event, request, response) {
       .then(cache => cache.put(request, copy))
       .catch(() => undefined)
   );
+}
+
+async function cachedResponse(request) {
+  // Never fall back to another worker's cache or an earlier, less restrictive version.
+  const response = await caches.match(request, { cacheName: CACHE_NAME }).catch(() => undefined);
+  return isPublicResponse(response) ? response : undefined;
 }
 
 self.addEventListener('fetch', event => {
@@ -64,6 +89,12 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) {
     return;
   }
+
+  const control = request.headers.get('Cache-Control') || '';
+  if (['reload', 'no-cache', 'no-store'].includes(request.cache) ||
+      request.headers.has('Range') || request.headers.has('Authorization') ||
+      RESTRICTED_CACHE.test(control) || /\bmax-age\s*=\s*"?0+\b/i.test(control) ||
+      /\bno-cache\b/i.test(request.headers.get('Pragma') || '')) return;
 
   // Owner sessions, changeable pages and live feature APIs must always consult the server.
   const path = url.pathname;
@@ -79,7 +110,7 @@ self.addEventListener('fetch', event => {
           cacheResponse(event, request, response);
           return response;
         })
-        .catch(() => caches.match(request))
+        .catch(() => cachedResponse(request))
     );
     return;
   }
@@ -89,9 +120,9 @@ self.addEventListener('fetch', event => {
       cacheResponse(event, request, response);
       return response;
     })
-    .catch(() => caches.match(request));
+    .catch(() => cachedResponse(request));
 
   // A cached response can finish immediately while its background refresh still needs the worker.
   event.waitUntil(network.then(() => undefined));
-  event.respondWith(caches.match(request).then(cached => cached || network));
+  event.respondWith(cachedResponse(request).then(cached => cached || network));
 });

@@ -52,7 +52,12 @@ const matchDeclarations = priceSource.slice(
 );
 const createHeroSearch = new Function('lang', 'locale', 'sourceCategories', 'getBreedTokenScore', `
   const getText = value => typeof value === 'string' ? value : value?.[lang] || value?.en || '';
-  const getAnimalPhotoRecord = () => null;
+  const photoReads = [];
+  const getAnimalPhotoRecord = (category, label, position, breedIndex) => {
+    const record = { categoryId: category.id, label, position, breedIndex };
+    photoReads.push(record);
+    return record;
+  };
   const getBreedWeightProfile = () => ({ bands: [], value: 0 });
   const SEARCH_MIN_CHARS = 2;
   const searchFilterState = { animal: 'all', weight: 'all', coat: 'all', sort: 'default' };
@@ -67,7 +72,7 @@ const createHeroSearch = new Function('lang', 'locale', 'sourceCategories', 'get
   ${declaration('compareBreedMatches')}
   ${declaration('sortBreedMatches')}
   ${declaration('findBreedMatches')}
-  return { find: findBreedMatches, filters: searchFilterState };
+  return { find: findBreedMatches, filters: searchFilterState, photoReads };
 `);
 
 const catalogFiles = new Set([
@@ -96,6 +101,17 @@ for (const lang of ['ru', 'uk', 'de', 'en']) {
   }
   const catalog = context.window.PricePageCatalog;
   const search = createHeroSearch(lang, catalog.locales[lang], catalog.categoriesByLocale[lang], context.window.PriceBookingCatalog.tokenScore);
+
+  test(`${lang}: search looks up a breed photo on demand and reuses it across queries`, () => {
+    const match = search.find(speciesQueries[lang][0])[0];
+    assert.equal(search.photoReads.length, 0);
+    const photo = match.getPhoto();
+    assert.equal(photo.categoryId, match.categoryId);
+    assert.equal(photo.breedIndex, match.breedIndex);
+    assert.equal(photo.label, match.label);
+    assert.equal(search.find('').find(item => item.id === match.id).getPhoto(), photo);
+    assert.equal(search.photoReads.length, 1);
+  });
 
   speciesQueries[lang].forEach((query, index) => {
     const target = targets[index];
@@ -154,15 +170,21 @@ for (const lang of ['ru', 'uk', 'de', 'en']) {
       const findBreedMatches = () => [];
       const escapeHtml = value => String(value ?? '');
       const renderAnimalPhotoThumbnail = () => '';
-      const getAnimalPhotoEntry = () => null;
       ${declaration('renderBreedSuggestions')}
       return renderBreedSuggestions;
     `)(lang, { searchSuggestionsLabel: 'Possible breeds' }, popup, list, input);
+    const reads = [];
     const matches = Array.from({ length: 435 }, (_, index) => ({
       label: `Breed ${index}`, categoryId: 'dog', breedIndex: index, sectionLabel: 'Dogs', categoryLabel: 'Care',
+      getPhoto: () => reads.push(index),
     }));
+    assert.equal(render('d', matches), matches);
+    assert.equal(popup.hidden, true);
+    assert.equal(list.innerHTML, '');
+    assert.equal(reads.length, 0);
     assert.equal(render('dogs', matches), matches, 'caller retains every match for counts and cards');
     assert.equal((list.innerHTML.match(/ data-price-breed-result /g) || []).length, 48);
+    assert.deepEqual(reads, Array.from({ length: 48 }, (_, index) => index));
     assert.match(title.textContent, /48/);
     assert.match(title.textContent, /435/);
     assert.match(title.textContent, ({ ru: /уточните/, uk: /уточніть/, de: /eingrenzen/, en: /refine/ })[lang]);
@@ -170,5 +192,9 @@ for (const lang of ['ru', 'uk', 'de', 'en']) {
     render('poodle', matches.slice(0, 2));
     assert.equal((list.innerHTML.match(/ data-price-breed-result /g) || []).length, 2);
     assert.equal(title.textContent, 'Possible breeds');
+    render('', matches);
+    assert.equal(list.innerHTML, '');
+    assert.equal(popup.hidden, true);
+    assert.equal(reads.length, 50, 'clearing a search does not create hidden thumbnails');
   });
 }

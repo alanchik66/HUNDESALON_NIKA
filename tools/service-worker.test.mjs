@@ -5,6 +5,7 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
 const headersSource = readFileSync(new URL('../_headers', import.meta.url), 'utf8');
+const cacheName = 'hundesalon-nika-static-v12';
 
 // Model the relative/splat subset used here, with ordered append/detach semantics:
 // https://developers.cloudflare.com/pages/configuration/headers/ (checked 2026-11-25).
@@ -32,20 +33,29 @@ function staticHeadersFor(pathname, rules = headersSource) {
   return headers;
 }
 
-function fetchEvent({ cached, response, writeError, fetchError, destination = 'image', path = '/asset.png', cache = 'default', headers = {} } = {}) {
+function publicResponse(body = 'asset') {
+  return new Response(body, { headers: { 'Cache-Control': 'public, max-age=86400', Vary: 'Accept-Encoding' } });
+}
+
+function fetchEvent({ cached, response, writeError, fetchError, readError, destination = 'image', path = '/asset.png', cache = 'default', headers = {} } = {}) {
   const handlers = new Map();
   const pending = [];
   const writes = [];
   const calls = { match: 0, open: 0, fetch: 0, respondWith: 0 };
   let respondWith;
-  const request = { method: 'GET', url: new URL(path, 'https://example.com').href, destination, mode: 'cors', cache, headers };
+  const request = { method: 'GET', url: new URL(path, 'https://example.com').href, destination, mode: 'cors', cache, headers: new Headers(headers) };
   vm.runInNewContext(source, {
     URL,
     self: { location: { origin: 'https://example.com' }, addEventListener: (type, fn) => handlers.set(type, fn) },
     caches: {
-      match: async () => { calls.match += 1; return cached; },
-      open: async () => {
+      match: async (key, options) => {
+        calls.match += 1;
+        if (readError) throw readError;
+        return key === request && options?.cacheName === cacheName ? cached : undefined;
+      },
+      open: async name => {
         calls.open += 1;
+        assert.equal(name, cacheName);
         return {
           put: async (key, value) => {
             if (writeError) throw writeError;
@@ -91,8 +101,8 @@ test('current and metadata weather requests use the browser network without serv
 });
 
 test('cached assets keep the refresh and cache write alive', async () => {
-  const cached = { cached: true };
-  const updated = { ok: true, clone: () => ({ updated: true }) };
+  const cached = publicResponse('cached');
+  const updated = publicResponse('updated');
   const event = fetchEvent({ cached, response: updated });
   assert.equal(await event.response, cached);
   assert.ok(event.pending.length > 0);
@@ -103,7 +113,7 @@ test('cached assets keep the refresh and cache write alive', async () => {
 });
 
 test('cache quota rejection does not reject a successful navigation', async () => {
-  const response = { ok: true, clone: () => ({ copy: true }) };
+  const response = publicResponse();
   const event = fetchEvent({ response, destination: 'document', writeError: new Error('QuotaExceededError') });
   assert.equal(await event.response, response);
   assert.equal(event.pending.length, 1);
@@ -111,7 +121,7 @@ test('cache quota rejection does not reject a successful navigation', async () =
 });
 
 test('offline asset refresh preserves the cached response and fulfills its lifetime promise', async () => {
-  const cached = { cached: true };
+  const cached = publicResponse();
   const event = fetchEvent({ cached, fetchError: new Error('offline') });
   assert.equal(await event.response, cached);
   await Promise.all(event.pending);
@@ -128,14 +138,97 @@ test('administration, public managed pages and feature feeds bypass previously c
   }
 });
 
-test('a private or no-store response cannot be added to the static cache', async () => {
-  for (const value of ['private, max-age=60','no-store']) {
-    const event = fetchEvent({response:{ok:true,headers:{get:()=>value}}});
-    await event.response;
-    await Promise.all(event.pending);
-    assert.equal(event.writes.length,0);
+test('refresh, partial and authorized requests never consult or update Cache Storage', () => {
+  for (const options of [
+    { cache: 'reload' }, { cache: 'no-cache' }, { cache: 'no-store' },
+    { headers: { Range: 'bytes=0-15' } }, { headers: { authorization: 'test' } },
+    { headers: { 'cache-control': 'no-cache' } }, { headers: { 'Cache-Control': 'max-age=90, No-Store' } },
+    { headers: { 'Cache-Control': 'max-age="0"' } }, { headers: { Pragma: 'no-cache' } },
+  ]) {
+    const event = fetchEvent({ ...options, cached: publicResponse('old'), response: publicResponse('new') });
+    assert.equal(event.response, undefined);
+    assert.deepEqual(event.calls, { match: 0, open: 0, fetch: 0, respondWith: 0 });
+    assert.equal(event.pending.length, 0);
   }
 });
+
+test('only complete, explicitly public responses can be stored or reused', async () => {
+  const redirected = publicResponse();
+  Object.defineProperty(redirected, 'redirected', { value: true });
+  for (const response of [
+    redirected,
+    new Response('unspecified'),
+    new Response('partial', { status: 206, headers: { 'Cache-Control': 'public' } }),
+    new Response('fragment', { headers: { 'Cache-Control': 'public', 'Content-Range': 'bytes 0-7/20' } }),
+    ...['private, max-age=60', 'no-store', 'public, No-Cache', 'public, private', 'public, no-store'].map(value =>
+      new Response('restricted', { headers: { 'Cache-Control': value } })),
+    ...['*', 'Accept-Encoding, Cookie', 'authorization, Origin'].map(value =>
+      new Response('personalized', { headers: { 'Cache-Control': 'public', Vary: value } })),
+  ]) {
+    const event = fetchEvent({ cached: response, response });
+    assert.equal(await event.response, response);
+    await Promise.all(event.pending);
+    assert.equal(event.calls.open, 0);
+    assert.equal(event.writes.length, 0);
+    const offline = fetchEvent({ cached: response, fetchError: new Error('offline') });
+    assert.equal(await offline.response, undefined);
+    await Promise.all(offline.pending);
+  }
+});
+
+test('versioned scripts and styles prefer the network and fall back only to the current public cache', async () => {
+  for (const path of ['/assets/js/main.js?v=release', '/assets/css/style.css?v=release']) {
+    const cached = publicResponse('cached');
+    const response = publicResponse('fresh');
+    const event = fetchEvent({ path, cached, response });
+    assert.equal(await event.response, response);
+    await Promise.all(event.pending);
+    assert.equal(event.calls.match, 0);
+    assert.equal(event.writes.length, 1);
+    const offline = fetchEvent({ path, cached, fetchError: new Error('offline') });
+    assert.equal(await offline.response, cached);
+  }
+  const response = publicResponse();
+  const event = fetchEvent({ response, readError: new Error('storage unavailable') });
+  assert.equal(await event.response, response);
+  await Promise.all(event.pending);
+});
+
+test('installation checks anonymous core responses and activation retires only older Nika caches', async () => {
+  const handlers = new Map();
+  const actions = [];
+  const requests = [];
+  const saved = [];
+  const obsolete = 'hundesalon-nika-static-v11';
+  vm.runInNewContext(source, {
+    self: {
+      addEventListener: (type, handler) => handlers.set(type, handler),
+      skipWaiting: () => actions.push('installed'),
+      clients: { claim: () => actions.push('claimed') },
+    },
+    caches: {
+      open: async name => ({ put: async path => saved.push([name, path]) }),
+      keys: async () => [cacheName, obsolete, 'unrelated-cache'],
+      delete: async key => actions.push(key),
+    },
+    fetch: async (path, options) => {
+      requests.push([path, options.credentials, options.redirect]);
+      if (path.endsWith('.jpg')) throw new Error('offline');
+      if (path.endsWith('.webp')) return new Response('restricted', { headers: { 'Cache-Control': 'private' } });
+      return publicResponse();
+    },
+  });
+  for (const type of ['install', 'activate']) {
+    const pending = [];
+    handlers.get(type)({ waitUntil: promise => pending.push(promise) });
+    await Promise.all(pending);
+  }
+  const paths = ['/site.webmanifest', '/assets/images/brand/hero-dog.webp', '/assets/images/brand/hero-dog.jpg', '/assets/images/brand/logo.png'];
+  assert.deepEqual(requests, paths.map(path => [path, 'omit', 'error']));
+  assert.deepEqual(saved, [[cacheName, paths[0]], [cacheName, paths[3]]]);
+  assert.deepEqual(actions, ['installed', obsolete, 'claimed']);
+});
+
 
 test('Pages header precedence keeps one intended max-age on ordinary and narrowly overridden assets', () => {
   for (const [path, seconds, immutable] of [
@@ -218,9 +311,9 @@ test('deployment metadata always bypasses stored responses', async t => {
 });
 
 test('deployment metadata lookalike retains ordinary asset refresh', async () => {
-  const cached = { asset: 'cached' };
+  const cached = publicResponse('cached');
   const event = fetchEvent({ path: '/config/deploy-asset-version.txt.backup?release=next', destination: '', cached,
-    response: { ok: true, clone: () => ({ asset: 'updated' }) } });
+    response: publicResponse('updated') });
   assert.equal(await event.response, cached, 'the exception applies only to the exact metadata pathname');
   for (let index = 0; index < event.pending.length; index++) await event.pending[index];
   assert.deepEqual(event.calls, { match: 1, open: 1, fetch: 1, respondWith: 1 });

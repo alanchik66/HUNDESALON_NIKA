@@ -1917,7 +1917,8 @@ function forecastAtClock(slot) {
     });
     const instant = forecastHourAnchor(entries, slot.date, target);
     if (instant !== null && Math.abs(instant - target) < 60 * 60_000) {
-      return { ...forecastSlotForHour(entries, instant), period, clockPhase: phase };
+      // The sky follows the local minute. The nearest forecast sample keeps its own timestamp.
+      return { ...forecastSlotForHour(entries, instant), period, clockPhase: phase, clockTimeMs: target };
     }
   }
   // With sparse feeds keep the period summary. Only the sky uses the clock.
@@ -2113,9 +2114,10 @@ function resolveForecastPrecipitationForm(day, weather) {
   const forms = [day?.precipitationForm, day?.precipitationKind];
   if (snowPrecipitationProfile({ kind: forms[0] ?? forms[1], code: code ?? providerCode, text }) === 'blizzard') return 'blizzard';
   if (forms.includes('hail') || [89, 90, 96, 99].includes(providerCode) || [1237, 1261, 1264].includes(code) || /\bhail\b|град|hagel/.test(text)) return 'hail';
-  if (forms.includes('freezing-rain') || [56, 57, 66, 67].includes(providerCode) ||
-      [1168, 1171, 1198, 1201].includes(code) || /freezing (?:rain|drizzle)|gefrierend|ледян.{0,6}дожд|крижан.{0,6}дощ/.test(text)) return 'freezing-rain';
+  // The MET Norway adapter also uses code 67 for explicitly mixed precipitation.
   const explicit = forms.find(form => ['wet-snow', 'mixed', 'sleet'].includes(form));
+  if (forms.includes('freezing-rain') || [56, 57, 66].includes(providerCode) || (providerCode === 67 && !explicit) ||
+      [1168, 1171, 1198, 1201].includes(code) || /freezing (?:rain|drizzle)|gefrierend|ледян.{0,6}дожд|крижан.{0,6}дощ/.test(text)) return 'freezing-rain';
   if (explicit) return explicit === 'wet-snow' ? explicit : 'sleet';
   if ([68, 69].includes(providerCode)) return 'sleet';
   if (/wet snow|nassschnee|мокр\p{L}*\s*(?:снег|сніг)/iu.test(text)) return 'wet-snow';
@@ -2627,7 +2629,7 @@ export function renderWeatherForecastTile({ jsx, jsxs }, {
   const options = ['day', 'night'];
   const { lat, lon, tz_id: timeZone, timezone } = location ?? {};
   const skyTime = artVisible && slot.available
-    ? selected.forecastHour?.timeMs ?? selected.clockTimeMs ?? resolveForecastPeriodMs(slot.date, timeZone || timezone, period)
+    ? selected.clockTimeMs ?? selected.forecastHour?.timeMs ?? resolveForecastPeriodMs(slot.date, timeZone || timezone, period)
     : null;
   const hasSkyContext = Number.isFinite(skyTime) && lat != null && lon != null && lat !== '' && lon !== '' &&
     Math.abs(Number(lat)) <= 90 && Math.abs(Number(lon)) <= 180;
@@ -2742,7 +2744,7 @@ export function resolveForecastSceneMeta(weatherMeta, forecastDay, timeZone) {
     ...(forecastCloudLayers ? { forecastCloudLayers } : {}),
     ...(Array.isArray(cloudWindLayers) ? { cloudWindLayers } : {}),
     ...(cloudSurfaceWind ? { cloudSurfaceWind } : {}),
-    appearanceTimeMs: hour?.timeMs ?? forecastDay?.clockTimeMs ?? resolveForecastPeriodMs(forecastDay?.date, timeZone, forecastDay?.period),
+    appearanceTimeMs: forecastDay?.clockTimeMs ?? hour?.timeMs ?? resolveForecastPeriodMs(forecastDay?.date, timeZone, forecastDay?.period),
     ...(!hour && sample?.weatherCode != null ? { weatherCode: sample.weatherCode } : {}),
     ...(forecastDay?.clockPhase ? { forecastPhase: forecastDay.clockPhase } : {}),
     ...(forecastDay?.period ? { forecastPeriod: forecastDay.period } : {}),

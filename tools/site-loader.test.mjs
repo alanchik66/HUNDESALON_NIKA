@@ -870,10 +870,15 @@ function criticalWeatherHarness(api, meteorModules = () => Promise.resolve(), pl
     createElement: () => new Element(),
     querySelector: () => head.children.find(element => !element.removed),
   };
-  const window = { Weather3DWidget: api };
+  const timers = new Map();
+  const window = {
+    Weather3DWidget: api,
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  };
   const context = { window, document, getHeaderWeatherHost: () => host, loadHeaderWeatherMeteorModules: meteorModules, loadHeaderWeatherPlacement: placement, Promise };
   vm.runInNewContext(`let headerWeatherLoaderPromise = null;\n${shell.slice(start, end)}\nwindow.prepare = prepareCriticalAssets;`, context);
-  return { window, document };
+  return { window, document, timers };
 }
 
 test('weather warmup waits for placement and lets the next attempt recover after a load failure', async () => {
@@ -930,12 +935,53 @@ test('failed scene warmup can recover and a failed classic loader is removed bef
   const classic = criticalWeatherHarness();
   const first = classic.window.prepare();
   const failed = classic.document.head.children[0];
-  failed.onerror();
+  failed.dispatchEvent(new Event('error'));
   await assert.rejects(first, /Failed to load weather/);
   assert.equal(failed.removed, true);
+  assert.equal(classic.timers.size, 0);
   const second = classic.window.prepare();
   assert.equal(classic.document.head.children.length, 2);
   classic.window.Weather3DWidget = { load: async () => ({ preloadScene: async () => {} }) };
-  classic.document.head.children[1].onload();
+  classic.document.head.children[1].dispatchEvent(new Event('load'));
   await second;
+  assert.equal(classic.timers.size, 0);
+});
+
+test('a stalled weather script releases the shared warmup and late events leave the retry intact', async () => {
+  for (const reuse of [false, true]) {
+    const { window, document, timers } = criticalWeatherHarness();
+    if (reuse) document.head.appendChild(document.createElement('script'));
+    const first = window.prepare();
+    assert.equal(window.prepare(), first);
+    assert.equal(document.head.children.length, 1);
+    const stale = document.head.children[0];
+    assert.equal(timers.size, 1);
+    const [[expire, delay]] = timers;
+    assert.equal(delay, 8000);
+    expire();
+    await assert.rejects(first, /weather widget loader timed out/i);
+    assert.equal(stale.removed, true);
+    assert.equal(timers.size, 0);
+    const second = window.prepare();
+    const retry = document.head.children[1];
+    stale.dispatchEvent(new Event('error'));
+    stale.dispatchEvent(new Event('load'));
+    assert.equal(timers.size, 1);
+    assert.equal(window.prepare(), second);
+    window.Weather3DWidget = { load: async () => ({ preloadScene: async () => {} }) };
+    retry.dispatchEvent(new Event('load'));
+    await second;
+    assert.equal(timers.size, 0);
+  }
+});
+
+test('weather warmup rejects a reused script that finished without installing the widget API', async () => {
+  const { window, document, timers } = criticalWeatherHarness();
+  const script = document.createElement('script');
+  document.head.appendChild(script);
+  const first = window.prepare();
+  script.dispatchEvent(new Event('load'));
+  await assert.rejects(first, /missing global API/);
+  assert.equal(script.removed, true);
+  assert.equal(timers.size, 0);
 });

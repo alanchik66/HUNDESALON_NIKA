@@ -12201,30 +12201,35 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
     headerWeatherLoaderPromise = new Promise((resolve, reject) => {
       const existingScript = document.querySelector('script[data-weather-widget-loader="true"]');
-      if (existingScript) {
-        existingScript.addEventListener('load', () => resolve(window.Weather3DWidget), { once: true });
-        existingScript.addEventListener('error', () => reject(new Error('Failed to load weather widget loader.')), {
-          once: true,
-        });
-        return;
-      }
-
-      const script = document.createElement('script');
-      script.src = scriptSrc;
-      script.async = true;
-      script.dataset.weatherWidgetLoader = 'true';
-      script.onload = () => {
+      const script = existingScript || document.createElement('script');
+      function finish(error) {
+        window.clearTimeout(timeout);
+        script.removeEventListener('load', onLoad);
+        script.removeEventListener('error', onError);
         if (window.Weather3DWidget) {
           resolve(window.Weather3DWidget);
         } else {
-          reject(new Error('Weather widget loader is missing global API.'));
+          script.remove();
+          reject(error);
         }
-      };
-      script.onerror = () => reject(new Error('Failed to load weather widget loader.'));
-      document.head.appendChild(script);
+      }
+      function onLoad() {
+        finish(new Error('Weather widget loader is missing global API.'));
+      }
+      function onError() {
+        finish(new Error('Failed to load weather widget loader.'));
+      }
+      const timeout = window.setTimeout(() => finish(new Error('Weather widget loader timed out.')), 8000);
+      script.addEventListener('load', onLoad);
+      script.addEventListener('error', onError);
+      if (!existingScript) {
+        script.src = scriptSrc;
+        script.async = true;
+        script.dataset.weatherWidgetLoader = 'true';
+        document.head.appendChild(script);
+      }
     }).catch(error => {
       headerWeatherLoaderPromise = null;
-      if (!window.Weather3DWidget) document.querySelector('script[data-weather-widget-loader="true"]')?.remove();
       throw error;
     });
 
