@@ -71,6 +71,7 @@ test('satellite uses the latest common observation and a fixed Germany crop', as
     assert.equal(url.searchParams.get('time'), result.observedAt);
     assert.equal(url.searchParams.get('bbox'), result.bbox.join(','));
     assert.equal(url.searchParams.get('crs'), 'CRS:84');
+    assert.equal(url.searchParams.get('exceptions'), 'XML');
   }
 });
 
@@ -129,6 +130,29 @@ test('redirects, wrong MIME, wrong extent or excess bytes reject an invalid mask
   assert.equal(calls.length, 12);
 });
 
+test('HTTP 200 WMS exceptions do not generate or cache a frame', async t => {
+  let mislabeled = false, writes = 0;
+  mockProvider(t, {
+    map: layer => layer === 'msg_fes:cth' ? pngResponse() : pngResponse(
+      '<ServiceExceptionReport><ServiceException>Unavailable</ServiceException></ServiceExceptionReport>',
+      mislabeled ? 'image/png' : 'application/vnd.ogc.se_xml'
+    ),
+    cache: {
+      async match() {},
+      async put() { writes++; },
+    },
+  });
+  for (const label of [false, true]) {
+    mislabeled = label;
+    const response = await onRequest({ request: new Request(ROUTE) });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('x-observed-at'), null);
+    assert.deepEqual(await response.json(), { error: 'satellite_unavailable' });
+  }
+  assert.equal(writes, 0);
+});
+
 test('stale or future mask times cannot reach the image endpoint', async t => {
   await t.test('stale', async st => {
     const calls = mockProvider(st, { maskTime: '2026-11-20T18:30:00Z' });
@@ -149,7 +173,7 @@ test('cache serves a fresh response even if the optional height layer failed', a
     cache: {
       async match() { return entry?.clone(); },
       async put(key, response) {
-        assert.equal(key.url, `${ROUTE}?cache=v4`);
+        assert.equal(key.url, `${ROUTE}?cache=v5`);
         entry = response;
       },
     },

@@ -12,9 +12,11 @@ test('homepage and current weather panel share one regional raster and retain we
   const now = Date.now();
   const originalFetch = globalThis.fetch;
   const png = await sharp({ create: { width: 384, height: 384, channels: 4, background: '#ffffffff' } }).png().toBuffer();
+  const transparentPng = await sharp({ create: { width: 384, height: 384, channels: 4, background: '#00000000' } }).png().toBuffer();
   const observedAt = new Date(now - 600000).toISOString();
   const points = [[51.34, 12.37], [53.55, 9.99]];
-  async function fixtures(latitude, longitude, available) {
+  async function fixtures(latitude, longitude, variant) {
+    const available = variant === 'cloudy' || variant === 'transparent';
     const eumetsat = [];
     globalThis.fetch = async href => {
       const url = new URL(href);
@@ -24,7 +26,10 @@ test('homepage and current weather panel share one regional raster and retain we
         if (kind === 'GetCapabilities') return new Response(['clm', 'cth'].map(layer =>
           '<Layer><Name>' + layer + '</Name><Dimension name="time" default="' + observedAt + '"/></Layer>').join(''),
         { headers: { 'Content-Type': 'text/xml' } });
-        if (kind === 'GetMap' && available) return new Response(png, { headers: { 'Content-Type': 'image/png' } });
+        if (kind === 'GetMap' && available) return new Response(variant === 'transparent' ? transparentPng : png, { headers: { 'Content-Type': 'image/png' } });
+        if (kind === 'GetMap' && variant === 'exception') return new Response(
+          '<ServiceExceptionReport><ServiceException>Unavailable</ServiceException></ServiceExceptionReport>',
+          { headers: { 'Content-Type': 'application/vnd.ogc.se_xml' } });
         return new Response(null, { status: 503 });
       }
       if (url.hostname !== 'api.brightsky.dev') return new Response(null, { status: 503 });
@@ -51,11 +56,12 @@ test('homepage and current weather panel share one regional raster and retain we
       for (const url of eumetsat.filter(url => url.searchParams.get('request') === 'GetMap')) {
         assert.equal(url.searchParams.get('bbox'), '5,47,16,55.8');
         assert.equal(url.searchParams.get('crs'), 'CRS:84');
+        assert.equal(url.searchParams.get('exceptions'), 'XML');
         assert.equal(url.searchParams.has('i'), false);
         assert.equal(url.searchParams.has('j'), false);
         assert.ok(!url.href.includes(String(latitude)) && !url.href.includes(String(longitude)));
       }
-      return { weather, source: await raster.json() };
+      return { weather, status: raster.status, source: await raster.json() };
     } finally { globalThis.fetch = originalFetch; }
   }
 
@@ -63,11 +69,15 @@ test('homepage and current weather panel share one regional raster and retain we
   let browser;
   try {
     browser = await chromium.launch();
-    for (const [latitude, longitude] of points) for (const available of [true, false]) {
-      const { weather, source } = await fixtures(latitude, longitude, available);
+    for (const [latitude, longitude] of points) for (const variant of ['cloudy', 'outage', 'exception', 'transparent']) {
+      const available = variant === 'cloudy';
+      const { weather, source, status } = await fixtures(latitude, longitude, variant);
+      const exception = available && await fixtures(latitude, longitude, 'exception');
       const context = await browser.newContext({ viewport: { width: 1365, height: 850 }, serviceWorkers: 'block' });
       const page = await context.newPage();
+      await page.clock.install({ time: now });
       const rasterCalls = [];
+      let cloudModuleUrl;
       const vendorRequests = [];
       await page.route('**/*', route => {
         const url = new URL(route.request().url());
@@ -75,13 +85,16 @@ test('homepage and current weather panel share one regional raster and retain we
           if (/eumetsat\.int|brightsky\.dev/.test(url.hostname)) vendorRequests.push(url.href);
           return route.abort();
         }
+        if (url.pathname.endsWith('/header-weather-satellite-clouds.js')) cloudModuleUrl = url.href;
         if (url.pathname === '/api/satellite-clouds') {
           rasterCalls.push(url.search);
-          return route.fulfill(available ? { json: source } : { status: 503, json: source });
+          if (available && rasterCalls.length > 1) return route.fulfill({ status: exception.status, json: exception.source });
+          return route.fulfill({ status, json: source });
         }
         if (url.pathname === '/api/weather') return route.fulfill({ json: weather });
         return route.continue();
       });
+      const initialRaster = page.waitForResponse(response => new URL(response.url()).pathname === '/api/satellite-clouds');
       await page.goto(server.baseUrl + '/ru/', { waitUntil: 'domcontentloaded' });
       const host = page.locator('.header-weather-widget');
       const preview = host.locator('.weather-header-preview');
@@ -92,6 +105,13 @@ test('homepage and current weather panel share one regional raster and retain we
       const panel = host.locator('.weather-header-dropdown__hero');
       await panel.waitFor({ state: 'visible', timeout: 16000 });
       await page.waitForFunction(() => document.querySelector('.header-weather-widget')?.__weatherRegionalCloud?.requestedAt > 0);
+      await initialRaster;
+      assert.ok(cloudModuleUrl, 'regional cloud module loaded');
+      const readObservation = () => page.evaluate(async ({ moduleUrl, latitude, longitude }) => {
+        const { readRegionalCloudObservation } = await import(moduleUrl);
+        return readRegionalCloudObservation(document, { latitude, longitude });
+      }, { moduleUrl: cloudModuleUrl, latitude, longitude });
+      if (!available) assert.equal(await readObservation(), null);
       if (available) {
         await page.waitForFunction(() => {
           const root = document.querySelector('.header-weather-widget')?.shadowRoot;
@@ -104,6 +124,17 @@ test('homepage and current weather panel share one regional raster and retain we
       assert.ok(await host.locator('.weather-header-dropdown__forecast-pill').count());
       assert.equal(await host.evaluate(el => el.__weatherWidgetInstance.getState().weather.current.temp_c), 7);
       assert.deepEqual(rasterCalls, ['']);
+      if (available) {
+        const refresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/satellite-clouds');
+        await page.clock.fastForward(6 * 60_000);
+        assert.equal((await refresh).status(), 503);
+        // Wait for the shared loader to settle and report the last real observation.
+        assert.equal((await readObservation())?.observedAt, observedAt);
+        assert.equal(await preview.getAttribute('data-weather-regional-cloud-at'), observedAt);
+        assert.equal(await panel.getAttribute('data-weather-regional-cloud-at'), observedAt);
+        assert.equal(await host.evaluate(el => el.__weatherWidgetInstance.getState().weather.current.temp_c), 7);
+        assert.deepEqual(rasterCalls, ['', '']);
+      }
       assert.deepEqual(vendorRequests, []);
       await context.close();
     }

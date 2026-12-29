@@ -34,6 +34,8 @@ async function fetchPng(layer, time, signal) {
     width: String(SIZE),
     height: String(SIZE),
     transparent: 'true',
+    // Do not accept WMS exceptions painted into an otherwise valid raster.
+    exceptions: 'XML',
     time,
   }), ['image/png'], PNG_LIMIT, signal, time);
   const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -60,7 +62,7 @@ export async function onRequest({ request, waitUntil }) {
   if (requestUrl.search) return json({ error: 'query_not_supported' }, 400);
 
   const cache = globalThis.caches?.default;
-  const cacheKey = new Request(new URL('/api/satellite-clouds?cache=v4', requestUrl));
+  const cacheKey = new Request(new URL('/api/satellite-clouds?cache=v5', requestUrl));
   const previous = await cache?.match(cacheKey).catch(() => null);
   if (previous?.ok && isFresh(Date.parse(previous.headers.get('X-Observed-At')), Date.now())) {
     return previous;
