@@ -189,6 +189,17 @@ function loadCloudGrid(document) {
   return request;
 }
 
+export function regionalCloudObservation(grid, observer, now = Date.now()) {
+  if (!isRecentCloudSnapshot(grid, now)) return null;
+  const sample = sampleCloudGrid(grid, observer);
+  return sample ? { observedAt: grid.observedAt, ...sample } : null;
+}
+
+export async function readRegionalCloudObservation(document, observer) {
+  if (document.hidden || !isInSatelliteCoverage(observer)) return null;
+  return regionalCloudObservation(await loadCloudGrid(document), observer);
+}
+
 function clearProjectedCloud(state) {
   if (!state.canvas) return false;
   state.canvas.remove();

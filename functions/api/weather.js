@@ -11,7 +11,7 @@ import { attachCloudWind, loadCloudWindTimeline } from '../_lib/weather-cloud-wi
 import { findPlaces, nearestPlace } from '../_lib/weather-places.js';
 import { loadStationClouds } from '../_lib/weather-synop.js';
 import { loadRadarObservation } from '../_lib/weather-radar.js';
-import { CLOUD_FRAME_MAX_AGE_MS, loadCloudSatellite } from '../_lib/weather-satellite.js';
+import { CLOUD_FRAME_MAX_AGE_MS, loadRegisteredCloudSatellite } from '../_lib/weather-satellite.js';
 import { solarPhase } from '../../assets/js/weather-solar-time.js';
 import { normalizePrecipitationBearing as windBearing, resolveForecastWindBearing } from '../../assets/js/weather-precipitation-motion.js';
 
@@ -813,7 +813,7 @@ async function enrichObservation(meta, location, now, reports, wmsKey) {
     cloudy ? loadStationClouds(field, now, reports) : null,
     cloudy && field?.wmoStationId && location.latitude >= 47 && location.latitude <= 55.8 &&
       location.longitude >= 5 && location.longitude <= 16
-      ? loadCloudSatellite(location, meta.isDay, now, PROVIDER_USER_AGENT, reports, wmsKey).catch(() => null) : null,
+      ? loadRegisteredCloudSatellite(location, meta.isDay, now, PROVIDER_USER_AGENT, reports, wmsKey).catch(() => null) : null,
     loadRadarObservation(location, now),
   ]);
   if (radar) meta.radarObservation = radar;
@@ -1039,7 +1039,7 @@ export async function onRequest(context) {
   }
   const cache = getDefaultCache();
   const cacheKey = new Request(
-    `https://weather-cache.hundesalon-nika.internal/v17/${location.latitude.toFixed(2)}/${location.longitude.toFixed(2)}/${encodeURIComponent(timeZone)}/${language}`
+    `https://weather-cache.hundesalon-nika.internal/v18/${location.latitude.toFixed(2)}/${location.longitude.toFixed(2)}/${encodeURIComponent(timeZone)}/${language}`
   );
   const cachedPayload = await readCachedPayload(cache, cacheKey);
   const checkedAt = Date.now();

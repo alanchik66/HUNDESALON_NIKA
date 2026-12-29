@@ -210,6 +210,12 @@ async function loadCloudPixel(location, now, userAgent, reports, apiKey) {
   return pixel;
 }
 
+// Registered KNMI is independent of the public, fixed-area EUMETSAT raster.
+export async function loadRegisteredCloudSatellite(location, day, now, userAgent, reports, apiKey) {
+  const pixel = day ? await loadCloudPixel(location, now, userAgent, reports, apiKey).catch(() => null) : null;
+  return pixel ? { pixel } : null;
+}
+
 export async function loadCloudSatellite(location, day, now, userAgent, reports, apiKey) {
   const signal = globalThis.AbortSignal.timeout(2400);
   const [pixel, msg, type] = await Promise.all([

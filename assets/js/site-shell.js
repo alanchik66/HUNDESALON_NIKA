@@ -8280,12 +8280,16 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
       addSource(`${windLabel[getHeaderWeatherPressureLang(host)] || windLabel.en}: ${cloudWind.providerLabel}`, 'https://www.ncei.noaa.gov/products/weather-climate-models/global-forecast');
     }
     const satellite = root.querySelector('.weather-header-dropdown__hero [data-weather-cloud-observed-at]');
-    const observed = Date.parse(satellite?.dataset.weatherCloudObservedAt);
+    const currentRegional = root.querySelector('.weather-header-dropdown__hero')?.dataset.weatherRegionalCloudAt;
+    const observed = Date.parse(currentRegional || satellite?.dataset.weatherCloudObservedAt);
     if (Number.isFinite(observed)) {
       const time = new Intl.DateTimeFormat(getHeaderWeatherPressureLang(host), {
         hour: '2-digit', minute: '2-digit', timeZone: host.__weatherTimeZone || undefined,
       }).format(observed);
       addSource(meteosat('MSG CLM', observed) + ' · ' + time, 'https://view.eumetsat.int/productviewer/productDetails/msg_fes:clm');
+      if (root.querySelector('.weather-header-dropdown__hero')?.dataset.weatherRegionalCloudTop === 'true') {
+        addSource(meteosat('MSG CTH', observed) + ' · ' + time, 'https://view.eumetsat.int/productviewer/productDetails/msg_fes:cth');
+      }
     }
     syncPlaceView(host, body, active?.location, lang, addSource);
     addSource('GeoNames', 'https://www.geonames.org/');
@@ -11086,6 +11090,41 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     return true;
   }
 
+  function getHeaderWeatherSatelliteModule() {
+    if (!headerWeatherSatelliteCloudModulePromise) {
+      const url = new URL(resolveHeaderWeatherSunSceneModuleUrl());
+      url.pathname = url.pathname.replace('header-weather-sun-scene.js', 'header-weather-satellite-clouds.js');
+      headerWeatherSatelliteCloudModulePromise = import(/* webpackIgnore: true */ url.href).catch(() => null);
+    }
+    return headerWeatherSatelliteCloudModulePromise;
+  }
+
+  function currentRegionalCloud(host, geoState) {
+    const { latitude, longitude, timeMs } = geoState;
+    const key = host.dataset.weatherLocation;
+    if (document.hidden || !key || !(latitude >= 47 && latitude <= 55.8 && longitude >= 5 && longitude <= 16)) {
+      host.__weatherRegionalCloud = null;
+      return null;
+    }
+    let regional = host.__weatherRegionalCloud;
+    if (regional?.key !== key) {
+      regional = { key, requestedAt: -Infinity, observation: null };
+      host.__weatherRegionalCloud = regional;
+    }
+    if (timeMs - regional.requestedAt >= 5 * 60_000) {
+      regional.requestedAt = timeMs;
+      void getHeaderWeatherSatelliteModule().then(async module => {
+        const observation = await module?.readRegionalCloudObservation(document, geoState);
+        if (!host.isConnected || host.__weatherRegionalCloud !== regional || host.dataset.weatherLocation !== key) return;
+        const before = regional.observation;
+        regional.observation = observation || null;
+        if (before?.observedAt !== observation?.observedAt) scheduleHeaderWeatherOrbSync(host);
+      }).catch(() => {});
+    }
+    const age = timeMs - Date.parse(regional.observation?.observedAt);
+    return age >= 0 && age <= 60 * 60_000 ? regional.observation : null;
+  }
+
   function syncHeaderWeatherSatelliteClouds(host, overlay, geoState, moonPart, active, daylight = true) {
     const latitude = geoState?.latitude, longitude = geoState?.longitude;
     const position = moonPart?.sky;
@@ -11096,18 +11135,23 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     if (!headerWeatherSatelliteCloudModulePromise && !current) return;
     const token = {};
     overlay.__weatherSatelliteCloudToken = token;
-    if (!headerWeatherSatelliteCloudModulePromise) {
-      const url = new URL(resolveHeaderWeatherSunSceneModuleUrl());
-      url.pathname = url.pathname.replace('header-weather-sun-scene.js', 'header-weather-satellite-clouds.js');
-      headerWeatherSatelliteCloudModulePromise = import(/* webpackIgnore: true */ url.href).catch(() => null);
-    }
-    void headerWeatherSatelliteCloudModulePromise.then(async module => {
+    void getHeaderWeatherSatelliteModule().then(async module => {
       if (!module || overlay.__weatherSatelliteCloudToken !== token || !overlay.isConnected) return;
       const stamp = await module.syncHeaderWeatherSatelliteClouds(overlay, geoState, position, current, { daylight });
       if (overlay.__weatherSatelliteCloudToken !== token || overlay.__weatherSatelliteStamp === stamp) return;
       overlay.__weatherSatelliteStamp = stamp;
       syncHeaderWeatherAttribution(host);
     }).catch(() => {});
+  }
+
+  function syncRegionalCloudMarker(container, observation) {
+    if (observation?.observedAt) {
+      container.dataset.weatherRegionalCloudAt = observation.observedAt;
+      container.dataset.weatherRegionalCloudTop = String(Number.isFinite(observation.topKm));
+    } else {
+      delete container.dataset.weatherRegionalCloudAt;
+      delete container.dataset.weatherRegionalCloudTop;
+    }
   }
 
   function renderHeaderWeatherOrbOverlay(host, astroData, deviceCoordinates, clockTick = false) {
@@ -11123,7 +11167,14 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     // Both live views use the same instant and committed weather observation.
     const weather = host.__weatherWidgetInstance?.getState?.()?.weather || host.__weatherWidgetData || null;
     const presentation = resolveHeaderWeatherOrbPresentation(host, astroData, geoState.timeMs, geoState);
+    const regionalCloud = currentRegionalCloud(host, geoState);
     const orbAtmosphere = resolveHeaderWeatherOrbAtmosphere(host, null, weather);
+    // A satellite pixel describes the column overhead, not the station sky fraction.
+    // Use it as a bounded lighting cue without changing the displayed forecast.
+    if (regionalCloud && !orbAtmosphere.clearSky && ['partly', 'cloudy', 'overcast'].includes(orbAtmosphere.mode)) {
+      orbAtmosphere.sunTransmission *= 1 - .22 * regionalCloud.fraction;
+      orbAtmosphere.starCloudCover += .12 * regionalCloud.fraction * (1 - orbAtmosphere.starCloudCover);
+    }
     host.__weatherOrbAtmosphere = orbAtmosphere;
     applyHeaderWeatherTextReadability(host, orbAtmosphere, weather);
     const widgetBasePath = getHeaderWeatherWidgetBasePath(host);
@@ -11211,6 +11262,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     }
     if (header) applyHeaderWeatherSkyBackdrop(header, currentBackdrop);
     const previewContainer = host.shadowRoot.querySelector('.weather-header-preview');
+    if (previewContainer) syncRegionalCloudMarker(previewContainer, regionalCloud);
     if (previewContainer && !(clockTick && host.hasAttribute('data-weather-curtain-open'))) {
       const starWeight = resolveHeaderWeatherStarOpacity(presentation);
       const stars = solarClock?.resolveHeaderWeatherStarLayers(starWeight, orbAtmosphere, currentSky);
@@ -11256,6 +11308,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
     const dropdownMenuScene = dropdownMenu?.querySelector('.weather-header-dropdown__scene');
     const dropdownContext = resolveHeaderWeatherDropdownSceneContext(host, presentation, geoState, weather);
     const dropdownAtmosphere = resolveHeaderWeatherDropdownAtmosphere(host, orbAtmosphere, dropdownContext.selected);
+    if (dropdownHero) syncRegionalCloudMarker(dropdownHero, dropdownContext.forecast ? null : regionalCloud);
     const dropdownSky = dropdownContext.forecast ? projectSky(dropdownContext, dropdownAtmosphere) : currentSky;
     if (dropdownMenu) {
       applyHeaderWeatherSkyBackdrop(dropdownMenu, backdropFor(dropdownContext, dropdownSky, dropdownAtmosphere));

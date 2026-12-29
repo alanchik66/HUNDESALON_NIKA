@@ -243,7 +243,7 @@ test('solar clock imports share the deployed version, coalesce, and retry a fail
 });
 
 test('current satellite clouds use the projected lunar direction and clear for forecast scenes', async () => {
-  const declaration = (await solarShellDeclarations(['syncHeaderWeatherSatelliteClouds']))
+  const declaration = (await solarShellDeclarations(['getHeaderWeatherSatelliteModule', 'syncHeaderWeatherSatelliteClouds']))
     .replaceAll('import(/* webpackIgnore: true */ ', 'importModule(');
   const create = new Function('resolveHeaderWeatherSunSceneModuleUrl', 'document', 'syncHeaderWeatherAttribution', 'importModule',
     'let headerWeatherSatelliteCloudModulePromise = null; ' + declaration + '; return syncHeaderWeatherSatelliteClouds;');
@@ -486,7 +486,7 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
   const declarations = await solarShellDeclarations([
     'renderHeaderWeatherOrbOverlay', 'resolveHeaderWeatherStarOpacity', 'resolveHeaderWeatherOrbAtmosphere',
     'resolveHeaderWeatherDropdownAtmosphere', 'resolveHeaderWeatherSelectedForecast',
-    'syncHeaderWeatherPrecipitation', 'getHeaderWeatherConditionCode',
+    'syncHeaderWeatherPrecipitation', 'syncRegionalCloudMarker', 'getHeaderWeatherConditionCode',
     'getHeaderWeatherCloudCover', 'getHeaderWeatherFiniteNumber', 'clampHeaderWeatherValue',
   ]);
   const initialize = new Function('deps', `
@@ -498,12 +498,12 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
       ensureHeaderWeatherOrbStack, syncHeaderWeatherPreviewLayerOrder, resolveHeaderWeatherDropdownSceneContext,
       ensureHeaderWeatherDropdownStarsBackLayer, enforceHeaderWeatherToggleArrow, scheduleHeaderWeatherMenuPlacement,
       syncHeaderWeatherShootingStars, syncHeaderWeatherUnifiedReadings, scheduleHeaderWeatherReadingsSync,
-      syncHeaderWeatherLiveClock, syncHeaderWeatherCloudBandLayout, syncHeaderWeatherRainLayer, syncHeaderWeatherSatelliteClouds, document, window } = deps;
+      syncHeaderWeatherLiveClock, syncHeaderWeatherCloudBandLayout, syncHeaderWeatherRainLayer, syncHeaderWeatherSatelliteClouds, currentRegionalCloud, document, window } = deps;
     ${constants}\n${declarations}; return { renderHeaderWeatherOrbOverlay, syncHeaderWeatherPrecipitation };
   `);
   const noop = () => {};
   const createHarness = ({ cloud = 0, code = 1000, starOpacity = 1, selectedForecast = null,
-    forecastKind = 'moon', visibilityKm, sky, panelReady = true, viewportWidth = 390 } = {}) => {
+    forecastKind = 'moon', visibilityKm, sky, panelReady = true, viewportWidth = 390, regional = null } = {}) => {
     const element = () => {
       const properties = new Map(), classes = new Set();
       return {
@@ -519,7 +519,7 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
         },
       };
     };
-    const container = () => ({ ...element(), stars: element(), stack: { moon: {} } });
+    const container = () => ({ ...element(), dataset: {}, stars: element(), stack: { moon: {} } });
     const preview = container(), hero = container(), scene = element(), header = element(), mobileNav = element();
     const samples = [], rain = [], weather = { current: { vis_km: visibilityKm } };
     hero.querySelector = () => scene;
@@ -577,6 +577,7 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
       syncHeaderWeatherLiveClock: (_host, timeMs) => samples.push(timeMs),
       syncHeaderWeatherRainLayer: (region, options) => { rain.push([region, options]); },
       syncHeaderWeatherSatelliteClouds: (_, orb, geoState) => { orb.satelliteAppearanceTimeMs = geoState.appearanceTimeMs; },
+      currentRegionalCloud: () => regional,
       document: { querySelector: () => null, getElementById: id => id === 'mobile-nav' ? mobileNav : null },
       window: { addEventListener: noop, innerWidth: viewportWidth },
     });
@@ -597,6 +598,23 @@ test('header stars respond to cloud breaks, twilight, Moon glare and selected fo
     assert.equal(ui.dropdown.properties.get('--dropdown-stars-opacity'), opacity,
       'native stars in the sibling hero must inherit opacity from the common dropdown ancestor');
   };
+  await t.test('the same regional observation reaches the homepage and current widget, but not a forecast', () => {
+    const regional = { observedAt: '2026-12-29T11:00:00Z', fraction: .7, topKm: 5 };
+    const ui = createHarness({ cloud: 50, code: 1006, regional });
+    const fallback = createHarness({ cloud: 50, code: 1006 });
+    ui.render();
+    fallback.render();
+    assert.equal(ui.preview.dataset.weatherRegionalCloudAt, regional.observedAt);
+    assert.equal(ui.hero.dataset.weatherRegionalCloudAt, regional.observedAt);
+    assert.equal(fallback.preview.dataset.weatherRegionalCloudAt, undefined);
+    assert.equal(fallback.hero.dataset.weatherRegionalCloudAt, undefined);
+    assert.equal(ui.preview.stack.moon.atmosphere, ui.hero.stack.moon.atmosphere);
+    assert.ok(ui.preview.stack.moon.atmosphere.sunTransmission < fallback.preview.stack.moon.atmosphere.sunTransmission);
+    ui.host.selectedForecast = { date: '2026-12-31', cloudCover: 25 };
+    ui.render();
+    assert.equal(ui.preview.dataset.weatherRegionalCloudAt, regional.observedAt);
+    assert.equal(ui.hero.dataset.weatherRegionalCloudAt, undefined);
+  });
   await t.test('native star scenes consume the renderer opacity through their CSS cascade', () => {
     const template = shell.filter(item => item.type === 'VariableDeclaration').flatMap(item => item.declarations)
       .find(item => item.id.name === 'HEADER_WEATHER_TRANSPARENT_STYLES')?.init;

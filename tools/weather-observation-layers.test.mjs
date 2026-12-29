@@ -71,11 +71,11 @@ function satelliteSample(url, stamp, warning = '', top = [207, 241, 0]) {
   return Response.json({ features: [{ properties: { RED_BAND, GREEN_BAND, BLUE_BAND } }] }, { headers: { warning } });
 }
 
-test('the weather endpoint cross-checks the station and satellite before changing a current sky', async t => {
+test('the weather endpoint never sends viewer BBOX to EUMETSAT and keeps registered KNMI separate', async t => {
   t.mock.method(Date, 'now', () => now);
   const stamp = new Date(now).toISOString();
   const report = gzipSync(JSON.stringify({ type: 'Feature', properties: station(10550, 11400) }, null, 2) + '\n');
-  let top, tau, client, cover = 100;
+  let tau, client, cover = 100, eumetsatCalls = 0;
   const secret = 'fixture-only-not-a-real-credential';
   t.mock.method(globalThis, 'fetch', async (href, options) => {
     const url = new URL(href);
@@ -91,7 +91,7 @@ test('the weather endpoint cross-checks the station and satellite before changin
       return url.pathname.endsWith('.gz') ? new Response(report)
         : new Response('<a href="' + name('202612161303') + '">obs</a> 5000');
     }
-    if (url.hostname === 'view.eumetsat.int') return satelliteSample(url, stamp, '', top);
+    if (url.hostname === 'view.eumetsat.int') { eumetsatCalls++; return satelliteSample(url, stamp); }
     if (url.hostname === 'api.dataplatform.knmi.nl' && tau) {
       assert.equal(options.headers.Authorization, secret);
       client = options.headers['User-Agent'];
@@ -108,7 +108,7 @@ test('the weather endpoint cross-checks the station and satellite before changin
   const high = await request();
   assert.equal(high.weatherMeta.fieldSources.humidity.stationName, 'Local');
   assert.equal(high.weatherMeta.fieldSources.cloudCover.stationName, 'Werl');
-  assert.equal(high.current.condition.skyProfile, 'thin-high');
+  assert.equal(high.current.condition.skyProfile, 'high');
   assert.equal(resolveCloudAppearance(high).stratus, 0);
   tau = '0.420000';
   const thin = await request();
@@ -119,11 +119,8 @@ test('the weather endpoint cross-checks the station and satellite before changin
   assert.equal(thick.weatherMeta.skyOpticalThickness, 4);
   assert.equal(thick.current.condition.skyProfile, 'high');
   assert.ok(resolveCloudAppearance(thin).opacity < resolveCloudAppearance(thick).opacity);
-  top = [124, 35, 50];
-  const conflict = await request();
-  assert.ok(conflict.weatherMeta.satelliteClouds.top.topKm < 5);
-  assert.equal(conflict.current.condition.skyProfile, undefined);
-  assert.equal(resolveCloudAppearance(conflict).stratus, 1);
+  assert.deepEqual(Object.keys(thick.weatherMeta.satelliteClouds), ['pixel']);
+  assert.equal(eumetsatCalls, 0);
   cover = 60;
   assert.equal((await request()).weatherMeta.cloudObservation, undefined);
 });
