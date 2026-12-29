@@ -5,40 +5,66 @@ import { chromium } from 'playwright';
 import sharp from 'sharp';
 import { startStaticTestServer } from './lib/static-test-server.mjs';
 import { onRequest } from '../functions/api/weather.js';
+import { onRequest as getRegionalClouds } from '../functions/api/satellite-clouds.js';
 
 test('homepage and current weather panel share one regional raster and retain weather on outage', async () => {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const now = Date.now();
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async href => {
-    const url = new URL(href);
-    if (url.hostname !== 'api.brightsky.dev') return new Response(null, { status: 503 });
-    const row = { temperature: 7, cloud_cover: 50, relative_humidity: 75, icon: 'cloudy',
-      pressure_msl: 1015, visibility: 10000, source_id: 1 };
-    const hourly = Array.from({ length: 130 }, (_, hour) => ({
-      ...row, timestamp: new Date(Math.floor(now / 3600000) * 3600000 + hour * 3600000).toISOString(),
-    }));
-    return Response.json({ weather: url.pathname === '/weather' ? hourly
-      : { ...row, timestamp: new Date(now - 300000).toISOString() },
-    sources: [{ id: 1, station_name: 'Synthetic' }] });
-  };
-  let weather;
-  try {
-    const response = await onRequest({ env: {}, request: new Request(
-      'https://weather.test/api/weather?latitude=51.34&longitude=12.37&timezone=Europe%2FBerlin&lang=ru') });
-    assert.equal(response.status, 200);
-    weather = await response.json();
-  } finally { globalThis.fetch = originalFetch; }
-
-  const png = await sharp({ create: { width: 16, height: 16, channels: 4, background: '#ffffffff' } }).png().toBuffer();
+  const png = await sharp({ create: { width: 384, height: 384, channels: 4, background: '#ffffffff' } }).png().toBuffer();
   const observedAt = new Date(now - 600000).toISOString();
-  const source = { source: 'eumetsat-msg', observedAt, bbox: [5, 47, 16, 55.8],
-    width: 16, height: 16, maskPng: png.toString('base64'), cloudTopPng: null };
+  const points = [[51.34, 12.37], [53.55, 9.99]];
+  async function fixtures(latitude, longitude, available) {
+    const eumetsat = [];
+    globalThis.fetch = async href => {
+      const url = new URL(href);
+      if (url.hostname === 'view.eumetsat.int') {
+        eumetsat.push(url);
+        const kind = url.searchParams.get('request');
+        if (kind === 'GetCapabilities') return new Response(['clm', 'cth'].map(layer =>
+          '<Layer><Name>' + layer + '</Name><Dimension name="time" default="' + observedAt + '"/></Layer>').join(''),
+        { headers: { 'Content-Type': 'text/xml' } });
+        if (kind === 'GetMap' && available) return new Response(png, { headers: { 'Content-Type': 'image/png' } });
+        return new Response(null, { status: 503 });
+      }
+      if (url.hostname !== 'api.brightsky.dev') return new Response(null, { status: 503 });
+      const row = { temperature: 7, cloud_cover: 90, relative_humidity: 75, icon: 'cloudy',
+        pressure_msl: 1015, visibility: 10000, source_id: 1 };
+      const hourly = Array.from({ length: 130 }, (_, hour) => ({
+        ...row, timestamp: new Date(Math.floor(now / 3600000) * 3600000 + hour * 3600000).toISOString(),
+      }));
+      return Response.json({ weather: url.pathname === '/weather' ? hourly
+        : { ...row, timestamp: new Date(now - 300000).toISOString() },
+      sources: [{ id: 1, station_name: 'Synthetic', dwd_station_id: '01078', wmo_station_id: '10400', observation_type: 'synop' }] });
+    };
+    try {
+      const response = await onRequest({ env: {}, request: new Request(
+        'https://weather.test/api/weather?latitude=' + latitude + '&longitude=' + longitude + '&timezone=Europe%2FBerlin&lang=ru') });
+      assert.equal(response.status, 200);
+      const weather = await response.json();
+      assert.equal(weather.weatherMeta.fieldSources.cloudCover.wmoStationId, '10400');
+      assert.equal(weather.current.cloud, 90);
+      assert.deepEqual(eumetsat, [], 'station-backed weather enrichment must not call EUMETSAT');
+      const raster = await getRegionalClouds({ request: new Request('https://weather.test/api/satellite-clouds') });
+      assert.equal(raster.status, available ? 200 : 503);
+      assert.deepEqual(eumetsat.map(url => url.searchParams.get('request')).sort(), ['GetCapabilities', 'GetMap', 'GetMap']);
+      for (const url of eumetsat.filter(url => url.searchParams.get('request') === 'GetMap')) {
+        assert.equal(url.searchParams.get('bbox'), '5,47,16,55.8');
+        assert.equal(url.searchParams.get('crs'), 'CRS:84');
+        assert.equal(url.searchParams.has('i'), false);
+        assert.equal(url.searchParams.has('j'), false);
+        assert.ok(!url.href.includes(String(latitude)) && !url.href.includes(String(longitude)));
+      }
+      return { weather, source: await raster.json() };
+    } finally { globalThis.fetch = originalFetch; }
+  }
+
   const server = await startStaticTestServer(root + 'dist');
   let browser;
   try {
     browser = await chromium.launch();
-    for (const available of [true, false]) {
+    for (const [latitude, longitude] of points) for (const available of [true, false]) {
+      const { weather, source } = await fixtures(latitude, longitude, available);
       const context = await browser.newContext({ viewport: { width: 1365, height: 850 }, serviceWorkers: 'block' });
       const page = await context.newPage();
       const rasterCalls = [];
@@ -51,7 +77,7 @@ test('homepage and current weather panel share one regional raster and retain we
         }
         if (url.pathname === '/api/satellite-clouds') {
           rasterCalls.push(url.search);
-          return route.fulfill(available ? { json: source } : { status: 503, json: { error: 'fixture_outage' } });
+          return route.fulfill(available ? { json: source } : { status: 503, json: source });
         }
         if (url.pathname === '/api/weather') return route.fulfill({ json: weather });
         return route.continue();
