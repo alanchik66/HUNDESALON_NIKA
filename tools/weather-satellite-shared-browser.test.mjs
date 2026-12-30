@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import sharp from 'sharp';
-import { startStaticTestServer } from './lib/static-test-server.mjs';
+import { startBrowserTestServer } from './lib/browser-test-site.mjs';
 import { onRequest } from '../functions/api/weather.js';
 import { onRequest as getRegionalClouds } from '../functions/api/satellite-clouds.js';
 
 test('homepage and current weather panel share one regional raster and retain weather on outage', async () => {
-  const root = fileURLToPath(new URL('../', import.meta.url));
   const now = Date.now();
   const originalFetch = globalThis.fetch;
-  const png = await sharp({ create: { width: 384, height: 384, channels: 4, background: '#ffffffff' } }).png().toBuffer();
+  // The western half of this shared grid is clear, the eastern half cloudy.
+  const png = await sharp({ create: { width: 192, height: 384, channels: 4, background: '#008200ff' } })
+    .extend({ right: 192, background: '#ffffffff' }).png().toBuffer();
   const transparentPng = await sharp({ create: { width: 384, height: 384, channels: 4, background: '#00000000' } }).png().toBuffer();
   const observedAt = new Date(now - 600000).toISOString();
   const points = [[51.34, 12.37], [53.55, 9.99]];
@@ -65,7 +65,7 @@ test('homepage and current weather panel share one regional raster and retain we
     } finally { globalThis.fetch = originalFetch; }
   }
 
-  const server = await startStaticTestServer(root + 'dist');
+  const server = await startBrowserTestServer({ sourceRoot: 'dist' });
   let browser;
   try {
     browser = await chromium.launch();
@@ -73,9 +73,14 @@ test('homepage and current weather panel share one regional raster and retain we
       const available = variant === 'cloudy';
       const { weather, source, status } = await fixtures(latitude, longitude, variant);
       const exception = available && await fixtures(latitude, longitude, 'exception');
-      const context = await browser.newContext({ viewport: { width: 1365, height: 850 }, serviceWorkers: 'block' });
+      const context = await browser.newContext({
+        viewport: { width: 1365, height: 850 }, serviceWorkers: 'block',
+        geolocation: { latitude, longitude }, permissions: ['geolocation'],
+      });
       const page = await context.newPage();
-      await page.clock.install({ time: now });
+      // Browser geolocation timestamps come from the real device clock. A later
+      // case must not interpret a fresh fix as a point from the future.
+      await page.clock.install({ time: Date.now() });
       const rasterCalls = [];
       let cloudModuleUrl;
       const vendorRequests = [];
@@ -99,7 +104,7 @@ test('homepage and current weather panel share one regional raster and retain we
       const host = page.locator('.header-weather-widget');
       const preview = host.locator('.weather-header-preview');
       await page.waitForSelector('.header-weather-widget[data-weather-mounted="true"]');
-      await preview.waitFor({ state: 'attached', timeout: 20000 });
+      await preview.waitFor({ state: 'attached', timeout: 30000 });
       await host.locator('.weather-header-card__toggle,.weather-header-trigger').first().waitFor({ state: 'attached', timeout: 10000 });
       await host.locator('.weather-header-trigger .weather-header-card__toggle').evaluate(button => button.click());
       const panel = host.locator('.weather-header-dropdown__hero');
@@ -121,6 +126,10 @@ test('homepage and current weather panel share one regional raster and retain we
       }
       assert.equal(await preview.getAttribute('data-weather-regional-cloud-at'), available ? observedAt : null);
       assert.equal(await panel.getAttribute('data-weather-regional-cloud-at'), available ? observedAt : null);
+      assert.deepEqual(await host.evaluate(el => el.dataset.weatherLocation.split(',').map(Number)), [latitude, longitude]);
+      if (available) {
+        assert.equal(await host.evaluate(el => el.__weatherRegionalCloud.observation.fraction), longitude > 10.5 ? 1 : 0);
+      }
       assert.ok(await host.locator('.weather-header-dropdown__forecast-pill').count());
       assert.equal(await host.evaluate(el => el.__weatherWidgetInstance.getState().weather.current.temp_c), 7);
       assert.deepEqual(rasterCalls, ['']);

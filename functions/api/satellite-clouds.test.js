@@ -100,6 +100,17 @@ test('uses the provider-reported time to reject a substituted mask or mismatched
   }
 });
 
+test('a height frame older than the browser limit cannot displace the fresh mask', async t => {
+  const calls = mockProvider(t, { topTime: '2026-11-20T18:40:00Z' });
+  const response = await onRequest({ request: new Request(ROUTE) });
+  const data = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(data.observedAt, new Date(MASK_TIME).toISOString());
+  assert.equal(data.cloudTopPng, null);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].searchParams.get('layers'), 'msg_fes:clm');
+});
+
 test('a missing height frame keeps the fresh satellite mask', async t => {
   const calls = mockProvider(t, { topTime: '2026-11-20T17:00:00Z' });
   const response = await onRequest({ request: new Request(ROUTE) });
@@ -154,6 +165,11 @@ test('HTTP 200 WMS exceptions do not generate or cache a frame', async t => {
 });
 
 test('stale or future mask times cannot reach the image endpoint', async t => {
+  await t.test('a 65 minute mask is stale for the browser', async st => {
+    const calls = mockProvider(st, { maskTime: '2026-11-20T18:40:00Z' });
+    assert.equal((await onRequest({ request: new Request(ROUTE) })).status, 503);
+    assert.equal(calls.length, 1);
+  });
   await t.test('stale', async st => {
     const calls = mockProvider(st, { maskTime: '2026-11-20T18:30:00Z' });
     assert.equal((await onRequest({ request: new Request(ROUTE) })).status, 503);

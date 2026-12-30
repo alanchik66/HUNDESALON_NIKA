@@ -14,7 +14,7 @@ What it does:
 
 ## Install after review
 
-Review both PowerShell files. Run the synthetic Windows tests from this repository:
+Use Windows PowerShell 5.1 for the installer. It invokes powershell.exe from its own installation directory. Review both PowerShell files and run the synthetic Windows tests from this repository.
 
     node --test tools/git-safe-sync.test.mjs
 

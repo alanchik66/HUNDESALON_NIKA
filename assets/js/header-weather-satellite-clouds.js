@@ -1,7 +1,7 @@
 const SOURCE = 'eumetsat-msg';
 const SATELLITE_BOUNDS = Object.freeze([5, 47, 16, 55.8]);
 const MAX_RASTER_SIDE = 384;
-const MAX_FRAME_AGE = 60 * 60 * 1000;
+export const MAX_FRAME_AGE = 60 * 60 * 1000;
 const REFRESH_DELAY = 5 * 60 * 1000;
 const RAD = Math.PI / 180;
 const EARTH_RADIUS_KM = 6371.0088;

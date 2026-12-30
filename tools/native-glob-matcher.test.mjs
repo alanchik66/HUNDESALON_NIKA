@@ -176,7 +176,7 @@ test('CJS and ESM consumers share one implementation with honest package identit
   assert.equal(manifest.name, '@hundesalon-nika/native-glob-matcher');
   assert.equal(manifest.private, true);
   assert.equal(manifest.license, 'MIT');
-  assert.deepEqual(manifest.dependencies, { minimatch: '11.0.10' });
+  assert.deepEqual(manifest.dependencies, { minimatch: '11.0.31' });
   assert.equal(manifest.scripts, undefined, 'no install-time execution is added');
 });
 

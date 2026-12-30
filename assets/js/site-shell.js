@@ -4889,6 +4889,7 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
   let headerWeatherSunSceneModuleRetry = 0;
   let headerWeatherMoonSceneModulePromise = null;
   let headerWeatherSatelliteCloudModulePromise = null;
+  let headerWeatherSatelliteRetryAt = 0;
   let headerWeatherMoonSceneModuleRetry = 0;
 
   function resolveHeaderWeatherSunSceneModuleUrl() {
@@ -11092,9 +11093,15 @@ ${HEADER_WEATHER_SKY_BACKDROP_STYLES}
 
   function getHeaderWeatherSatelliteModule() {
     if (!headerWeatherSatelliteCloudModulePromise) {
+      if (Date.now() < headerWeatherSatelliteRetryAt) return Promise.resolve(null);
       const url = new URL(resolveHeaderWeatherSunSceneModuleUrl());
       url.pathname = url.pathname.replace('header-weather-sun-scene.js', 'header-weather-satellite-clouds.js');
-      headerWeatherSatelliteCloudModulePromise = import(/* webpackIgnore: true */ url.href).catch(() => null);
+      if (headerWeatherSatelliteRetryAt) url.searchParams.set('weather-retry', headerWeatherSatelliteRetryAt);
+      headerWeatherSatelliteCloudModulePromise = import(/* webpackIgnore: true */ url.href).catch(() => {
+        headerWeatherSatelliteRetryAt = Date.now() + 60_000;
+        headerWeatherSatelliteCloudModulePromise = null;
+        return null;
+      });
     }
     return headerWeatherSatelliteCloudModulePromise;
   }

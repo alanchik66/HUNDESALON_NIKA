@@ -1,6 +1,6 @@
-import { cloudPixel, cloudTopFromColor } from '../../assets/js/header-weather-satellite-clouds.js';
+import { cloudPixel, cloudTopFromColor, MAX_FRAME_AGE } from '../../assets/js/header-weather-satellite-clouds.js';
 
-export const MAX_AGE_MS = 75 * 60_000;
+export const MAX_AGE_MS = MAX_FRAME_AGE;
 export const CLOUD_FRAME_MAX_AGE_MS = 30 * 60_000;
 const CAPABILITIES_LIMIT = 128 * 1024;
 export async function fetchBytes(url, mime, limit, signal, expectedTime) {

@@ -998,7 +998,7 @@ test('production deploy and branch validation require the same exact artifact in
   const browserChecks = manifest.scripts['test:browser'].split(' && ');
   for (const check of [
     'test:visual', 'test:a11y', 'test:burger-menu', 'test:burger-menu:scroll',
-    'test:social-media', 'test:weather-forecast-render', 'test:booking-selects', 'test:contact-map',
+    'test:social-media', 'test:weather-forecast-render', 'test:weather-shared-browser', 'test:booking-selects', 'test:contact-map',
   ]) {
     assert.ok(browserChecks.includes(`npm run ${check}`), `${check} remains in the complete browser gate`);
   }

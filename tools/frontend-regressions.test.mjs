@@ -242,11 +242,39 @@ test('solar clock imports share the deployed version, coalesce, and retry a fail
   assert.equal(urls[2].searchParams.get('weather-retry'), '1');
 });
 
+test('the satellite module retries a temporary failure once per minute and shares the retry', async () => {
+  const declaration = (await solarShellDeclarations(['getHeaderWeatherSatelliteModule']))
+    .replaceAll('import(/* webpackIgnore: true */ ', 'importModule(');
+  const create = new Function('resolveHeaderWeatherSunSceneModuleUrl', 'Date', 'importModule',
+    'let headerWeatherSatelliteCloudModulePromise = null, headerWeatherSatelliteRetryAt = 0; ' +
+      declaration + '; return getHeaderWeatherSatelliteModule;');
+  let time = 1000;
+  const urls = [];
+  const result = {};
+  const load = create(() => 'https://weather.test/header-weather-sun-scene.js?v=release', { now: () => time }, async url => {
+    urls.push(new URL(url));
+    if (urls.length === 1) throw new Error('Temporary outage');
+    return result;
+  });
+  assert.equal(await load(), null);
+  time += 59_999;
+  assert.equal(await load(), null);
+  assert.equal(urls.length, 1);
+  time += 1;
+  const pending = load();
+  assert.equal(load(), pending);
+  assert.equal(await pending, result);
+  assert.equal(urls.length, 2);
+  assert.equal(urls[1].searchParams.get('v'), 'release');
+  assert.ok(urls[1].searchParams.has('weather-retry'));
+});
+
 test('current satellite clouds use the projected lunar direction and clear for forecast scenes', async () => {
   const declaration = (await solarShellDeclarations(['getHeaderWeatherSatelliteModule', 'syncHeaderWeatherSatelliteClouds']))
     .replaceAll('import(/* webpackIgnore: true */ ', 'importModule(');
   const create = new Function('resolveHeaderWeatherSunSceneModuleUrl', 'document', 'syncHeaderWeatherAttribution', 'importModule',
-    'let headerWeatherSatelliteCloudModulePromise = null; ' + declaration + '; return syncHeaderWeatherSatelliteClouds;');
+    'let headerWeatherSatelliteCloudModulePromise = null, headerWeatherSatelliteRetryAt = 0; ' +
+      declaration + '; return syncHeaderWeatherSatelliteClouds;');
   const frames = [], imports = [];
   const sync = create(() => 'https://preview.hundesalon-nika.com/assets/js/header-weather-sun-scene.js?v=preview',
     { hidden: false }, () => {}, async url => {
